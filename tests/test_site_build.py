@@ -233,3 +233,30 @@ def test_replay_labels_follow_the_seats_not_the_generations(tmp_path):
     assert hero.index('class="p1"') < hero.index('class="p2"') and "g2 <small>Wizard</small>" in hero
     css = (ROOT / "site" / "style.css").read_text(encoding="utf-8")
     assert ".vsline .p1, .fight .p1 { color: var(--p1); }" in css and css.count("--p1:") == 3 and css.count("--p2:") == 3
+
+
+def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
+    """With --submit-open (or arena/submit.json open), /submit/ is the sign-in-and-upload form for the dataset; it
+    names the spec's candidate set and features, and loads only the pinned huggingface.js."""
+    src = tmp_path / "releases"
+    src.mkdir()
+    r = rel(2, 1, 0.7, 200)
+    (src / "gen-2.json").write_text(json.dumps(r), encoding="utf-8")
+    d = tmp_path / "docs"
+    d.mkdir()
+    for name, text in DOCS.items():
+        (d / name).write_text(text, encoding="utf-8")
+    arena = tmp_path / "arena"
+    (arena / "results").mkdir(parents=True)
+    (arena / "bots.json").write_text("[]", encoding="utf-8")
+    (arena / "spec.json").write_text(json.dumps({"candidate_set": 7, "features": [3]}), encoding="utf-8")
+    (arena / "submit.json").write_text(json.dumps({"open": False, "hf_client_id": "cid-1",
+                                                   "dataset": "org/subs"}), encoding="utf-8")
+    out = tmp_path / "_site"
+    sb.build(src, d, out, arena, "https://example.org/yomibench")
+    assert "Submissions are paused" in read(out, "/submit/")
+    sb.build(src, d, out, arena, "https://example.org/yomibench", submit_open=True)
+    page = read(out, "/submit/")
+    assert 'data-client-id="cid-1"' in page and 'data-dataset="org/subs"' in page and "candidate set 7" in page
+    assert "@huggingface/hub@2.17.10/+esm" in page and "Sign in with Hugging Face" in page
+    assert "@@" not in page and 'href="../lab/training/"' in page

@@ -1,0 +1,7 @@
+{
+ "notes": "The site's Submit page. open: false keeps /submit/ the paused note (site/build.py --submit-open previews the form). hf_client_id is the public ID of the site's Hugging Face sign-in app; entries are pull requests on the dataset, checked by tools/hf_submissions.py.",
+ "open": false,
+ "hf_client_id": "972e9c1d-bf6a-4a1a-b815-ad284a45bf4b",
+ "dataset": "yomibench/arena-submissions",
+ "scopes": "openid profile write-discussions"
+}

@@ -37,7 +37,7 @@ def test_the_entry_schema_allows_only_narrowing_settings_and_real_owners():
     assert any("candidate set 6" in b for b in vs.check_entry({**GOOD, "candidate_set": 5}))
     assert any("candidate_set" in b for b in vs.check_entry({k: v for k, v in GOOD.items() if k != "candidate_set"}))
     assert vs.check_entry(GOOD, author="someone") == []  # GitHub logins compare case-insensitively
-    assert any("isn't this issue's author" in b for b in vs.check_entry(GOOD, author="mallory"))
+    assert any("isn't the submitter" in b for b in vs.check_entry(GOOD, author="mallory"))
     assert any("already entered" in b for b in vs.check_entry(GOOD, entered=[{"name": "ours-v1"}]))
     assert vs.check_entry({**GOOD, "bundle_sha256": "A" * 64}) == []  # Get-FileHash prints uppercase
 
@@ -153,3 +153,42 @@ def test_a_house_models_weights_are_refused_whatever_its_metadata(nets, tmp_path
     other = tmp_path / "other.npz"  # one weight changed: a different net
     np.savez(other, meta=np.array(json.dumps(meta)), **{k: (v + 1e-3 if k == "w1" else v) for k, v in arrays.items()})
     assert vs.array_hash(other) != vs.array_hash(value)
+
+
+def test_the_submit_pages_two_nets_are_packed_owned_by_the_submitter_and_need_both(nets, tmp_path):  # noqa: F811
+    value, policy = nets
+    bad, manifest = vs.validate_nets("ours-v1", "some_hf.user", value, policy, "notes")
+    assert bad == [] and manifest["name"] == "ours-v1" and manifest["owner"] == "some_hf.user"
+    assert set(manifest["files"]) == {"value.npz", "policy.npz"}
+    assert vs.validate_nets("ours-v1", "x", policy, value)[0] == [
+        "the two files look swapped: the value net is a policy net and the policy net a value net"]
+    assert vs.validate_nets("ours-v1", "x", value, value)[0] == ["the policy net file isn't a policy net (it's a value net)"]
+    assert any("reserved" in b for b in vs.validate_nets("gen-20", "x", value, policy)[0])
+    assert any("already entered" in b for b in vs.validate_nets("ours-v1", "x", value, policy,
+                                                                 entered=[{"name": "ours-v1"}])[0])
+    assert vs.validate_nets("ours-v1", "x", value, policy, "n" * 501)[0] == ["notes: text, at most 500 characters"]
+    house = tmp_path / "house-hashes.json"
+    house.write_text(json.dumps({"hashes": [vs.array_hash(policy)]}))
+    bad, _ = vs.validate_nets("ours-v1", "x", value, policy, house=vs.load_house_hashes(house))
+    assert any("HustleBot's weights" in b and "policy.npz" in b for b in bad)
+
+
+def test_a_bot_file_holds_both_nets_and_splits_back_to_the_same_arrays(nets, tmp_path):  # noqa: F811
+    import numpy as np
+
+    from yomibench import botfile
+
+    value, policy = nets
+    bot = botfile.pack(value, policy, tmp_path / "ours-v1.npz")
+    assert botfile.read_header(bot) == botfile.header() and botfile.read_header(value) is None
+    parts = botfile.split(bot, tmp_path / "split")
+    for k, src in (("value", value), ("policy", policy)):
+        with np.load(parts[k], allow_pickle=False) as a, np.load(src, allow_pickle=False) as b:
+            assert sorted(a.files) == sorted(b.files) and all(np.array_equal(a[x], b[x]) for x in b.files)
+    bad, manifest = vs.validate_bot("ours-v1", "someone", bot, "notes")
+    assert bad == [] and manifest["owner"] == "someone" and set(manifest["files"]) == {"value.npz", "policy.npz"}
+    assert vs.main(["--bot", str(bot), "--name", "ours-v1"]) == 0
+    assert vs.validate_bot("ours-v1", "x", value)[0][0].startswith("bot file: not a bot file")
+    junk = tmp_path / "junk.npz"
+    junk.write_bytes(b"not a zip")
+    assert vs.validate_bot("ours-v1", "x", junk)[0] == ["junk.npz: not a numpy .npz file"]
