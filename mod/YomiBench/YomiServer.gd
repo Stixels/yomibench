@@ -538,11 +538,18 @@ func _handle_line(line, cmd_out):
 		if match_.done():
 			return _err("match_over", "the match has ended")
 		var out = []
+		var batch = []
+		var at = []
 		for sp in specs:
 			if typeof(sp) != TYPE_DICTIONARY or not (typeof(sp.get("seat")) in [TYPE_INT, TYPE_REAL]) or not (sp.get("seat") in [0, 1]):
 				out.append({"error": "each spec needs seat 0 or 1"})
 				continue
-			out.append(match_.expand(int(sp.seat), sp))
+			at.append(out.size())
+			out.append(null)
+			batch.append(sp)
+		var res = match_.expand_batch(batch)
+		for i in range(res.size()):
+			out[at[i]] = res[i]
 		return {"results": out}
 	if cmd == "probe":
 		# Debug: candidates at chosen widget values (Candidates.probe), appended to this decision.

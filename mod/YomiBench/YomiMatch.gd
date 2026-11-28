@@ -103,6 +103,14 @@ func start(p1_name, p2_name, seed_, max_candidates, settings, copy_mode_, diverg
 	real = _new_game()
 	raw_start = [_raw_full(real.p1), _raw_full(real.p2)]
 	gens = _make_gens(real, max_candidates)
+	# The real match's state is fixed within a decision, so its generators' expands keep the decision's legality
+	# answers and set 7's xy children, and a batch of expands shares one epoch (Candidates.gd, "Expand speed"; the
+	# answers are the same). The preview game's generators keep them off.
+	for c in gens:
+		if c.get("legal_per_decision") != null:
+			c.legal_per_decision = true
+			c.xy_kids_cache = true
+			c.batch_epochs = true
 	for i in range(2):
 		[real.p1, real.p2][i].state_machine.connect("state_changed", self, "_on_real_state_changed", [i])
 	_make_ghost(max_candidates)
@@ -1313,6 +1321,22 @@ func expand(seat, spec):
 	gens[seat].recipes[c.id] = r.recipe
 	cands[seat].append(c)
 	return {"id": c.id, "candidate": c}
+
+
+# expand for each spec in order (each {seat, candidate, extra_override}), as one batch per seat (Candidates
+# begin_batch / end_batch: the same answers, fewer fresh widget scenes).
+func expand_batch(specs):
+	var held = []
+	var out = []
+	for sp in specs:
+		var seat = int(sp.seat)
+		if not seat in held and gens[seat].has_method("begin_batch"):
+			gens[seat].begin_batch()
+			held.append(seat)
+		out.append(expand(seat, sp))
+	for seat in held:
+		gens[seat].end_batch()
+	return out
 
 
 # Debug widget probe, appended to this real decision's candidate list. A probe that gives exactly a listed or expanded

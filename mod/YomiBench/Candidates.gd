@@ -61,7 +61,17 @@ var panel_slots = {}     # set 6: move name -> its panel slots this decision
 var pool_slots = {}      # set 7 L1: move name -> its pool-only triples this decision
 var switch_slots = {}    # set 7 switch sets: move name -> its switch sets (explicit) this decision
 var aimed_cache = {}     # set 7 L2: move name -> its aimed widgets this decision
+var xy_kids = {}         # set 7 L2: expand's xy children this decision (xy_kids_cache): move:xy:widgets -> kids
 var turn_sections = null # set 7 juke_sections: the turn-open panel's JukeDir sections (null: not read yet)
+
+# Expand speed. YomiMatch turns these on for the real match's generators only (the preview game's state changes
+# between previews; its generators never expand). Each changes how much work an expand does, never its answer:
+var legal_per_decision = false  # expand keeps the decision's Legality answers: the real match's state is fixed from
+                                # generate() to the step (generate() and legal_states(true) still start new ones)
+var xy_kids_cache = false       # expand reads set 7's xy children once per move, widget settings and xy this decision
+                                # (they depend on nothing else: _set7_meta)
+var batch_epochs = false        # expands between begin_batch() and end_batch() share one epoch, each widget scene
+                                # checked against a fresh one at its first use in every expand (batched expand below)
 
 # This decision's lookups (rebuilt by generate()).
 var recipes = {}         # candidate id -> recipe (generated and expanded candidates)
@@ -119,8 +129,10 @@ func _load_rules():
 # Purity: every generate() / expand() / default_candidate() starts a new epoch, dropping every
 # widget scene and building fresh ones (defaults) on demand, so what a list contains depends only
 # on the game state, never on earlier turns, previews, probes or half-restored widgets.
-func _new_epoch():
-	legal_epoch += 1
+# keep_legal: Legality's answers stay valid (the same game state; expand with legal_per_decision).
+func _new_epoch(keep_legal = false):
+	if not keep_legal:
+		legal_epoch += 1
 	for node in data_nodes.values():
 		_drop(node)
 	data_nodes = {}
@@ -132,9 +144,17 @@ func _new_epoch():
 		_drop(di_node)
 		di_node = null
 	if fighter.player_extra_params_scene:
-		extra_node = fighter.player_extra_params_scene.instance()
-		extra_node.set_fighter(fighter)
-		add_child(extra_node)
+		extra_node = _fresh_panel()
+	_work_panel = extra_node
+	_panel_check = 1 if _batch != 0 and extra_node != null else 0
+	_data_check = {}
+
+
+func _fresh_panel():
+	var node = fighter.player_extra_params_scene.instance()
+	node.set_fighter(fighter)
+	add_child(node)
+	return node
 
 
 func _drop(node):
@@ -144,6 +164,218 @@ func _drop(node):
 
 func _has_data(state):
 	return state != null and state.data_ui_scene != null
+
+
+# --- batched expand (batch_epochs; YomiMatch.expand_batch) ------------------------------------------------------
+# Between begin_batch() and end_batch(), the first expand starts a new epoch as usual and every later one keeps its
+# widget scenes (the extra panel, each move's data scene) instead of building them again. Each kept scene is checked
+# at its first use in an expand, at the point a fresh one would be first used: the extra panel right after its first
+# _activate_extra, a data scene right after _open_data_node selects it. Its whole state then (every node's script
+# variables, visibility, button, range and option values; object references by path) must equal a fresh scene's at
+# the same point in this batch, else it is dropped and a fresh one takes its place there. A kept panel used before
+# any activation is replaced at once. So every expand sees widgets exactly as a new epoch's.
+var _batch = 0           # 0 off; 1 begun (the next expand starts the epoch); 2 in the batch's epoch
+var _fresh = {}          # this batch: "x:<move>" (panel, by _activate_extra's move) / "d:<move>" -> a fresh scene's state
+var _work_panel = null   # the working extra panel (not a fresh one _swap_in_fresh_panel puts in its place)
+var _panel_check = 0     # the working panel until its first activation in this expand: 1 fresh, 2 kept
+var _data_check = {}     # move name -> true: its data scene is kept and not yet checked in this expand
+var _activating = 0
+var _prop_names = {}     # script -> its script variables' names
+var _fresh_vars = {}     # this batch: "x:<move>" -> the fresh panel's script variables and buttons (_scene_vars)
+var batch_counts = {"kept": 0, "panel_ok": 0, "panel_reset": 0, "panel_new": 0, "data_ok": 0, "data_new": 0}  # debug
+
+
+func begin_batch():
+	if batch_epochs:
+		_batch = 1
+		_fresh = {}
+		_fresh_vars = {}
+
+
+func end_batch():
+	_batch = 0
+	_fresh = {}
+	_fresh_vars = {}
+	_panel_check = 0
+	_data_check = {}
+
+
+# A later expand of a batch: this epoch's scenes, each to be checked at its first use.
+func _reuse_epoch():
+	if not legal_per_decision:
+		legal_epoch += 1
+	batch_counts.kept += 1
+	if extra_node == null:
+		_panel_check = 0
+	elif _panel_check == 0:
+		_panel_check = 2  # (a panel the last expand never used keeps its mark)
+	_data_check = {}
+	for name in data_nodes:
+		_data_check[name] = true
+
+
+# The working panel's first activation in an expand (_activate_extra(state)).
+func _check_panel(state):
+	var key = "x:" + _name(state)
+	if _panel_check == 2:
+		if _fresh.has(key) and _fresh[key] == _scene_state(extra_node):
+			batch_counts.panel_ok += 1
+			_panel_check = 0
+			return
+		# A panel keeps a little of its last move after activation (Robot's FlyDir, a Mutant juke direction): set
+		# those script variables and buttons back to the fresh panel's, then the whole state must match again.
+		if _fresh.has(key) and _reset_like(extra_node, _fresh_vars[key]) and _fresh[key] == _scene_state(extra_node):
+			batch_counts.panel_reset += 1
+			_panel_check = 0
+			return
+		batch_counts.panel_new += 1
+		_renew_panel()
+		_activate_extra(state)  # the fresh panel's first activation (checked as fresh: its state is recorded)
+		return
+	if not _fresh.has(key):
+		_fresh[key] = _scene_state(extra_node)
+		_fresh_vars[key] = _scene_vars(extra_node)
+	_panel_check = 0
+
+
+# Any other use of the working panel: a kept one not yet checked is replaced; a fresh one is no longer at its start.
+func _panel_use():
+	if _panel_check != 0 and _activating == 0 and extra_node == _work_panel:
+		if _panel_check == 2:
+			batch_counts.panel_new += 1
+			_renew_panel()
+		_panel_check = 0
+
+
+func _renew_panel():
+	_drop(extra_node)
+	extra_node = _fresh_panel()
+	_work_panel = extra_node
+	_panel_check = 1
+
+
+# A widget scene's whole state, for comparing with a fresh one's (Array == compares element by element).
+func _scene_state(root):
+	var out = []
+	_node_state(root, root, out)
+	return out
+
+
+func _node_state(n, root, out):
+	if n != root:
+		out.append(n.name)
+	out.append(n.get_class())
+	out.append(n.get_child_count())
+	if n is CanvasItem:
+		out.append(n.visible)
+		out.append(n.modulate)
+	if n is Control:
+		out.append(n.rect_position)
+		out.append(n.rect_size)
+	elif n is Node2D:
+		out.append(n.position)
+	if n is BaseButton:
+		out.append(n.pressed)
+		out.append(n.disabled)
+		out.append(n.toggle_mode)
+	if n is Range:
+		out.append(n.value)
+		out.append(n.min_value)
+		out.append(n.max_value)
+		out.append(n.step)
+	if n is OptionButton:
+		out.append(n.selected)
+		for i in range(n.get_item_count()):
+			out.append(n.is_item_disabled(i))
+	if n is Label or n is Button or n is LineEdit:
+		out.append(n.text)
+	var s = n.get_script()
+	if s != null:
+		if not _prop_names.has(s):
+			var names = []
+			for p in s.get_script_property_list():
+				names.append(p.name)
+			_prop_names[s] = names
+		for name in _prop_names[s]:
+			var v = n.get(name)
+			out.append(typeof(v))
+			out.append(_state_value(v, root))
+	for c in n.get_children():
+		_node_state(c, root, out)
+
+
+# [[node path, {script variable: value as _state_value gives it, ":pressed": a button's pressed}], ...]
+func _scene_vars(root):
+	var out = []
+	_node_vars(root, root, out)
+	return out
+
+
+func _node_vars(n, root, out):
+	var d = {}
+	if n is BaseButton:
+		d[":pressed"] = n.pressed
+	var s = n.get_script()
+	if s != null:
+		if not _prop_names.has(s):
+			var names = []
+			for p in s.get_script_property_list():
+				names.append(p.name)
+			_prop_names[s] = names
+		for name in _prop_names[s]:
+			d[name] = [typeof(n.get(name)), _state_value(n.get(name), root)]
+	out.append([root.get_path_to(n), d])
+	for c in n.get_children():
+		_node_vars(c, root, out)
+
+
+# Sets root's script variables and buttons that differ from `want` (_scene_vars of a fresh scene) back: plain values,
+# and references to the scene's own nodes. False when one can't be (another object, an array or dictionary).
+func _reset_like(root, want):
+	for e in want:
+		var n = root.get_node_or_null(e[0])
+		if n == null:
+			return false
+		for name in e[1]:
+			var w = e[1][name]
+			if name == ":pressed":
+				if n.pressed != w:
+					n.set_pressed_no_signal(w)
+				continue
+			var v = n.get(name)
+			if typeof(v) == w[0] and _state_value(v, root) == w[1]:
+				continue
+			if w[0] == TYPE_OBJECT and typeof(w[1]) == TYPE_STRING and w[1].begins_with("@"):
+				n.set(name, root.get_node(w[1].substr(1)))
+			elif w[0] in [TYPE_ARRAY, TYPE_DICTIONARY, TYPE_OBJECT]:
+				return false
+			else:
+				n.set(name, w[1])
+	return true
+
+
+func _state_value(v, root):
+	match typeof(v):
+		TYPE_OBJECT:
+			if not is_instance_valid(v):
+				return "<freed>"
+			if v is Node and (v == root or root.is_a_parent_of(v)):
+				return "@" + str(root.get_path_to(v))
+			return "#" + str(v.get_instance_id())
+		TYPE_ARRAY:
+			var a = []
+			for x in v:
+				a.append(typeof(x))
+				a.append(_state_value(x, root))
+			return a
+		TYPE_DICTIONARY:
+			var a = []
+			for k in v:
+				a.append(_state_value(k, root))
+				a.append(typeof(v[k]))
+				a.append(_state_value(v[k], root))
+			return a
+	return v
 
 
 # Returns this decision's candidates: [{id, action, data, extra, factors, values}, ...], Continue
@@ -172,6 +404,7 @@ func generate():
 	pool_slots = {}
 	switch_slots = {}
 	aimed_cache = {}
+	xy_kids = {}
 	turn_sections = null
 	_new_d5()
 	var cont_sets = _sets_for(null)
@@ -362,7 +595,14 @@ func expand(base_id, override):
 		return {"error": "candidate %s was not generated or expanded this decision" % str(base_id)}
 	if typeof(override) != TYPE_DICTIONARY:
 		return {"error": "extra_override must be an object"}
-	_new_epoch()  # purity: an expanded candidate depends only on the state and its recipe
+	# Purity: an expanded candidate depends only on the state and its recipe: fresh widgets (in a batch, the batch's
+	# widgets, each checked against a fresh one at its first use: _reuse_epoch).
+	if _batch == 2:
+		_reuse_epoch()
+	else:
+		_new_epoch(legal_per_decision)
+		if _batch == 1:
+			_batch = 2
 	var r = recipes[base_id].duplicate()
 	for key in override:
 		var on5 = (key == "aim" and _s5("gun_aim_fine")) or (key == "di_fine" and _s5("bullet_di"))
@@ -431,7 +671,7 @@ func expand(base_id, override):
 		return c
 	if d5.applies:
 		_set5_meta(c, r)
-	_set7_meta(c, r)
+	_set7_meta(c, r, xy_kids_cache)
 	_l3_meta(c, r)
 	var key = _cand_key(c)
 	if r.aim != 0 or r.di_fine != 0 or r.extra_set >= _sets_for(r.state).size() or r.xy != 0 or r.di_fine_all != 0 \
@@ -881,7 +1121,8 @@ func _set5_meta(c, r):
 # --- legality (Legality.gd) -------------------------------------------------------------------
 
 var legality = null      # this game's Legality node (YomiMatch._make_gens)
-var legal_epoch = 0      # bumped by every new epoch: Legality caches its answers within one
+var legal_epoch = 0      # bumped by every new epoch (but expand's with legal_per_decision): Legality caches its
+                         # answers within one
 
 
 # The menu moves (button_states, in menu order) legal now with the extra panel as it stands.
@@ -902,6 +1143,7 @@ func legal_states(fresh = false):
 func _activate_extra(state = null):
 	if extra_node == null:
 		return
+	_activating += 1
 	var can_act = not fighter.busy_interrupt
 	extra_node.visible = can_act
 	extra_node.reset()
@@ -909,9 +1151,13 @@ func _activate_extra(state = null):
 	if can_act:
 		extra_node.show_options()
 	_extra_select(state)
+	_activating -= 1
+	if _panel_check != 0 and _activating == 0 and extra_node == _work_panel:
+		_check_panel(state)
 
 
 func _current_extra():
+	_panel_use()
 	return extra_node.get_extra() if extra_node else {}
 
 
@@ -1358,7 +1604,21 @@ func describe():
 
 # The menu's sequence when a move button is selected (update_buttons, then its data scene).
 func _open_data_node(state):
-	if not data_nodes.has(state.name):
+	var key = "d:" + state.name
+	if _data_check.has(state.name):
+		# batched expand: this epoch's scene at its first use in this expand, as a fresh one would be opened
+		_data_check.erase(state.name)
+		var kept = data_nodes[state.name]
+		_select_data_node(kept)
+		if _fresh.has(key) and _fresh[key] == _scene_state(kept):
+			batch_counts.data_ok += 1
+			return kept
+		batch_counts.data_new += 1
+		data_nodes.erase(state.name)
+		data_defaults.erase(state.name)
+		_drop(kept)
+	var fresh_now = not data_nodes.has(state.name)
+	if fresh_now:
 		var fresh = state.data_ui_scene.instance()
 		fresh.action_buttons = stub
 		fresh.state = state
@@ -1367,24 +1627,32 @@ func _open_data_node(state):
 		fresh.init()
 		data_nodes[state.name] = fresh
 	var node = data_nodes[state.name]
-	node.show()
-	node.set_facing(fighter.get_facing_int())
-	node.fighter_update()
-	node.set_facing(fighter.get_opponent_dir())
-	node.on_button_selected()
+	_select_data_node(node)
+	if fresh_now and _batch != 0 and not _fresh.has(key):
+		_fresh[key] = _scene_state(node)
 	if not data_defaults.has(state.name):
 		data_defaults[state.name] = JSON.print(node.get_data())
 	return node
 
 
+func _select_data_node(node):
+	node.show()
+	node.set_facing(fighter.get_facing_int())
+	node.fighter_update()
+	node.set_facing(fighter.get_opponent_dir())
+	node.on_button_selected()
+
+
 # ActionButtons.on_action_selected / extra_updated: the extra panel learns the selected move.
 func _extra_select(state):
+	_panel_use()
 	if extra_node:
 		extra_node.selected_move_will_restart = true
 		extra_node.update_selected_move(state)
 
 
 func _extra_widgets():
+	_panel_use()
 	var out = []
 	_find_extra_widgets(extra_node, out)
 	return out
@@ -2196,7 +2464,9 @@ func _set_turn_sections():
 
 # The move's data node as this epoch has it (opened if it isn't yet; an open node is not re-opened).
 func _node_now(state):
-	return data_nodes[state.name] if data_nodes.has(state.name) else _open_data_node(state)
+	if data_nodes.has(state.name) and not _data_check.has(state.name):
+		return data_nodes[state.name]
+	return _open_data_node(state)
 
 
 func _widgets_of(node):
@@ -2446,24 +2716,24 @@ func _xy_settings(r):
 # Set 7's per-candidate factors and values: `xy` on a candidate of a move with aimed widgets (the paths one step longer
 # that exist), and `di_fine_all` on every candidate of a seat with DI enabled (not where set 5's di_fine steers it;
 # children only from a non-neutral DI).
-func _set7_meta(c, r):
+# cached (expand with xy_kids_cache): the xy children come from this decision's xy_kids when an expand already made
+# them for the same move, widget settings and xy (they depend on nothing else; exact keys: var2bytes).
+func _set7_meta(c, r, cached = false):
 	if not (set7.get("xy_fine", false) or set7.get("di_fine_all", false)):
 		return
 	if r.state != null and set7.xy_fine and _has_data(r.state):
-		var aimed = _aimed(r.state)
-		if not aimed.empty():
-			var kids = []
-			for j in range(aimed.size()):
-				var p = _xy_slot_path(r.xy, j)
-				var depth = _path_digits(p, 5).size()
-				if depth >= XY_DEPTH:
-					continue
-				if not _aimed_run(r.state, aimed[j], r, p)[0]:
-					continue
-				for digit in [1, 2, 3, 4]:
-					if _aimed_run(r.state, aimed[j], r, p, digit, depth)[0]:
-						kids.append(r.xy + ((digit * int(pow(5, depth))) << (XY_BITS * j)))
-			c.factors["xy"] = kids
+		var kids
+		var key = ""
+		if cached:
+			key = "%s:%d:%s" % [r.state.name, r.xy, var2bytes(r.widgets).hex_encode()]
+		if cached and xy_kids.has(key):
+			kids = xy_kids[key]
+		else:
+			kids = _xy_kids(r)
+			if cached:
+				xy_kids[key] = kids
+		if kids != null:
+			c.factors["xy"] = kids.duplicate()
 			c.values["xy"] = r.xy
 	var bullet = _s5("bullet_di") and d5.owns_bullet
 	if set7.di_fine_all and not bullet and fighter.di_enabled:
@@ -2478,6 +2748,25 @@ func _set7_meta(c, r):
 					kids.append(r.di_fine_all + digit * int(pow(5, depth)))
 		c.factors["di_fine_all"] = kids
 		c.values["di_fine_all"] = r.di_fine_all
+
+
+# Recipe r's xy children (the paths one step longer that exist), or null when its move has no aimed widgets.
+func _xy_kids(r):
+	var aimed = _aimed(r.state)
+	if aimed.empty():
+		return null
+	var kids = []
+	for j in range(aimed.size()):
+		var p = _xy_slot_path(r.xy, j)
+		var depth = _path_digits(p, 5).size()
+		if depth >= XY_DEPTH:
+			continue
+		if not _aimed_run(r.state, aimed[j], r, p)[0]:
+			continue
+		for digit in [1, 2, 3, 4]:
+			if _aimed_run(r.state, aimed[j], r, p, digit, depth)[0]:
+				kids.append(r.xy + ((digit * int(pow(5, depth))) << (XY_BITS * j)))
+	return kids
 
 
 # --- L3: moves with two or more XY widgets ---------------------------------------------------------------------
