@@ -287,6 +287,8 @@ func _node_state(n, root, out):
 		out.append(n.selected)
 		for i in range(n.get_item_count()):
 			out.append(n.is_item_disabled(i))
+			out.append(n.get_item_text(i))
+			out.append(n.get_item_id(i))
 	if n is Label or n is Button or n is LineEdit:
 		out.append(n.text)
 	var s = n.get_script()
@@ -346,7 +348,10 @@ func _reset_like(root, want):
 			if typeof(v) == w[0] and _state_value(v, root) == w[1]:
 				continue
 			if w[0] == TYPE_OBJECT and typeof(w[1]) == TYPE_STRING and w[1].begins_with("@"):
-				n.set(name, root.get_node(w[1].substr(1)))
+				var t = root.get_node_or_null(w[1].substr(1))
+				if t == null:
+					return false
+				n.set(name, t)
 			elif w[0] in [TYPE_ARRAY, TYPE_DICTIONARY, TYPE_OBJECT]:
 				return false
 			else:
@@ -371,6 +376,7 @@ func _state_value(v, root):
 		TYPE_DICTIONARY:
 			var a = []
 			for k in v:
+				a.append(typeof(k))
 				a.append(_state_value(k, root))
 				a.append(typeof(v[k]))
 				a.append(_state_value(v[k], root))
@@ -393,6 +399,7 @@ func _state_value(v, root):
 # list order. (Continue was in the round-robin before; all its variants are kept anyway, so its
 # turn only skipped. It is left out now; the kept lists are the same.)
 func generate():
+	end_batch()  # a batch left open (no end_batch) never outlives its decision
 	_new_epoch()
 	_activate_extra()
 	recipes = {}
@@ -736,6 +743,7 @@ func _category(state):
 # Candidate 0 of generate(): Continue with neutral DI and the default extras. Used for the
 # protocol's default continuation without paying for a full generate().
 func default_candidate():
+	end_batch()
 	_new_epoch()
 	_activate_extra()
 	di_values = _di_values()
@@ -1724,6 +1732,7 @@ func _describe_widget(w):
 # slider/count a number, check/toggle/height a bool, option an item index.
 # Returns {"candidate": {action, data, extra}} or {"error": message}.
 func probe(spec):
+	end_batch()
 	# Purity: a probe starts from fresh widgets, as generate() and expand() do, so earlier probes, previews and expands
 	# leave nothing behind in the panel (Robot's FlyDir memory, a Mutant juke left pressed). The fresh panel shows the
 	# JukeDir rows the turn-open panel left (the real panel hides rows a frame late), as the panel a probe read before.
@@ -2247,6 +2256,7 @@ func _changes_dir(e, reset):
 # (its switch sets) first where it has any. Every value it names is an extra_override `expand` accepts for any
 # candidate of that move. Needs l1_pool on for this seat. {"moves": [...]} or {"error": why}.
 func toggle_pool():
+	end_batch()
 	if set6.empty() or not set6.pool:
 		return {"error": "toggle_pool needs set 6 with l1_pool on for this seat's character"}
 	_new_epoch()  # purity: like expand, from fresh widgets

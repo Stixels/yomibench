@@ -1329,6 +1329,9 @@ func expand_batch(specs):
 	var held = []
 	var out = []
 	for sp in specs:
+		if typeof(sp) != TYPE_DICTIONARY or not (typeof(sp.get("seat")) in [TYPE_INT, TYPE_REAL]) or not (sp.get("seat") in [0, 1]):
+			out.append({"error": "each spec needs seat 0 or 1"})
+			continue
 		var seat = int(sp.seat)
 		if not seat in held and gens[seat].has_method("begin_batch"):
 			gens[seat].begin_batch()
