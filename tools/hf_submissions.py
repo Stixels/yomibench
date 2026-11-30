@@ -78,6 +78,8 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
             bad.append(f"the submission needs {f}")
     if not vs.NAME.fullmatch(name):
         bad.append("name: 1-40 of a-z 0-9 . _ -, starting and ending with a letter or digit")
+    elif vs.RESERVED.fullmatch(name):
+        bad.append(f"name: {vs.q(name)} is reserved (house generations, built-in bots and device names)")
     elif name in entered:
         bad.append(f"name: {vs.q(name)} is already entered; a new version needs a new name (like {name}-2)")
     for p, size in added.items():

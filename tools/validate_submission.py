@@ -225,7 +225,9 @@ def _scrub_paths(text: object, *roots: Path) -> str:
         if r is None:
             continue
         for p in {r, r.resolve()}:
-            for prefix in (str(p) + "\\", str(p) + "/", p.as_posix() + "/", str(p), p.as_posix()):
+            sp = str(p)
+            escaped = sp.replace("\\", "\\\\")
+            for prefix in (escaped + "\\\\", sp + "\\", sp + "/", p.as_posix() + "/", escaped, sp, p.as_posix()):
                 if prefix in s:
                     s = s.replace(prefix, "")
     return s

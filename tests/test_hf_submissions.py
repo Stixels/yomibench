@@ -28,6 +28,7 @@ def test_an_entry_only_adds_one_bot_folder_with_both_nets():
     assert any("already entered" in b for b in entry("bots/old-bot/entry.json")[1])
     assert any("name:" in b for b in entry("bots/My_Bot!/bot.npz")[1])
     assert any("name:" in b for b in entry("bots/my-bot\n/bot.npz")[1])
+    assert any("reserved" in b for b in entry("bots/nul/bot.npz")[1])
     big = entry("bots/my-bot/bot.npz", sizes={"bots/my-bot/bot.npz": 30 << 20})[1]
     assert any("the limit is" in b for b in big)
 
@@ -158,3 +159,18 @@ def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tm
     res2 = hs.check_one(FakeApi(moving=False), "r", 1, "me", {"0" * 64})
     assert res2 is not None and res2["valid"] is True
     assert events == ["merge", "bundle", "comment"]
+
+    # Unexpected post-merge tree raises RuntimeError before bundle.json or "Checks passed".
+    import pytest
+
+    class TamperedApi(FakeApi):
+        def list_repo_tree(self, repo, repo_type, revision, recursive=True):
+            if revision == "main" and self.merged:
+                return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10),
+                        SimpleNamespace(path="bots/my-bot/bot.npz", blob_id="SWAPPED", size=100)]
+            return super().list_repo_tree(repo, repo_type, revision, recursive)
+
+    events.clear()
+    with pytest.raises(RuntimeError, match="unexpected tree changes"):
+        hs.check_one(TamperedApi(moving=False), "r", 1, "me", {"0" * 64})
+    assert events == ["merge"]
