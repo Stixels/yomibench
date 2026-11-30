@@ -62,8 +62,11 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
     """The bot's name when the pull request only adds one bots/NAME/ folder with the nets (and maybe entry.json)."""
     if other:
         return None, [f"a submission only adds files; this one changes or deletes {vs.q(other[0], 80)}"]
-    names = {m.group(1) for p in added if (m := re.fullmatch(r"bots/([^/]+)/[^/]+", p))}
-    if len(names) != 1 or len(added) != sum(1 for p in added if p.startswith("bots/")):
+    matches = [re.fullmatch(r"bots/([^/]+)/[^/]+", p) for p in added]
+    if not matches or not all(matches):
+        return None, ["a submission adds one bots/NAME/ folder and nothing else"]
+    names = {m.group(1) for m in matches}
+    if len(names) != 1:
         return None, ["a submission adds one bots/NAME/ folder and nothing else"]
     name = names.pop()
     files = {p.split("/", 2)[2] for p in added}
@@ -73,7 +76,7 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
     for f in NETS:
         if f not in files:
             bad.append(f"the submission needs {f}")
-    if not vs.NAME.match(name):
+    if not vs.NAME.fullmatch(name):
         bad.append("name: 1-40 of a-z 0-9 . _ -, starting and ending with a letter or digit")
     elif name in entered:
         bad.append(f"name: {vs.q(name)} is already entered; a new version needs a new name (like {name}-2)")
@@ -138,10 +141,14 @@ def check_one(api, repo: str, num: int, me: str, house: set[str], dry: bool = Fa
     base = base_of(api, repo, d.git_reference, {c.commit_id for c in main})
     main_tree = tree(api, repo, "main")
     entered = {p.split("/")[1] for p in main_tree if p.startswith("bots/")}
+    head_tree = None
+    added = {}
     if base is None:
         name, bad = None, ["this pull request doesn't start from the dataset's main branch"]
     else:
-        name, bad = entry_folder(*changes(tree(api, repo, base), tree(api, repo, head)), entered)
+        head_tree = tree(api, repo, head)
+        added, other = changes(tree(api, repo, base), head_tree)
+        name, bad = entry_folder(added, other, entered)
     manifest = None
     if not bad:
         tmp = Path(tempfile.mkdtemp(prefix="yomibench-hf-"))
@@ -149,7 +156,7 @@ def check_one(api, repo: str, num: int, me: str, house: set[str], dry: bool = Fa
             got = {}
             for f in (*NETS, ENTRY):
                 p = f"bots/{name}/{f}"
-                if f == ENTRY and p not in tree(api, repo, head):
+                if f == ENTRY and p not in head_tree:
                     continue
                 got[f] = Path(hf_hub_download(repo, p, repo_type=KIND, revision=head, local_dir=tmp / "dl"))
             notes, bad = read_notes(got.get(ENTRY))
@@ -162,28 +169,47 @@ def check_one(api, repo: str, num: int, me: str, house: set[str], dry: bool = Fa
     out = {"pr": num, "author": d.author, "name": name, "commit": head, "valid": valid, "problems": bad}
     if dry:
         return out
-    api.comment_discussion(repo, num, reply(valid, name, bad, head, (manifest or {}).get("digest", "")),
-                           repo_type=KIND)
     if valid:
+        # Re-check the PR head right before merging so a push during validation cannot slip in unchecked content.
+        cur_head = api.list_repo_commits(repo, repo_type=KIND, revision=d.git_reference)[0].commit_id
+        if cur_head != head:
+            return None
         api.merge_pull_request(repo, num, repo_type=KIND)
+        # Verify main's tree gained only the exact checked blobs from this PR.
+        after_tree = tree(api, repo, "main")
+        post_added, post_other = changes(main_tree, after_tree)
+        expected_blobs = {p: head_tree[p][0] for p in added}
+        actual_blobs = {p: after_tree[p][0] for p in post_added}
+        if post_other or actual_blobs != expected_blobs:
+            raise RuntimeError(f"PR #{num} merged unexpected tree changes (other={post_other}, "
+                               f"added={sorted(actual_blobs)} vs expected={sorted(expected_blobs)})")
         record = {**manifest, "owner": d.author, "submission": {"pr": num, "commit": head}}
         api.create_commit(repo, repo_type=KIND, commit_message=f"Enter {name} (#{num})",
                           operations=[CommitOperationAdd(f"bots/{name}/bundle.json",
                                                          (json.dumps(record, indent=2, sort_keys=True) + "\n")
                                                          .encode())])
+        api.comment_discussion(repo, num, reply(True, name, bad, head, (manifest or {}).get("digest", "")),
+                               repo_type=KIND)
     else:
+        api.comment_discussion(repo, num, reply(False, name, bad, head, ""), repo_type=KIND)
         api.change_discussion_status(repo, num, "closed", repo_type=KIND)
     return out
 
 
 def load_house(path: Path | None) -> set[str]:
     if path is not None:
-        return vs.load_house_hashes(path)
-    import urllib.request
+        if not path.is_file():
+            raise RuntimeError(f"house-hashes file not found: {path}")
+        hashes = vs.load_house_hashes(path)
+    else:
+        import urllib.request
 
-    with urllib.request.urlopen(HOUSE_HASHES, timeout=30) as r:  # the published list: hashes only
-        data = json.loads(r.read(1 << 20))
-    return {h for h in data.get("hashes", []) if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h)}
+        with urllib.request.urlopen(HOUSE_HASHES, timeout=30) as r:  # the published list: hashes only
+            data = json.loads(r.read(1 << 20))
+        hashes = {h for h in data.get("hashes", []) if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h)}
+    if not hashes:
+        raise RuntimeError("house-hashes list is empty; refusing to check submissions")
+    return hashes
 
 
 def note(record: dict, log: Path | None) -> None:
@@ -196,6 +222,8 @@ def note(record: dict, log: Path | None) -> None:
 
 
 def run_once(api, repo: str, house: set[str], dry: bool = False, log: Path | None = None) -> list[dict]:
+    if not house:
+        raise ValueError("house hashes required (refusing to check with an empty house list)")
     me = api.whoami()["name"]
     done = []
     for disc in api.get_repo_discussions(repo, repo_type=KIND, discussion_type="pull_request",

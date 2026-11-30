@@ -22,10 +22,12 @@ def test_an_entry_only_adds_one_bot_folder_with_both_nets():
     assert entry("bots/my-bot/bot.npz", "bots/my-bot/entry.json") == ("my-bot", [])
     assert entry("bots/my-bot/entry.json")[1] == ["the submission needs bot.npz"]
     assert entry("bots/my-bot/bot.npz", "README.md")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
+    assert entry("bots/my-bot/bot.npz", "bots/README")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
     assert entry("bots/a/bot.npz", "bots/b/bot.npz")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
     assert any("may hold only" in b for b in entry("bots/my-bot/bot.npz", "bots/my-bot/value.npz")[1])
     assert any("already entered" in b for b in entry("bots/old-bot/entry.json")[1])
     assert any("name:" in b for b in entry("bots/My_Bot!/bot.npz")[1])
+    assert any("name:" in b for b in entry("bots/my-bot\n/bot.npz")[1])
     big = entry("bots/my-bot/bot.npz", sizes={"bots/my-bot/bot.npz": 30 << 20})[1]
     assert any("the limit is" in b for b in big)
 
@@ -55,3 +57,104 @@ def test_notes_come_only_from_a_small_entry_json(tmp_path):
     p.write_text("not json", encoding="utf-8")
     assert hs.read_notes(p)[1] == ["entry.json isn't JSON"]
     assert hs.read_notes(None) == ("", [])
+
+
+def test_zip_bomb_trailing_padding_is_refused(tmp_path):
+    import io
+    import zipfile
+    import numpy as np
+
+    buf = io.BytesIO()
+    np.save(buf, np.zeros((1,), dtype=np.float32))
+    padded = buf.getvalue() + (b"\x00" * 4096)
+    zpath = tmp_path / "bomb.npz"
+    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("w1.npy", padded)
+    bad = hs.vs.check_net_file(zpath)
+    assert bad and "size doesn't match its numpy header" in bad[0]
+
+
+def test_error_messages_never_leak_temp_paths(tmp_path):
+    import json
+    import numpy as np
+
+    val = tmp_path / "value.npz"
+    pol = tmp_path / "policy.npz"
+    np.savez(val, meta=np.array(json.dumps({"features": 99})), w1=np.zeros((2, 2), np.float32))
+    np.savez(pol, meta=np.array(json.dumps({"policy_features": 3})), w1=np.zeros((2, 2), np.float32))
+    bad, manifest = hs.vs.validate_nets("my-bot", "tester", val, pol)
+    assert bad and manifest is None
+    assert str(tmp_path) not in " ".join(bad) and tmp_path.as_posix() not in " ".join(bad)
+
+
+def test_house_hashes_refuses_missing_or_empty(tmp_path):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="not found"):
+        hs.load_house(tmp_path / "missing.json")
+    empty = tmp_path / "empty.json"
+    empty.write_text('{"hashes": []}', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="empty"):
+        hs.load_house(empty)
+    with pytest.raises(ValueError, match="house hashes required"):
+        hs.run_once(None, "r", set())
+
+
+def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    events = []
+    head_commits = ["head1", "head2"]  # moves before merge
+
+    class FakeApi:
+        def __init__(self, moving: bool):
+            self.moving = moving
+            self.calls = 0
+            self.merged = False
+
+        def get_discussion_details(self, repo, num, repo_type):
+            return SimpleNamespace(is_pull_request=True, status="open", git_reference="refs/pr/1",
+                                   author="alice", events=[])
+
+        def list_repo_commits(self, repo, repo_type, revision):
+            if revision == "main":
+                return [SimpleNamespace(commit_id="base0")]
+            self.calls += 1
+            cid = head_commits[min(self.calls - 1, 1)] if self.moving else "head1"
+            return [SimpleNamespace(commit_id=cid), SimpleNamespace(commit_id="base0")]
+
+        def list_repo_tree(self, repo, repo_type, revision, recursive=True):
+            if revision == "base0" or (revision == "main" and not self.merged):
+                return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10)]
+            return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10),
+                    SimpleNamespace(path="bots/my-bot/bot.npz", blob_id="b1", size=100)]
+
+        def merge_pull_request(self, repo, num, repo_type):
+            self.merged = True
+            events.append("merge")
+
+        def create_commit(self, repo, repo_type, commit_message, operations):
+            events.append("bundle")
+
+        def comment_discussion(self, repo, num, text, repo_type):
+            events.append("comment")
+
+    import sys
+
+    dummy_bot = tmp_path / "bot.npz"
+    dummy_bot.write_bytes(b"x")
+    fake_hf = SimpleNamespace(
+        CommitOperationAdd=lambda path, data: (path, data),
+        hf_hub_download=lambda *a, **kw: str(dummy_bot),
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+    monkeypatch.setattr(hs.vs, "validate_bot", lambda *a, **kw: ([], {"name": "my-bot", "digest": "a" * 64}))
+
+    # Moving head aborts without merging or commenting.
+    res = hs.check_one(FakeApi(moving=True), "r", 1, "me", {"0" * 64})
+    assert res is None and events == []
+
+    # Stable head merges + writes bundle.json BEFORE posting "Checks passed".
+    res2 = hs.check_one(FakeApi(moving=False), "r", 1, "me", {"0" * 64})
+    assert res2 is not None and res2["valid"] is True
+    assert events == ["merge", "bundle", "comment"]

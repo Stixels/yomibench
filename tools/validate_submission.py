@@ -103,7 +103,7 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
         bad.append(f"unknown entry keys {', '.join(q(k, 30) for k in sorted(map(str, extra))[:5])} "
                    f"(allowed: {', '.join(sorted(ENTRY_KEYS))})")
     name, owner = entry.get("name"), entry.get("owner")
-    if not isinstance(name, str) or not NAME.match(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name):
         bad.append("name: 1-40 of a-z 0-9 . _ -, starting and ending with a letter or digit")
     elif RESERVED.match(name):
         bad.append(f"name: {q(name)} is reserved (house generations, built-in bots and device names)")
@@ -157,7 +157,7 @@ def unpack(bundle: Path, into: Path) -> tuple[Path | None, list[str]]:
         tops = {n.split("/", 1)[0] for n in names}
         top = next(iter(tops)) if len(tops) == 1 else None
         allowed = {f"{top}/", f"{top}/bundle.json", f"{top}/value.npz", f"{top}/policy.npz"}
-        if top is None or not NAME.match(top) or set(names) - allowed or f"{top}/bundle.json" not in names:
+        if top is None or not NAME.fullmatch(top) or set(names) - allowed or f"{top}/bundle.json" not in names:
             return None, [f"bundle: unexpected entries {', '.join(q(n, 40) for n in sorted(set(names) - allowed)[:5])}"
                           if top else "bundle: a bundle holds exactly one NAME/ folder"]
         if any(i.flag_bits & 0x1 for i in infos):
@@ -197,20 +197,38 @@ def check_net_file(path: Path, max_arrays: int = MAX_ARRAYS, max_bytes: int = MA
             return [f"{name}: at most {max_arrays} uniquely named arrays, nothing else"]
         total = 0
         for i in infos:
+            if i.file_size > max_bytes:
+                return [f"{name}: more than {max_bytes >> 20} MB of arrays"]
             try:
                 with z.open(i) as f:
                     version = npf.read_magic(f)
                     shape, _, dtype = (npf.read_array_header_1_0(f) if version == (1, 0)
                                        else npf.read_array_header_2_0(f))
+                    hdr_bytes = f.tell()
             except Exception:
                 return [f"{name}: {q(i.filename, 40)} isn't a numpy array"]
             if dtype.hasobject or dtype.kind not in "fiubU":
                 return [f"{name}: {q(i.filename, 40)} has dtype {dtype}; nets hold numbers only"]
             size = int(np.prod(shape, dtype=np.int64)) * dtype.itemsize if shape else dtype.itemsize
-            total += size
+            if i.file_size != hdr_bytes + size:
+                return [f"{name}: {q(i.filename, 40)} size doesn't match its numpy header"]
+            total += max(size, i.file_size)
             if total > max_bytes:
                 return [f"{name}: more than {max_bytes >> 20} MB of arrays"]
     return []
+
+
+def _scrub_paths(text: object, *roots: Path) -> str:
+    """Remove local directory prefixes from an exception message so checker temp paths never appear in PR replies."""
+    s = str(text)
+    for r in roots:
+        if r is None:
+            continue
+        for p in {r, r.resolve()}:
+            for prefix in (str(p) + "\\", str(p) + "/", p.as_posix() + "/", str(p), p.as_posix()):
+                if prefix in s:
+                    s = s.replace(prefix, "")
+    return s
 
 
 def check_value_net(path: Path) -> list[str]:
@@ -228,7 +246,7 @@ def check_value_net(path: Path) -> list[str]:
         cats = np.zeros((1, len(enc.CATEGORY_OF_SLOT)), np.int64)
         out = forward(net.p, nums, cats, enc.CATEGORY_OF_SLOT)
     except Exception as e:  # missing tensors, mismatched shapes, bad metadata
-        return [f"value.npz: the net can't score a position ({type(e).__name__}: {q(e, 120)})"]
+        return [f"value.npz: the net can't score a position ({type(e).__name__}: {q(_scrub_paths(e, path.parent), 120)})"]
     if out.shape != (1,) or not np.isfinite(out).all():
         return ["value.npz: the net's output isn't one finite value per position"]
     return []
@@ -264,7 +282,7 @@ def check_policy_net(path: Path) -> list[str]:
     try:
         net = PolicyNet.load(path)
     except Exception as e:
-        return [f"policy.npz: doesn't load ({type(e).__name__}: {q(e, 120)})"]
+        return [f"policy.npz: doesn't load ({type(e).__name__}: {q(_scrub_paths(e, path.parent), 120)})"]
     if any(a.dtype.kind == "f" and not np.isfinite(a).all() for a in net.p.values()):
         return ["policy.npz: a weight is NaN or infinite"]
     return []
@@ -295,7 +313,7 @@ def validate(entry: object, bundle: Path, author: str | None = None, house: set[
         try:
             manifest = _verify_dir(d)
         except (LadderError, ValueError, KeyError, TypeError) as e:
-            return bad + [f"bundle: {q(e, 160)}"], None
+            return bad + [f"bundle: {q(_scrub_paths(e, d, tmp), 160)}"], None
         if "value.npz" not in manifest["files"]:
             return bad + ["the Arena's search needs a value net (value.npz) in the bundle"], manifest
         if need_policy and "policy.npz" not in manifest["files"]:
@@ -343,7 +361,7 @@ def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: ob
     a bundle owned by `owner` (the submitter's account), and the bundle gets every check; both nets are required."""
     from yomibench.ladder import LadderError, pack
 
-    if not isinstance(name, str) or not NAME.match(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name):
         return check_entry({"name": name, "owner": owner, "bundle_sha256": "0" * 64,
                             "candidate_set": (arena_spec() or {}).get("candidate_set")}, entered=entered or []), None
     if not isinstance(notes, str) or len(notes) > 500:
@@ -373,7 +391,7 @@ def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: ob
         try:
             pack(name, owner, value, policy, zip_, notes)
         except (LadderError, ValueError, KeyError, TypeError) as e:
-            return [q(e, 200)], None
+            return [q(_scrub_paths(e, tmp, value.parent, policy.parent), 200)], None
         entry = {"name": name, "owner": owner, "bundle_sha256": _sha256(zip_),
                  "candidate_set": (arena_spec() or {}).get("candidate_set"), "notes": notes}
         return validate(entry, zip_, owner, house, entered if entered is not None else None, need_policy=True)
@@ -399,7 +417,7 @@ def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house:
         try:
             nets = botfile.split(bot, tmp)
         except (ValueError, OSError, zipfile.BadZipFile) as e:
-            return [f"bot file: {str(e)[:200]} (pack your nets with: python -m yomibench.botfile pack)"], None
+            return [f"bot file: {q(_scrub_paths(e, tmp, bot.parent), 200)} (pack your nets with: python -m yomibench.botfile pack)"], None
         return validate_nets(name, owner, nets["value"], nets["policy"], notes, house, entered)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
