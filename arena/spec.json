@@ -19,7 +19,7 @@
  "mod_md5": "d358bc593c85d7f60b8baf74d6933801",
  "harness": {
   "version": "0.1.0",
-  "code_sha256": "4e731dc2e59fb514d22135675cfb350ee93fec9ab53a939e01b73f69ca05630c"
+  "code_sha256": "eaf181ea336d736721649e3dece29e2cf0c64979e92bb45d98d21bbd525bad5b"
  },
  "candidate_set": 7,
  "set5": "all",
@@ -44,6 +44,7 @@
  ],
  "max_turns": 1000,
  "search": "smart-12",
+ "house_policy_sha256": "893fd9171a0e19818c3f6b96a931944f8e44003ac666c13bc3eb8921c9fadc67",
  "pairs_per_pairing": 1,
  "shards_per_block": 5,
  "seed": 20261130

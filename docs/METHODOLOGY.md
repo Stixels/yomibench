@@ -9,7 +9,7 @@ turn a small game of guessing, where the best play is usually a mix of moves rat
 The game's moves have continuous parameters, so the bot first turns the menu into a finite list per player: each
 legal move with a set of parameter values (a few aims, directions and timings), plus the extra-panel options
 (DI, feints, reverses and each character's own toggles). Legality always comes from the game's own action panel.
-The list is the *candidate set*; set 6 is the finest so far. More options mean a stronger but slower bot.
+The list is the *candidate set*; set 7 is the finest so far. More options mean a stronger but slower bot.
 
 ## 2. Preview and solve
 

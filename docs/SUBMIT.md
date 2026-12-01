@@ -42,7 +42,7 @@ These are the same checks the checker runs:
 - that both nets are there and each is the kind it's filed as (the Arena's search uses both);
 - that your nets aren't HustleBot's own (checked by their arrays against the house models, published or not: weights
   are published two generations behind the current best, and entering them as yours is refused);
-- that the nets' features version is the one the Arena plays;
+- that each net's features version is one the Arena accepts (`3` or `4` for value nets; `3` for policy nets);
 - the name and notes.
 
 ## What a compatible net is
@@ -66,8 +66,8 @@ converted after the fact.
   position from both seats' views and takes half the difference, so train for "who wins from this seat's view", in
   [-1, 1].
 - **The policy net:** scores each of a seat's candidate moves in a position (`src/yomibench/policy.py`, `PolicyNet`).
-  In Era 2 (`candidate set 7`, `smart-12` search), the policy net builds each seat's shortlist (up to 12 moves) before
-  the double-oracle solve.
+  In Era 2 (`candidate set 7` with `switch_sets` enabled, rules hash `d1bd8211465b`, `smart-12` search), the policy net
+  builds each seat's shortlist (up to 12 moves) before the double-oracle solve.
 - **Characters (uniform 5-character play):** the Arena plays all five characters (`Cowboy`, `Ninja`, `Wizard`, `Mutant`,
   `Robot`) with **equal pairs per pairing** across all 25 character matchups (seat-swapped) for a uniform comparison. A
   character a net never saw still loads and plays, as an unknown fighter whose own fields read as neutral, but it will
@@ -95,5 +95,5 @@ build, the mod, the play code, the candidate set and its rules, the net features
 result records the versions it actually ran on, and the leaderboard says which spec it rates. When the spec changes, a
 new rating era starts.
 
-A new features version or candidate set means nets trained on the old one can't enter the new era. We announce those
-changes on the site at least 14 days ahead, so you have time to retrain.
+A new features version or candidate set means nets trained on the old one can't enter the new era. Once submissions are
+open, we announce those changes on the site at least 14 days ahead, so you have time to retrain.
