@@ -16,6 +16,10 @@ uv sync --extra train --extra test
 uv run pytest -q                       # tests that need the game skip without it
 ```
 
+Building an Arena entry? Check out the current era's tag instead, so you train and test on exactly the code that rates
+you: `git clone --branch arena-2.0.0 https://github.com/Stixels/yomibench` (`evaluation` in
+[arena/spec.json](https://github.com/Stixels/yomibench/blob/main/arena/spec.json) names the version).
+
 ## Finding the game
 
 yomibench looks in your Steam libraries (the default Steam folder and every library it lists). To point it at a

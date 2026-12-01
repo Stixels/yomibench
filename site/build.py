@@ -964,6 +964,12 @@ def search_parts(search: str) -> tuple[str, str]:
     return (search or "?", "Every bot plays the same search with its own nets.")
 
 
+def era_tag(aspec: dict) -> str:
+    """The git tag of the spec's evaluation version (arena/README.md), "" for a spec without one."""
+    v = (aspec or {}).get("evaluation")
+    return f"arena-{v}" if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else ""
+
+
 def era_name(aspec: dict) -> str:
     """"Era 2" for the current spec: eras are counted by the spec changes that played rated games (ERA_STARTS)."""
     h = spec_hash(aspec) if aspec else ""
@@ -999,9 +1005,14 @@ def era_format(aspec: dict, house_names: list[str]) -> str:
             + f'<li><b>Bot file:</b> one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
             f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3. Nothing you send is run as '
             f'code.</li><li><b>Ratings:</b> a Bradley&ndash;Terry fit over every rated game of the era, with 95% '
-            f'intervals.</li><li><b>Pinned:</b> the game build, the engine, the play code and the rules are fixed in '
-            f'<a href="{REPO}/blob/main/arena/spec.json">arena/spec.json</a>{" since " + esc(start[0]) if start else ""}'
-            f' (spec {spec_hash(aspec)}). New rules start a new era, announced at least 14 days ahead.</li>'
+            f'intervals.</li><li><b>Pinned:</b> '
+            + (f'evaluation {esc(aspec["evaluation"])}, the code at git tag <a href="{REPO}/tree/{era_tag(aspec)}">'
+               f'{era_tag(aspec)}</a>: ' if era_tag(aspec) else "")
+            + f'the game build ({esc(str((aspec.get("game") or {}).get("version", "?")))}), the simulator build '
+            f'({esc(str((aspec.get("engine") or {}).get("build_sha", "?"))[:7])}), the play code and the rules are fixed '
+            f'in <a href="{REPO}/blob/main/arena/spec.json">arena/spec.json</a>{" since " + esc(start[0]) if start else ""}'
+            f' (spec {spec_hash(aspec)}). New rules start a new era, announced at least 14 days ahead; ratings from '
+            f'different versions are never compared.</li>'
             f'</ul></div></details>')
     return (f'<section class="format" id="format"><div class="sechead"><div><p class="eyebrow">{esc(era_name(aspec))} '
             f'rules</p><h2>How entries are rated</h2></div></div><div class="facts">{facts}</div>{why}{fine}</section>')
@@ -1587,8 +1598,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                    f'<td class="num hide-s">{era_games.get(b, 0):,}</td></tr>')
     n_games = sum(n for _, _, _, n in era_res)
     n_entries = len(entered)
-    state = (f'Open since {era_start[0]}' if era_start and sub_open_now else "Open" if sub_open_now
-             else "Submissions closed") + (f' · {n_entries} entr{"y" if n_entries == 1 else "ies"} · '
+    state = (f'v{aspec["evaluation"]} · ' if era_tag(aspec) else "") + \
+        (f'Open since {era_start[0]}' if era_start and sub_open_now else "Open" if sub_open_now
+         else "Submissions closed") + (f' · {n_entries} entr{"y" if n_entries == 1 else "ies"} · '
                                            f'{n_games:,} rated game{"" if n_games == 1 else "s"}')
     seat = (f'<a class="openseat" href="{L("/enter/")}"><span class="gb ghost" aria-hidden="true">+</span><span><b>Your bot '
             f'here</b><span class="small">{"Be the first entry." if not n_entries else "Train two nets on your PC and enter."}'
@@ -1888,7 +1900,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     pub = next((r["generation"] for r in reversed(rels) if house(r["generation"]) not in weights_lag), None)
     steps = [
         ("Set up", "Your Steam copy of the game, Python 3.11+ and uv.", "/enter/setup/", "Setup guide",
-         f"git clone {REPO}\ncd yomibench\nuv sync --extra train"),
+         f"git clone{' --branch ' + era_tag(aspec) if era_tag(aspec) else ''} {REPO}\ncd yomibench\n"
+         "uv sync --extra train"),
         ("Train a value net", "Self-play, train, test, repeat. Your best net is kept."
          + (f" Tip: start from g{pub}'s public weights." if pub else ""), "/enter/training/", "Training guide",
          f"uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train --candidate-set {cset}"),
@@ -1920,7 +1933,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
          "at home (Training guide, \"Test it like the Arena\")."),
         ("Can I start from HustleBot?", "Yes, from its value net: each release publishes one generation's weights, "
          "two generations behind the current best" + (f" (g{pub} now)" if pub else "") + ". Fine-tune it with the "
-         "training loop's --start-from. HustleBot's own nets, unchanged, are refused as entries."),
+         "training loop's --start-from. Its policy net isn't published: train your own from your self-play (step 3). "
+         "HustleBot's own nets, unchanged, are refused as entries."),
         ("Is what I submit public?", "Yes. An entry is a pull request on a public Hugging Face dataset, under your "
          "account. Only the arrays are stored; nothing is run as code."),
         ("Can I update my bot?", "Enter the new version under a new name (my-bot-2). Names are first come, first "
