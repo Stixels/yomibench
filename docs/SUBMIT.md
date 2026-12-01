@@ -52,23 +52,26 @@ trained with the public harness (`tools/train_loop.py` for the value net and `yo
 net, see [Training](TRAINING.md)) meet all of this. A net from another trainer must match it exactly, and can't be
 converted after the fact.
 
-- **The file:** a `.npz` of arrays plus a `meta` entry, a JSON string with `features` (the features version, 3 today),
-  `vocab` (name to id for each category) and `raw_defaults` (each character's starting values). A policy net's `meta`
-  also has `policy_features` and `cand_vocab`. It loads with `allow_pickle=False`.
-- **The inputs:** features version 3, from `src/yomibench/features.py`. Each position is encoded from one seat's view,
-  mirrored so the opponent is always on the positive side: 355 numbers (their names, in order, are
-  `features.NUMERIC_NAMES`) and 22 names (fighter state, stance and character for each side, then the kind and state of
-  up to 8 objects). The net standardizes the numbers with its own `mean` and `std` arrays, and turns each name into its
-  `vocab` id, looked up in an embedding table per category (`emb_state`, `emb_stance`, `emb_char`, `emb_kind`,
-  `emb_ostate`; row 0 is "unknown").
+- **The file:** a `.npz` of arrays plus a `meta` entry, a JSON string with `features` (3 or 4 for value nets; 3 for
+  policy nets), `vocab` (name to id for each category) and `raw_defaults` (each character's starting values). A policy
+  net's `meta` also has `policy_features` and `cand_vocab`. It loads with `allow_pickle=False`.
+- **The inputs:** features version 3 (`src/yomibench/features.py`) or version 4 (`src/yomibench/features_v4.py`, which
+  adds frame-data/hitbox extensions via `features_ext.py`). Each position is encoded from one seat's view, mirrored so
+  the opponent is always on the positive side: 355 base numbers (`features.NUMERIC_NAMES`) and 22 names (fighter state,
+  stance and character for each side, then the kind and state of up to 8 objects). The net standardizes the numbers
+  with its own `mean` and `std` arrays, and turns each name into its `vocab` id, looked up in an embedding table per
+  category (`emb_state`, `emb_stance`, `emb_char`, `emb_kind`, `emb_ostate`; row 0 is "unknown").
 - **The value net:** two or more ReLU hidden layers. With two, the keys are `w1 b1 w2 b2` and the output `w3 b3`;
   deeper nets add `wh3 bh3 ...` and end in `w_out b_out`. The output is one number through `tanh`. The search scores a
   position from both seats' views and takes half the difference, so train for "who wins from this seat's view", in
   [-1, 1].
 - **The policy net:** scores each of a seat's candidate moves in a position (`src/yomibench/policy.py`, `PolicyNet`).
-  The search keeps the moves it ranks highest when it can't afford to try them all.
-- **Characters:** the Arena plays all five. A character a net never saw still loads and plays, as an unknown fighter
-  whose own fields read as neutral, but it will play that matchup blind.
+  In Era 2 (`candidate set 7`, `smart-12` search), the policy net builds each seat's shortlist (up to 12 moves) before
+  the double-oracle solve.
+- **Characters (uniform 5-character play):** the Arena plays all five characters (`Cowboy`, `Ninja`, `Wizard`, `Mutant`,
+  `Robot`) with **equal pairs per pairing** across all 25 character matchups (seat-swapped) for a uniform comparison. A
+  character a net never saw still loads and plays, as an unknown fighter whose own fields read as neutral, but it will
+  play that matchup blind.
 
 `src/yomibench/valuenet.py` (`ValueNet.load`, `forward`) and `src/yomibench/policy.py` (`PolicyNet.load`) are the
 reference: if they load your files, the search can use them. The checks above do exactly that.

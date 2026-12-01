@@ -15,7 +15,7 @@ spec = importlib.util.spec_from_file_location("validate_submission",
 vs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vs)
 
-GOOD = {"name": "ours-v1", "owner": "Someone", "bundle_sha256": "0" * 64, "candidate_set": 6,
+GOOD = {"name": "ours-v1", "owner": "Someone", "bundle_sha256": "0" * 64, "candidate_set": 7,
         "settings": {"prune_k": 8}}
 
 
@@ -34,7 +34,7 @@ def test_the_entry_schema_allows_only_narrowing_settings_and_real_owners():
     assert any("name:" in b for b in vs.check_entry({**GOOD, "name": "trailing."}))
     assert any("unknown entry keys" in b for b in vs.check_entry({**GOOD, "code": "import os"}))
     assert vs.check_entry([1, 2]) == ["the entry must be a JSON object"]
-    assert any("candidate set 6" in b for b in vs.check_entry({**GOOD, "candidate_set": 5}))
+    assert any("candidate set 7" in b for b in vs.check_entry({**GOOD, "candidate_set": 5}))
     assert any("candidate_set" in b for b in vs.check_entry({k: v for k, v in GOOD.items() if k != "candidate_set"}))
     assert vs.check_entry(GOOD, author="someone") == []  # GitHub logins compare case-insensitively
     assert any("isn't the submitter" in b for b in vs.check_entry(GOOD, author="mallory"))

@@ -184,7 +184,10 @@ WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behin
 ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena rates on its own games alone
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
-ERA_STARTS = {"d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01")}
+ERA_STARTS = {
+    "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
+    "db902ab52ab8": ("Nov 30, 2026", "d9feb02ae9da"),
+}
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
 
