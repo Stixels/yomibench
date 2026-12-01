@@ -54,13 +54,26 @@ def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
     vids = [video(v, n, prev, "featured") for v in card.get("featured") or []]
     if (card.get("cowboy_cast_source") or {}).get("source") == "gate":  # older cards' casts were self-play
         vids += [video(v, n, prev, "cast") for v in card.get("cowboy_cast") or []]
+    dm_card = card.get("directed_matchups")
+    dm_rel = None
+    if isinstance(dm_card, dict) and isinstance(dm_card.get("matchups"), dict) and dm_card["matchups"]:
+        dm_rel = {
+            "source": dm_card.get("source") or "gate",
+            "games": dm_card.get("games"),
+            "matchups": {k.replace("-", " vs "): block(b) for k, b in dm_card["matchups"].items()},
+        }
+    gate_obj = {
+        "pooled": block(vo.get("pooled") or {}),
+        "matchups": {k.replace("-", " vs "): block(b) for k, b in (vo.get("pairings") or {}).items()},
+    }
+    if dm_rel is not None:
+        gate_obj["directed_matchups"] = dm_rel
     rel = {
         "generation": n, "promoted_utc": card.get("promoted"), "opponent_generation": prev,
         "era": {"settings": card.get("settings"), "candidate_set": card.get("candidate_set")},
         "model_sha256": Path(str(card.get("model", ""))).stem or None,
         "games_trained": (card.get("games_trained") or {}).get("total"),
-        "gate": {"pooled": block(vo.get("pooled") or {}),
-                 "matchups": {k.replace("-", " vs "): block(b) for k, b in (vo.get("pairings") or {}).items()}},
+        "gate": gate_obj,
         "anchors": anchors,
         "videos": [{k: v for k, v in x.items() if k != "source"} for x in vids],
     }
