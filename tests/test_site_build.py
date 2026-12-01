@@ -171,10 +171,10 @@ def test_a_new_spec_says_its_rating_era_started():
 
 
 def test_the_arena_is_not_open_yet(tmp_path):
-    """Until the Arena rates on its own games, the home page says submissions are closed and the format undecided,
-    labels the ladder as promotion-test ratings, and offers no seat to enter."""
+    """Until the Arena rates on its own games, the home page says submissions are closed and states the Era 2 uniform
+    5-character format, labels the ladder as promotion-test ratings, and offers no seat to enter."""
     home = read(site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)]), "/")
-    assert "Submissions closed" in home and "being decided" in home and "These are not Arena ratings" in home
+    assert "Submissions closed" in home and "uniform 5-character play" in home and "These are not Arena ratings" in home
     assert "HustleBot generations" in home and "Open seat" not in home and "Recent promotions" in home
 
 

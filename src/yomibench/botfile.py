@@ -34,17 +34,27 @@ def _meta_entry(text: str) -> bytes:
     return buf.getvalue()
 
 
+def _zip_info(name: str) -> zipfile.ZipInfo:
+    """Deterministic zip entry header (fixed timestamp, OS, mode, uncompressed) so pack/split hashes are reproducible
+    across operating systems."""
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_STORED
+    info.create_system = 3
+    info.external_attr = 0o600 << 16
+    return info
+
+
 def pack(value: Path, policy: Path, out: Path) -> Path:
     """One bot file from a value net and a policy net."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-        z.writestr("meta.npy", _meta_entry(json.dumps(header())))
+        z.writestr(_zip_info("meta.npy"), _meta_entry(json.dumps(header())))
         for kind, path in (("value", value), ("policy", policy)):
             with zipfile.ZipFile(path) as src:
                 for info in src.infolist():
                     if not info.filename.endswith(".npy") or "/" in info.filename:
                         raise ValueError(f"{path}: {info.filename!r} isn't a top-level .npy array")
-                    z.writestr(f"{kind}.{info.filename}", src.read(info))
+                    z.writestr(_zip_info(f"{kind}.{info.filename}"), src.read(info))
     return out
 
 
@@ -83,7 +93,7 @@ def split(path: Path, into: Path) -> dict[str, Path]:
                 raise ValueError(f"the bot file has no {k} net (no {k}.meta)")
             with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as dst:
                 for i in mine:
-                    dst.writestr(i.filename[len(k) + 1:], z.read(i))
+                    dst.writestr(_zip_info(i.filename[len(k) + 1:]), z.read(i))
     return outs
 
 

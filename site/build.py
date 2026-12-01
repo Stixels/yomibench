@@ -184,7 +184,10 @@ WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behin
 ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena rates on its own games alone
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
-ERA_STARTS = {"d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01")}
+ERA_STARTS = {
+    "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
+    "1426f7af96b0": ("Nov 30, 2026", "d9feb02ae9da"),
+}
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
 
@@ -1417,8 +1420,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     else:
         board_eyebrow, board_title = "House ladder", "HustleBot generations"
         board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
-                      "(mostly Cowboy). These are not Arena ratings: how Arena matches will be weighted is still being "
-                      "decided.")
+                      "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
+                      "uniformly, seat-swapped.")
         note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
                 f"{gate_history(rels)} Compare ratings within an era.")
     ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
@@ -1517,13 +1520,12 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 (f"{total_test:,}", "promotion-test games"), (str(len(vids)), "replays in the real game"),
                 (str(len(CHARACTERS)), "characters"))) + "</div>")
     status = ("" if arena_only else
-              '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Rating format '
-              'being decided</span></div>')
+              '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Era 2 · uniform '
+              '5-character play</span></div>')
     intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, rated on the Arena's own ranked matches."
              if arena_only else
-             "A bot arena for <i>Your Only Move Is HUSTLE</i>. It isn't open yet: submissions are closed while we decide "
-             "how Arena matches are weighted and rated. Until then, this page follows HustleBot, the house bot, as it "
-             "trains.")
+             "A bot arena for <i>Your Only Move Is HUSTLE</i>. Submissions open soon for Era 2 (all 5 characters "
+             "played uniformly, seat-swapped). Until then, this page follows HustleBot, the house bot, as it trains.")
     body = (f'<header class="pagehead arenahead"><p class="eyebrow">Your Only Move Is HUSTLE · bot arena</p>'
             f'<h1>The Arena</h1><p class="lead">{intro}</p>{status}</header>'
             f'{hero}{strip}{ladder}<div class="twocol">{matchup_sec}<div class="stack">{recent}'

@@ -62,7 +62,7 @@ BOTS = ROOT / "arena" / "bots.json"  # bots already entered
 # Search settings a phase-1 entry may set, each of which can only narrow the Arena's fixed search:
 # a policy net shortlists moves before the value net's search (yomibench.bots.PolicyPrune).
 SETTINGS = {
-    "prune_k": (int, 4, 32),                 # keep the policy's top K candidates
+    "prune_k": (int, 4, 12),                 # keep the policy's top K candidates (narrows smart-12's 12-move shortlist)
     "prune_scope": (str, ("own", "both")),   # prune only this bot's own moves, or both seats' in its search
 }
 NEEDS = {"prune_k": "policy.npz", "prune_scope": "policy.npz"}
