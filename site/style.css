@@ -138,6 +138,11 @@ section { display: flex; flex-direction: column; gap: var(--s4); }
 .arenahead { gap: var(--s2); margin-bottom: calc(-1 * var(--s4)); }
 .arenahead h1 { font-size: var(--fs-xl); }
 .arenahead .lead { font-size: var(--fs-base); }
+.headrow { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s4) var(--s6); }
+.headtext { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; flex: 1 1 520px; }
+.ladmeta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.ladmeta .pill:not(.closed) { color: var(--win); border-color: color-mix(in srgb, var(--win) 45%, var(--line)); background: var(--win-soft); }
+.primarycard { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), var(--panel) 80%); }
 .hero { position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--s6); align-items: center;
         padding: clamp(20px, 3.5vw, 40px); border-radius: 22px; border: 1px solid var(--line); overflow: hidden; isolation: isolate;
         background: radial-gradient(900px 420px at 12% -20%, var(--hero-glow), transparent 65%),
@@ -183,7 +188,7 @@ section { display: flex; flex-direction: column; gap: var(--s4); }
 .tile.big .tval { color: var(--accent-ink); }
 .tsub { font-size: var(--fs-xs); color: var(--muted); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s3); flex-direction: unset; }
-.cards.three { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.cards.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
 .card { display: flex; flex-direction: column; gap: 4px; padding: var(--s5); background: var(--panel); border: 1px solid var(--line);
         border-radius: var(--r-lg); text-decoration: none; color: var(--ink); transition: border-color 0.15s, transform 0.15s; min-width: 0; }
 .card:hover { border-color: var(--accent); color: var(--ink); transform: translateY(-2px); }
@@ -320,7 +325,7 @@ details.explain > div { display: flex; flex-direction: column; gap: var(--s3); m
 .feed .n { font: 500 var(--fs-xs) var(--mono); color: var(--muted); text-align: right; }
 
 /* replay cards */
-.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--s4); }
+.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: var(--s4); }
 details .rgrid { margin-top: var(--s3); }
 .rcard { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; min-width: 0;
          transition: border-color 0.15s, transform 0.15s; }
@@ -428,13 +433,34 @@ details.panel .tablewrap { margin: var(--s2) 0 var(--s2); }
 .rec.withvid .recval { color: var(--accent-ink); }
 .recwho a { font: 600 var(--fs-sm) var(--display); text-decoration: none; }
 
-/* Get started */
-.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--s3); }
-.steps li { counter-increment: step; display: flex; flex-direction: column; gap: var(--s3); background: var(--panel); border: 1px solid var(--line);
-            border-radius: var(--r-lg); padding: var(--s5); min-width: 0; }
-.steps li::before { content: counter(step, decimal-leading-zero); font: 700 var(--fs-xl)/1 var(--display); color: var(--accent); }
-.steps h2 { font-size: var(--fs-md); }
-.steps p { color: var(--ink-2); font-size: var(--fs-sm); flex: 1; }
+/* Enter a bot: the format card and the steps from a copy of the game to the ladder */
+.format { gap: var(--s4); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: var(--s3); }
+.fact { display: flex; flex-direction: column; gap: 4px; padding: var(--s4) var(--s5); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; }
+.fact b { font: 700 var(--fs-lg)/1.15 var(--display); color: var(--ink); }
+.fact:first-child { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), var(--panel) 85%); }
+.fact:first-child b { color: var(--accent-ink); }
+.fact p { color: var(--ink-2); font-size: var(--fs-sm); }
+/* the steps run top to bottom: what to do on the left, the commands beside it */
+.funnel { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.funnel > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--s4) var(--s6); align-items: start;
+               background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s5); min-width: 0; }
+.funnel > li.last { align-items: center; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: linear-gradient(90deg, var(--accent-soft), var(--panel) 70%); }
+.ftext { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.fgo { display: flex; justify-content: flex-start; }
+.funnel p { color: var(--ink-2); font-size: var(--fs-sm); }
+.funnel .cmd { white-space: pre; overflow-wrap: normal; }
+.fhead { display: flex; align-items: center; gap: var(--s3); }
+.fnum { flex: none; width: 30px; height: 30px; border-radius: 999px; display: inline-grid; place-items: center; font: 700 var(--fs-sm) var(--display);
+        color: var(--on-accent); background: var(--accent); }
+@media (max-width: 860px) { .funnel > li { grid-template-columns: minmax(0, 1fr); } }
+.faqs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--s2); align-items: start; }
+details.faq > summary { font-size: var(--fs-sm); }
+details.faq p { color: var(--ink-2); font-size: var(--fs-sm); padding-bottom: var(--s2); }
+.erastrip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); background: var(--panel);
+            border: 1px solid var(--line); border-radius: var(--r-lg); }
+.erastrip .more { margin-left: auto; }
+.chip i { font-style: normal; color: var(--muted); }
 .cmd { margin: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; overflow-x: auto;
        font-size: 0.8rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -453,7 +479,7 @@ details.panel .tablewrap { margin: var(--s2) 0 var(--s2); }
 .iconbtn:hover::after, .iconbtn:focus-visible::after, .iconbtn.done::after, .iconbtn.fail::after { opacity: 1; }
 .iconbtn.sm { width: 28px; height: 28px; }
 .iconbtn.sm svg { width: 14px; height: 14px; }
-.steps .cmd .iconbtn { float: right; margin: -4px -6px 4px 10px; }  /* beside the first line only; the lines below keep the full width */
+.funnel .cmd .iconbtn { float: right; margin: -4px -6px 4px 10px; }  /* beside the first line only; the lines below keep the full width */
 .cmd .iconbtn::after { display: none; }  /* the command box clips overflow, so its label would show as a thin sliver; the button has a native title instead */
 
 /* agent prompt: one slim bar, closed by default; the copy button works without opening it */
@@ -636,3 +662,15 @@ details[open] .tog .h { display: inline; }
 .submitrules { margin-top: var(--s2); }
 .submitrules h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 @media (max-width: 560px) { .stepbody { padding-left: 0; } .step { padding: var(--s4); } }
+
+/* scan-first pass: one key line under the rules, folded extras */
+.keynote { font-size: var(--fs-sm); color: var(--ink-2); padding-left: var(--s3); border-left: 3px solid var(--accent); }
+.keynote b { color: var(--ink); }
+.headtext .pill { display: inline-block; align-self: flex-start; width: max-content; margin-top: var(--s3); }
+.pill.open, .headtext .pill:not(.closed) { color: var(--win, #1a7f37); border-color: color-mix(in srgb, var(--win, #1a7f37) 40%, var(--line)); }
+details.explain ul { display: flex; flex-direction: column; gap: var(--s2); padding-left: 1.1em; }
+details.submitmore { margin-top: var(--s5); }
+details.submitmore > summary { font-size: var(--fs-base); }
+details.tlmore { margin-top: var(--s4); }
+details.tlmore > div, details.tlmore > ol { margin-top: var(--s4); }
+.funnel + .agentprompt, .funnel + details { margin-top: var(--s4); }

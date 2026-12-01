@@ -1,28 +1,33 @@
-"""Build the static site: the Arena (home), History, the Record book, Replays, the Lab and Get started, every page at
-its own URL.
+"""Build the static site: the Arena (home), Replays, HustleBot's journey with its record book, and Enter a bot, every
+page at its own URL.
 
     python site/build.py --releases DIR [--docs docs] [--arena arena] [--out _site] [--site-url URL]
-    python site/build.py --releases DIR --spa FILE      # one-file preview with hash routes (#history-records)
+    python site/build.py --releases DIR --spa FILE      # one-file preview with hash routes (#hustlebot-records)
 
 DIR holds each release's files (gen-N.json, its videos and their poster stills), as the Pages workflow downloads
-them; `arena` holds the Arena's data (settings.json, bots.json, results/*.jsonl; see arena/README.md).
+them; `arena` holds the Arena's data (settings.json, spec.json, house.json, bots.json, submit.json, results/*.jsonl;
+see arena/README.md).
 
 Routes (pretty URLs: each is a folder with an index.html; links between pages are relative, so the site works under
 any base path; --site-url adds canonical links and the 404 page's base):
 
-    /                       the Arena (not open yet): the current best HustleBot, the house ladder, its matchup chart
-    /history/               the climb: rating and promotion margin by generation, and every generation in order
-    /history/records/       the record book: longest game, quickest knockout, biggest comeback, closest promotion...
-    /replays/               every published replay, filterable by generation, matchup, moment and result
-    /bots/g13/              a bot's page; for a house generation it is also its showcase (Arena entries use their name)
-    /lab/  /lab/how-it-works/  /lab/training/  /lab/mod/  /lab/writeups/NAME/
-    /get-started/  /get-started/setup/  /submit/ (submissions paused: a short note)  /play/
+    /                         the Arena: the current best HustleBot (the showcase hero), this era's Arena ladder with
+                              a seat to enter while submissions are open, and the champion's replays
+    /replays/                 every published replay, filterable by generation, matchup, moment and result
+    /bots/g13/                a bot's page; for a house generation it is also its showcase (Arena entries use their name)
+    /hustlebot/               HustleBot's journey: the climb, the house ladder, the promotion margins, every generation
+    /hustlebot/records/       the record book: longest game, quickest knockout, biggest comeback, closest promotion...
+    /hustlebot/how-it-works/  /hustlebot/writeups/NAME/
+    /enter/                   Enter a bot: the steps from a copy of the game to an entry, the era's rules, questions
+    /enter/setup/  /enter/training/  /submit/ (the Hugging Face form; a short note while closed)
+    /play/                    the vs-bot mod's page, only with PLAY_PUBLIC (otherwise a redirect to the Arena)
 
-Pages that moved keep their URL as a redirect: /arena/ (the home page), /lab/generations/ (History), /lab/showcase/
-(the newest generation's page) and /lab/showcase/gN/ (/bots/gN/).
+Pages that moved keep their URL as a redirect: /arena/ (the home page), /history/ and /lab/ (HustleBot's journey),
+/history/records/ and /lab/records/, /lab/how-it-works/ and /lab/mod/, /lab/training/, /get-started/ (Enter a bot),
+/get-started/setup/, /lab/generations/, /lab/showcase/ (the newest generation's page) and /lab/showcase/gN/.
 
 The one-file preview (--spa) holds every route and shows the one named by the URL's hash, the path with slashes as
-hyphens (/history/records/ is #history-records; / is #arena); the back and forward buttons work.
+hyphens (/hustlebot/records/ is #hustlebot-records; / is #arena); the back and forward buttons work.
 
 Ratings: Bradley-Terry over every head-to-head (the house generations' promotion tests and anchor results from the
 releases, and the Arena's rated matches), Elo-like scale with the oldest generation at 0, 95% intervals from a
@@ -45,15 +50,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
+# The vs-bot mod's page (PLAYING.md at /play/) and every link to it stay off the site until a current build ships
+# (owner, 12/1/26); /play/ redirects to the Arena meanwhile, and links to PLAYING.md go to GitHub like any other doc.
+PLAY_PUBLIC = False
 # Public docs and where they live on the site.
-DOC_ROUTES = {"SETUP.md": "/get-started/setup/", "TRAINING.md": "/lab/training/", "METHODOLOGY.md": "/lab/how-it-works/",
-              "PLAYING.md": "/play/", "MOD.md": "/lab/mod/"}
+DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/",
+              **({"PLAYING.md": "/play/"} if PLAY_PUBLIC else {})}
 REPO = "https://github.com/Stixels/yomibench"
-NAV = [("/", "Arena", "arena"), ("/history/", "History", "history"), ("/replays/", "Replays", "replays"),
-       ("/lab/", "Lab", "lab"), ("/play/", "Play", "play")]
-LAB_NAV = [("/lab/", "Overview"), ("/lab/how-it-works/", "How it works"), ("/lab/training/", "Training"),
-           ("/lab/mod/", "The game mod")]
-HISTORY_NAV = [("/history/", "The climb"), ("/history/records/", "Record book"), ("/replays/", "All replays")]
+NAV = [("/", "Arena", "arena"), ("/replays/", "Replays", "replays"), ("/hustlebot/", "HustleBot", "hustlebot")] + \
+    ([("/play/", "Play", "play")] if PLAY_PUBLIC else [])
+# The Lab is HustleBot's own story: the climb, how it works, the record book.
+LAB_NAV = [("/hustlebot/", "The climb"), ("/hustlebot/how-it-works/", "How it works"), ("/hustlebot/records/", "Record book")]
+# Building a bot for the Arena, in the order a builder needs it.
+ENTER_NAV = [("/enter/", "Overview"), ("/enter/setup/", "Setup"), ("/enter/training/", "Training"),
+             ("/submit/", "Submit")]
 FONTS = ("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700"
          "&family=JetBrains+Mono:wght@500&display=swap")
 ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' "
@@ -90,8 +100,8 @@ def rel_to(here: str, path: str) -> str:
 def resolve(text: str, here: str, spa: bool) -> str:
     def link(m):
         path, anchor = m.group(1).partition("#")[::2]
-        if spa:
-            return "#" + hash_of(path)
+        if spa:  # a section rides along after "~" (#enter~format): the router scrolls to it once the page is shown
+            return "#" + hash_of(path) + (f"~{anchor}" if anchor else "")
         return rel_to(here, path) + (f"#{anchor}" if anchor else "")
     text = re.sub(r"@@L:([^@]*)@@", link, text)
     return re.sub(r"@@M:([^@]*)@@", lambda m: ("media/" if spa else rel_to(here, "/media/")) + m.group(1), text)
@@ -181,7 +191,6 @@ def baselines(rels: list[dict]) -> dict[str, list[tuple[int, float, int]]]:
 
 # --- ratings ---------------------------------------------------------------------------------------------------
 WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behind the current best
-ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena rates on its own games alone
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
@@ -452,20 +461,15 @@ def badge(bot: str, cur_era: bool = False, champ: bool = False) -> str:
 
 # Prompts a visitor pastes into a coding agent (Claude Code, Codex, Cursor...). They point the agent at the repo's
 # own guides rather than restating them, so they stay right when a command changes.
-PROMPT_START = f"""Help me train a bot for yomibench. yomibench is an open-source bot arena \
-for the game Your Only Move Is HUSTLE: {REPO}
+PROMPT_START = f"""Help me build a bot for the yomibench Arena. yomibench is an open-source bot arena for the game Your Only Move Is HUSTLE: {REPO}
 
 Work from the project's own guides; don't guess commands.
 
-1. Check what I need: git, Python 3.11 or newer, uv, and the game installed through Steam (the repository's \
-docs/SETUP.md says which versions and systems work). Tell me what's missing and how to install it.
-2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two \
-commands joined with &&). Read README.md, docs/SETUP.md and docs/TRAINING.md.
-3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything \
-fails.
-4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until \
-it promotes a first model of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs \
-copies of the game in the background.
+1. Check what I need: git, Python 3.11 or newer, uv, and the game installed through Steam (the repository's docs/SETUP.md says which versions and systems work). Tell me what's missing and how to install it.
+2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two commands joined with &&). Read README.md, docs/SETUP.md, docs/TRAINING.md and docs/SUBMIT.md, and arena/spec.json for the candidate set the Arena plays.
+3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything fails.
+4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until it promotes a first value net of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs copies of the game in the background.
+5. Once there are a few cycles of self-play, train the policy net, pack both nets into one bot file and run the submission checks, as docs/TRAINING.md says. I'll submit it on the site myself.
 
 Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to GitHub myself."""
 
@@ -629,6 +633,8 @@ def bot_link(bot):
 
 
 def subnav(items, active: str, name: str) -> str:
+    """A section's sub-navigation; while submissions are closed it has no Submit item (nothing links to /submit/)."""
+    items = [(p, t) for p, t in items if p != "/submit/" or CTA["open"]]
     return (f'<nav class="subnav" aria-label="{esc(name)}">' + "".join(
         f'<a href="{L(p)}"{" class=on aria-current=page" if p == active else ""}>{esc(t)}</a>' for p, t in items)
         + "</nav>")
@@ -942,22 +948,96 @@ def _json_or(path: Path | None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def search_k(search: str) -> int | None:
+    """The shortlist size of a `top-K` search (the spec's name for it; `smart-K` was its name before Era 2 played)."""
+    m = re.fullmatch(r"(?:top|smart)-(\d+)", search or "")
+    return int(m.group(1)) if m else None
+
+
+def search_parts(search: str) -> tuple[str, str]:
+    """(short name, what it does) for the Arena spec's `search`, in a builder's words."""
+    k = search_k(search)
+    if k:
+        return (f"Top-{k}", f"Your policy net picks your {k} best moves. The search weighs them against every reply, "
+                f"scoring positions with your value net.")
+    return (search or "?", "Every bot plays the same search with its own nets.")
+
+
+def era_tag(aspec: dict) -> str:
+    """The git tag of the spec's evaluation version (arena/README.md), "" for a spec without one."""
+    v = (aspec or {}).get("evaluation")
+    return f"arena-{v}" if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else ""
+
+
+def era_name(aspec: dict) -> str:
+    """"Era 2" for the current spec: eras are counted by the spec changes that played rated games (ERA_STARTS)."""
+    h = spec_hash(aspec) if aspec else ""
+    return f"Era {list(ERA_STARTS).index(h) + 1}" if h in ERA_STARTS else "This era"
+
+
+def era_facts(aspec: dict) -> list[tuple[str, str, str]]:
+    """(label, value, one line) for the four rules an entry is rated under, from arena/spec.json."""
+    sname, sdesc = search_parts(aspec.get("search", ""))
+    chars = aspec.get("characters") or CHARACTERS
+    return [
+        ("Search", sname, sdesc),
+        ("Moves", f"Candidate set {aspec.get('candidate_set', '?')}", "Train both nets on this set."),
+        ("Matchups", f"All {len(chars) ** 2} pairings", "Every character pairing, from both seats."),
+        ("Budget", "Same for every bot", "Fixed per move, not by time: a faster PC doesn't help."),
+    ]
+
+
+def era_format(aspec: dict, house_names: list[str]) -> str:
+    """The Enter page's rules card: four rules at a glance, the fine print folded away."""
+    if not aspec:
+        return ""
+    facts = "".join(f'<div class="fact"><span class="tname">{esc(k)}</span><b>{esc(v)}</b><p>{esc(d)}</p></div>'
+                    for k, v, d in era_facts(aspec))
+    k = search_k(aspec.get("search", ""))
+    feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
+    opp = ", ".join(f"g{gen_of(h)}" if gen_of(h) is not None else h for h in house_names)
+    start = ERA_STARTS.get(spec_hash(aspec))
+    why = (f'<p class="keynote"><b>Train the policy net as carefully as the value net.</b> A move it leaves out of the '
+           f'top {k} is never played.</p>') if k else ""
+    fine = (f'<details class="explain"><summary>The fine print</summary><div><ul>'
+            + (f'<li><b>Opponents:</b> {esc(opp)} (the house bot) and every other entry.</li>' if opp else "")
+            + f'<li><b>Bot file:</b> one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
+            f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3. Nothing you send is run as '
+            f'code.</li><li><b>Ratings:</b> a Bradley&ndash;Terry fit over every rated game of the era, with 95% '
+            f'intervals.</li><li><b>Pinned:</b> '
+            + (f'evaluation {esc(aspec["evaluation"])}, the code at git tag <a href="{REPO}/tree/{era_tag(aspec)}">'
+               f'{era_tag(aspec)}</a>: ' if era_tag(aspec) else "")
+            + f'the game build ({esc(str((aspec.get("game") or {}).get("version", "?")))}), the simulator build '
+            f'({esc(str((aspec.get("engine") or {}).get("build_sha", "?"))[:7])}), the play code and the rules are fixed '
+            f'in <a href="{REPO}/blob/main/arena/spec.json">arena/spec.json</a>{" since " + esc(start[0]) if start else ""}'
+            f' (spec {spec_hash(aspec)}). New rules start a new era, announced at least 14 days ahead; ratings from '
+            f'different versions are never compared.</li>'
+            f'</ul></div></details>')
+    return (f'<section class="format" id="format"><div class="sechead"><div><p class="eyebrow">{esc(era_name(aspec))} '
+            f'rules</p><h2>How entries are rated</h2></div></div><div class="facts">{facts}</div>{why}{fine}</section>')
+
+
+def era_strip(aspec: dict) -> str:
+    """The Submit page's one-line reminder of the rules, linking to the full card."""
+    if not aspec:
+        return ""
+    chips = "".join(f'<span class="chip"><i>{esc(k)}</i> {esc(v)}</span>' for k, v, _ in era_facts(aspec))
+    return (f'<div class="erastrip"><span class="tname">Rated under {esc(era_name(aspec))}</span><div class="chips">{chips}'
+            f'</div><a class="more" href="{L("/enter/#format")}">The rules →</a></div>')
+
+
 SUBMIT_RULES = """
-<h2>What the Arena plays</h2>
-<p>Every bot plays HustleBot's own search with its own two nets: the same thinking budget per move for everyone, ranked
-settings, all five characters, and seat-swapped pairs. Ratings are a Bradley&ndash;Terry fit over every rated game, house
-generations included.</p>
 <h2>What you send</h2>
 <p>One bot file, a <code>.npz</code> holding your bot's two nets:</p>
 <ul>
 <li><b>A value net:</b> scores a position: who is winning, from one side's view.</li>
-<li><b>A policy net:</b> ranks each side's moves, so the search spends its budget on the likely ones.</li>
+<li><b>A policy net:</b> ranks your moves; the search tries only your top {topk}.</li>
 </ul>
 <p>If you have them as two files (<code>value.npz</code> and <code>policy.npz</code>), drop both and the page packs
 them into one, or pack them yourself with <code>python -m yomibench.botfile pack --value value.npz --policy policy.npz
 --out my-bot-1.npz</code>. Both nets are arrays only, in yomibench's own format, trained on candidate set {cset} with net features {feats}. The
-harness trains both: its training loop writes the value net (see <a href="@@L:/lab/training/@@">Training</a>), and
-<code>python -m yomibench.train_policy</code> trains a policy net from the same games. A net from another trainer must
+harness trains both: its training loop writes the value net and <code>python -m yomibench.train_policy</code> trains a
+policy net from the same games (see the <a href="@@L:/enter/training/@@">Training guide</a>). A net from another trainer must
 match that format exactly. Nothing you send is ever run as code.</p>
 <h2>Check them first</h2>
 <p>The page checks the files as you add them. The full checks run after you submit, and you can run the same ones
@@ -975,7 +1055,7 @@ never play online: the Arena runs on our machines.</li>
 """
 
 
-def submit_page(cfg: dict, aspec: dict) -> str:
+def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
     """The Submit page: sign in with Hugging Face, add the bot file (or its two nets), name the bot. Everything happens in the browser
     (SUBMIT_JS); the entry is a pull request under the player's account, checked by tools/hf_submissions.py."""
     ds = str(cfg.get("dataset", ""))
@@ -985,13 +1065,16 @@ def submit_page(cfg: dict, aspec: dict) -> str:
              "max": str(25 * 1024 * 1024)}
     data = " ".join(f'data-{k}="{esc(str(v))}"' for k, v in attrs.items())
     rules = SUBMIT_RULES.replace("{ds}", esc(ds)).replace("{cset}", esc(str(aspec.get("candidate_set", "?")))) \
-        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?"))
+        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?")).replace("{topk}", str(search_k(aspec.get("search", "")) or "few"))
     step = lambda n, title, body: (f'<li class="step"><div class="stephead"><span class="num">{n}</span><h2>{title}</h2>'
                                    f'</div><div class="stepbody">{body}</div></li>')
     return (
-        '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Enter a bot</h1><p class="lead">Sign in with '
-        'Hugging Face, drop in your bot file and give it a name. The checks take a few minutes, and a bot that '
-        'passes joins the rated games.</p></header>'
+        subnav(ENTER_NAV, "/submit/", "Enter a bot")
+        + '<header class="pagehead"><p class="eyebrow">Enter a bot · last step</p><h1>Submit your bot</h1><p class="lead">'
+        'Sign in with Hugging Face, drop in your bot file and give it a name. The checks take a few minutes, and a bot '
+        'that passes joins the rated games.</p></header>'
+        + era_strip(aspec)
+        + f'<p class="small">No bot file yet? <a href="{L("/enter/")}">Build one first →</a></p>'
         f'<section id="hfsubmit" class="submitform" {data}><ol class="steps">'
         + step(1, "Sign in",
                '<button type="button" class="btn primary" data-act="signin">Sign in with Hugging Face</button>'
@@ -1018,7 +1101,8 @@ def submit_page(cfg: dict, aspec: dict) -> str:
                '<p class="status" data-status role="status" aria-live="polite">Sign in to submit.</p>')
         + '</ol><section class="entries" data-entries-box hidden><h2>Your entries</h2><ul data-entries></ul></section>'
         '<noscript><p class="callout">This page needs JavaScript to sign in and upload.</p></noscript></section>'
-        f'<article class="doc submitrules">{rules}</article>' + SUBMIT_JS)
+        f'<details class="explain submitmore"><summary>What you send, and what happens next</summary>'
+        f'<article class="doc submitrules">{rules}</article></details>' + SUBMIT_JS)
 
 
 # The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
@@ -1318,15 +1402,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                     if (releases / name).exists() and not (media / name).exists():
                         shutil.copyfile(releases / name, media / name)
     media = dirs[0]
-    # Until every bot has ARENA_ONLY_GAMES games in this spec's era, the house generations' promotion tests fill in.
-    arena_bots = {x for r in rows for x in (r["a"], r["b"])}
-    pool = set(json.loads((arena / "house.json").read_text(encoding="utf-8"))) \
-        if arena is not None and (arena / "house.json").exists() else {house(r["generation"]) for r in rels}
-    arena_only = bool(rows) and all(sum(r["games"] for r in rows if b in (r["a"], r["b"])) >= ARENA_ONLY_GAMES
-                                    for b in arena_bots | pool | {e["name"] for e in entered})
-    rated_rels = [] if arena_only else rels
-    point, ci = ratings(rated_rels, rows) if rated_rels else ratings_rows(rows, rels)
-    res = results(rated_rels, rows)
+    # HustleBot's own ratings (the house ladder, its pages, the hero) come from its promotion tests alone, on one scale
+    # with the first published generation at 0. The Arena ladder fits this era's rated games on their own (below), anchored to that scale, so
+    # an Arena result never moves a house rating and every generation keeps its page however many Arena games exist.
+    point, ci = ratings(rels)
+    res = results(rels)
     vids = games(rels, media)
     by_gen = {house(r["generation"]): r for r in rels}
     owners = {b["name"]: b.get("owner", "") for b in entered}
@@ -1340,7 +1420,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     champ = board[0] if board else None
     # HustleBot's weights are published two generations behind the current best: the newest two have none public.
     weights_lag = {house(r["generation"]) for r in rels[-WEIGHTS_LAG:]}
-    has_play = (docs / "PLAYING.md").exists()
+    has_play = PLAY_PUBLIC and (docs / "PLAYING.md").exists()
     routes: dict[str, tuple[str, str, str]] = {}  # path -> (title, section, body)
     redirects: dict[str, str] = {"/arena/": "/"}  # path -> the route it moved to
 
@@ -1366,20 +1446,17 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             g = cr["gate"]["pooled"]
             facts = [tile(f"{point[champ]:.0f}", "Rating", "from promotion tests"),
                      tile(pct(g.get("score")), "Promotion test",
-                          f'vs g{cr.get("opponent_generation")} · {g.get("games")} games'),
-                     tile(kcount(cr.get("games_trained")), "Self-play games", "in its training window"),
-                     tile(esc(mday(cr.get("promoted_utc"))), "Best since", esc(str(when(cr.get("promoted_utc")).year))
-                          if when(cr.get("promoted_utc")) else "")]
-            lead = (f'Promoted {esc(day(cr.get("promoted_utc")))} after scoring {pct(g.get("score"))} against '
-                    f'{esc(label(house(cr["opponent_generation"])))} over {g.get("games")} games. It learned by '
-                    f'playing itself.')
+                          f'vs g{cr.get("opponent_generation")} · {g.get("games")} games')]
+            lead = (f'Learned from {kcount(cr.get("games_trained"))} games against itself. Best since '
+                    f'{esc(day(cr.get("promoted_utc")))}.')
         else:
             facts = [tile(f"{point[champ]:.0f}", "Rating", ci_text(champ, ci, base_bot)),
                      tile(str(played[champ]), "Games"),
                      tile(pct(scored[champ] / played[champ] if played[champ] else None), "Score", "share of points")]
             lead = f'An Arena entry by {esc(owners.get(champ) or "—")}.'
         btns = [f'<a class="btn primary" href="{L(bot_route(champ) + "#in-action")}">{PLAY_ICON}Watch '
-                f'{esc(short(champ))} play</a>']
+                f'{esc(short(champ))} play</a>'] if any(v["bots"][0] == champ and v.get("group") == "featured"
+                                                        for v in vids) else []  # its page's #in-action section
         if has_play and is_house(champ):
             btns.append(f'<a class="btn ghost" href="{L("/play/")}">Play against HustleBot</a>')
         vid = ""
@@ -1391,25 +1468,21 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             vid = (f'<figure class="herovid"><div class="screen"><video data-autoplay muted loop playsinline controls '
                    f'preload="metadata"{poster} src="{M(best["file"])}"></video></div><figcaption>'
                    f'<p class="eyebrow">Showcase match</p><p class="vsline">{seat_line(best, bold=False, small=True)}'
-                   f'</p><p class="small">{esc(why)}.'
-                   f'{" " + esc(short(a)) + " played " + esc(best["new_side"]) + "." if best.get("new_side") else ""}'
                    f'</p><div class="chips">{"".join(f"<span class=chip>{esc(x)}</span>" for x in chips)}</div>'
                    f'</figcaption></figure>')
         hero = (f'<section class="hero{"" if vid else " novid"}"><div class="herotext"><p class="kicker">{CROWN}'
-                f'Current best HustleBot</p><h2 class="champname"><a href="{L(bot_route(champ))}">'
+                f'Current best HustleBot · the house bot</p><h2 class="champname"><a href="{L(bot_route(champ))}">'
                 + (f'HustleBot <span>g{gen_of(champ)}</span>' if is_house(champ) else esc(champ))
                 + f'</a></h2><p class="lead">{lead}</p><div class="tiles hero-tiles">{"".join(facts)}</div>'
                 f'<div class="btns">{"".join(btns)}</div></div>{vid}</section>')
 
-    # the ladder: one table; "This era" hides the earlier eras' rows (CSS), "All time" shows them
-    if arena_only:
-        groups = [(None, board)]
-    else:  # promotion history: one block per settings era, newest era first, ranked within each
-        key = lambda b: (json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen  # noqa: E731
-                         else "before" if is_house(b) else "entries")
-        order = ["entries"] + [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
-        eras = sorted({key(b) for b in board}, key=lambda e: order.index(e) if e in order else len(order))
-        groups = [(e, [b for b in board if key(b) == e]) for e in eras]
+    # the house ladder (on the HustleBot page): one table; "This era" hides the earlier eras' rows (CSS), "All time" shows them
+    lab_board = [b for b in board if is_house(b)]
+    # promotion history: one block per settings era, newest era first, ranked within each
+    key = lambda b: json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen else "before"  # noqa: E731
+    order = [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
+    eras = sorted({key(b) for b in lab_board}, key=lambda e: order.index(e) if e in order else len(order))
+    groups = [(e, [b for b in lab_board if key(b) == e]) for e in eras]
     trs = []
     for era_key, members in groups:
         now = era_key in (None, "entries", cur_era)
@@ -1432,7 +1505,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                        f'</td><td class="cicol">{cibar(ci[b][0], ci[b][1], point[b], scale)}</td>'
                        f'<td class="num hide-s delta">{"" if d is None else signed(d)}</td>'
                        f'<td class="num hide-s">{played[b]:,}</td></tr>')
-    multi_era = not arena_only and len(groups) > 1
+    multi_era = len(groups) > 1
     ladder_tabs = ('<div class="seg" role="group" aria-label="Which bots"><input type="radio" name="lad" id="lad-now" '
                    'checked><label for="lad-now">This era</label><input type="radio" name="lad" id="lad-all">'
                    '<label for="lad-all">All time</label></div>') if multi_era else ""
@@ -1443,22 +1516,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<span><b>{esc(name)}</b>: scored {pct(1 - sum(s * n for _, s, n in xs) / sum(n for _, _, n in xs))} '
             f'in {sum(n for _, _, n in xs)} games against '
             + ", ".join(f"g{g}" for g, _, _ in xs) + "</span>" for name, xs in bl.items()) + "</p>"
-    if arena_only:
-        board_eyebrow, board_title = "Leaderboard", "The ladder"
-        board_lead = "Rated on the Arena's own ranked games."
-        note = "Every rating comes from the Arena's own ranked games."
-        era_start = ERA_STARTS.get(spec_hash(aspec)) if aspec else None
-        if era_start:
-            note += (f" A new rating era started with spec {spec_hash(aspec)} on {era_start[0]}; earlier results stay "
-                     f"under the old spec {era_start[1]}.")
-    else:
-        board_eyebrow, board_title = "House ladder", "HustleBot generations"
-        board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
-                      "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
-                      "uniformly, seat-swapped.")
-        note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
-                f"{gate_history(rels)} Compare ratings within an era.")
-    ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
+    board_eyebrow, board_title = "The house ladder", "Every generation, rated"
+    board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
+                  "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
+                  "uniformly, seat-swapped.")
+    note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
+            f"{gate_history(rels)} Compare ratings within an era.")
+    house_ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
               f'<h2>{board_title}</h2></div>{ladder_tabs}</div><p class="small note">{esc(board_lead)}</p>'
               f'<div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th>'
               f'<th>Bot</th><th class="num">Rating</th><th class="cicol"><span class="sr">95% interval</span></th>'
@@ -1471,116 +1535,96 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
               f'real game; every video on this site is the game replayed in the real game.</p></div>'
               f'</details></section>')
 
-    # the champion's matchup chart, and ratings by character
-    matchup_sec = ""
-    if champ in by_gen and by_gen[champ].get("opponent_generation") is not None:
-        cr = by_gen[champ]
-        hm = heatmap(cr, f"{short(champ)} against g{cr['opponent_generation']} by character pairing")
-        if hm:
-            how = esc(heatmap_caption(cr, full_opp=False))
-            matchup_sec = (f'<div class="panelbox"><div class="sechead"><div><p class="eyebrow">Matchups</p><h2>How '
-                           f'{esc(short(champ))} fares by character</h2></div></div><p class="small">{how}</p>{hm}</div>')
-    tabs, panels = [], []
-    for i, c in enumerate(CHARACTERS):
-        rt = char_rt[c]
-        tabs.append(f'<input type="radio" name="chartab" id="ct-{c}"{" checked" if i == 0 else ""}>'
-                    f'<label for="ct-{c}">{c}</label>')
-        if rt:
-            body_rows = "".join(
-                f'<tr><td class="rank">{k}</td><th scope="row"><a class="botname" href="{L(bot_route(b))}">'
-                f'<span class="full">{esc(label(b))}</span><span class="shortn">{esc(short(b))}</span></a>'
-                + ('<span class="era">provisional: promotion tests only</span>' if prov else "")
-                + f'</th><td class="num rating"><b>{th:.0f}</b><span class="ci">{lo:.0f} to {hi:.0f}</span></td>'
-                f'<td class="num">{n}</td></tr>'
-                for k, (b, (th, lo, hi, n, prov)) in enumerate(sorted(rt.items(), key=lambda kv: -kv[1][0])[:8], 1))
-            inner = (f'<div class="tablewrap flat"><table class="board compact"><thead><tr><th class="rank">#</th>'
-                     f'<th>Bot</th><th class="num">As {c}</th><th class="num">Games</th></tr></thead>'
-                     f'<tbody>{body_rows}</tbody></table></div>')
-        else:
-            inner = f'<p class="small empty">No games as {c} yet. They come with the Arena\'s own ranked matches.</p>'
-        panels.append(f'<div class="tp tp-{c}">{inner}</div>')
-    by_character = (f'<div class="panelbox bychar"><div class="sechead"><div><p class="eyebrow">Per character</p><h2>'
-                    f'Rating by character</h2></div></div><p class="small">How strong each bot is playing that '
-                    f'character, against opponents at their overall ratings. Promotion tests count only for Cowboy, and '
-                    f'only the Cowboy-focused ones, so those numbers are provisional.</p><div class="tabs">'
-                    f'{"".join(tabs)}<div class="tabpanels">{"".join(panels)}</div></div></div>')
-
-    # recent results: promotion tests and the Arena's matches, newest first
-    feed = []
-    for r in rels:
-        g = r["gate"]["pooled"]
-        if r.get("opponent_generation") is not None and g.get("score") is not None:
-            feed.append((r.get("promoted_utc") or "", "Promotion test", house(r["generation"]),
-                         house(r["opponent_generation"]), g["score"], int(g.get("games") or 0)))
-    pairs: dict[tuple, list] = {}
-    for row in rows:
-        if row.get("score") is None or not row.get("games"):
-            continue
-        a, b, s = row["a"], row["b"], float(row["score"])
-        if (b, a) in pairs:
-            a, b, s = b, a, 1 - s
-        t = pairs.setdefault((a, b), [0.0, 0, ""])
-        t[0] += s * row["games"]
-        t[1] += int(row["games"])
-        t[2] = max(t[2], row.get("utc") or "")
-    if arena_only:  # the Arena's own matches count once it rates on them; earlier test runs stay off the home page
-        feed += [(u, "Arena", a, b, w / n, n) for (a, b), (w, n, u) in pairs.items() if n]
-    feed = [(u, k, a, b, s, n) if s >= 0.5 else (u, k, b, a, 1 - s, n) for u, k, a, b, s, n in feed]  # winner first
-    feed.sort(key=lambda x: x[0], reverse=True)
-    feed_html = "".join(
-        f'<li><span class="when">{esc(mday(u))}</span><span class="kind{" arena" if k == "Arena" else ""}">{esc(k)}'
-        f'</span><span class="pair"><a href="{L(bot_route(a))}" class="{"w" if s >= 0.5 else ""}">{esc(short(a))}</a>'
-        f'<span class="score"><b>{round(100 * s)}</b>–<b>{100 - round(100 * s)}</b></span>'
-        f'<a href="{L(bot_route(b))}" class="{"w" if s < 0.5 else ""}">{esc(short(b))}</a></span>'
-        f'<span class="split" aria-hidden="true"><i style="width:{100 * s:.0f}%"></i></span>'
-        f'<span class="n">{n:,} games</span></li>' for u, k, a, b, s, n in feed[:6])
-    recent = (f'<div class="panelbox"><div class="sechead"><div><p class="eyebrow">Results</p><h2>Recent promotions</h2>'
-              f'</div><a class="more" href="{L("/history/")}">Full history →</a></div><ol class="feed">{feed_html}</ol>'
-              f'</div>') if feed_html else ""
     champ_vids = [v for v in vids if v["bots"][0] == champ and v.get("group") == "featured"]
     latest = (f'<section><div class="sechead"><div><p class="eyebrow">Replays</p><h2>{esc(short(champ))} in action</h2>'
               f'</div><a class="more" href="{L("/replays/")}">All {len(vids)} replays →</a></div>'
               f'{replay_grid(champ_vids, show_gen=False)}</section>') if champ_vids else ""
     total_trained = sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
-    strip = ""
-    if rels:
-        strip = ('<div class="strip">' + "".join(
-            f'<div><b>{v}</b><span>{esc(t)}</span></div>' for v, t in (
-                (str(len(rels)), "generations promoted"), (big_count(total_trained), "self-play games trained on"),
-                (f"{total_test:,}", "promotion-test games"), (str(len(vids)), "replays in the real game"),
-                (str(len(CHARACTERS)), "characters"))) + "</div>")
-    sub_open_now = bool(submit_open or (_json_or(arena / "submit.json" if arena is not None else None) or {}).get("open"))
-    status = ("" if arena_only else
-              (f'<div class="status"><a class="pill" href="{L("/submit/")}">Submissions open →</a>'
-               f'<span class="pill">Era 2 · uniform 5-character play</span></div>' if sub_open_now else
-               '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Era 2 · uniform '
-               '5-character play</span></div>'))
-    intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, rated on the Arena's own ranked matches."
-             if arena_only else
-             (f"A bot arena for <i>Your Only Move Is HUSTLE</i>. Era 2 submissions are open (all 5 characters played "
-              f"uniformly, seat-swapped) — <a href=\"{L('/submit/')}\">enter a bot</a> to join the rated games."
-              if sub_open_now else
-              "A bot arena for <i>Your Only Move Is HUSTLE</i>. Submissions open soon for Era 2 (all 5 characters "
-              "played uniformly, seat-swapped). Until then, this page follows HustleBot, the house bot, as it trains."))
-    body = (f'<header class="pagehead arenahead"><p class="eyebrow">Your Only Move Is HUSTLE · bot arena</p>'
-            f'<h1>The Arena</h1><p class="lead">{intro}</p>{status}</header>'
-            f'{hero}{strip}{ladder}<div class="twocol">{matchup_sec}<div class="stack">{recent}'
-            f'{by_character if arena_only else ""}</div></div>{latest}'
-            f'<section class="cards three cta"><a class="card" href="{L("/get-started/")}">{ICONS["bolt"]}'
-            f'<b>Train your own</b><span>One PC and your copy of the game: self-play, training and promotion in one '
-            f'command.</span></a>'
-            + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
-               f'the real game with the vs-bot mod.</span></a>' if has_play else "")
-            + f'<a class="card" href="{L("/history/")}">{ICONS["chart"]}<b>The climb</b><span>Every generation, its '
-            f'rating and the test that promoted it.</span></a></section>')
+    sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
+    sub_open_now = bool(submit_open if submit_open is not None else sub_cfg.get("open"))
+    house_names = list(json.loads((arena / "house.json").read_text(encoding="utf-8"))) \
+        if arena is not None and (arena / "house.json").exists() else []
+    era = era_name(aspec) if aspec else "This era"
+    CTA["label"], CTA["open"] = ("Enter a bot" if sub_open_now else "Build a bot"), sub_open_now
+    era_start = ERA_STARTS.get(spec_hash(aspec)) if aspec else None
+
+    # this era's Arena ladder: its own rated games only, on the house ladder's scale (its oldest house generation keeps
+    # its house rating), so the numbers read alongside the HustleBot page's
+    era_players = list(dict.fromkeys(house_names + [e["name"] for e in entered]))
+    era_res = results([], rows)
+    apt, aci = {}, {}
+    if era_res:
+        anchor = min((h for h in house_names if gen_of(h) is not None), key=gen_of, default="")
+        apt, aci = _fit(era_res, anchor)
+        off = point.get(anchor, 0.0) if anchor in apt else 0.0
+        apt = {b: v + off for b, v in apt.items()}
+        aci = {b: (lo + off, hi + off) for b, (lo, hi) in aci.items()}
+        era_players += [b for b in apt if b not in era_players]
+    era_games = {b: sum(n for i, j, _, n in era_res if b in (i, j)) for b in era_players}
+    era_won = {b: sum((s if i == b else 1 - s) * n for i, j, s, n in era_res if b in (i, j)) for b in era_players}
+    ranked = sorted((b for b in era_players if b in apt), key=lambda b: -apt[b]) + [b for b in era_players if b not in apt]
+    ascale = (min(lo for lo, _ in aci.values()), max(hi for _, hi in aci.values())) if aci else (0, 1)
+    lad = []
+    for k, b in enumerate(ranked, 1):
+        rated = b in apt
+        who = (("house bot · weights not public" if b in weights_lag else "house bot · weights public") if is_house(b)
+               else f'by {owners.get(b) or "—"}')
+        inner = (f'{badge(b, True, False)}<span class="bn"><span class="full">{esc(label(b))}</span>'
+                 f'<span class="shortn">{esc(short(b))}</span><span class="era">{esc(who)}</span></span>')
+        name = f'<a class="botname" href="{L(bot_route(b))}">{inner}</a>'  # every bot on it has a page
+        lad.append(f'<tr{" class=top1" if k == 1 and rated else ""}><td class="rank">{k if rated else "–"}</td>'
+                   f'<th scope="row">{name}</th>'
+                   + (f'<td class="num rating"><b>{apt[b]:.0f}</b><span class="ci">{aci[b][0]:.0f} to {aci[b][1]:.0f}'
+                      f'</span></td><td class="cicol">{cibar(aci[b][0], aci[b][1], apt[b], ascale)}</td>' if rated else
+                      '<td class="num rating"><span class="dim">no games yet</span></td><td class="cicol"></td>')
+                   + f'<td class="num hide-s">{pct(era_won[b] / era_games[b]) if era_games.get(b) else "—"}</td>'
+                   f'<td class="num hide-s">{era_games.get(b, 0):,}</td></tr>')
+    n_games = sum(n for _, _, _, n in era_res)
+    n_entries = len(entered)
+    state = (f'v{aspec["evaluation"]} · ' if era_tag(aspec) else "") + \
+        (f'Open since {era_start[0]}' if era_start and sub_open_now else "Open" if sub_open_now
+         else "Submissions closed") + (f' · {n_entries} entr{"y" if n_entries == 1 else "ies"} · '
+                                           f'{n_games:,} rated game{"" if n_games == 1 else "s"}')
+    seat = (f'<a class="openseat" href="{L("/enter/")}"><span class="gb ghost" aria-hidden="true">+</span><span><b>Your bot '
+            f'here</b><span class="small">{"Be the first entry." if not n_entries else "Train two nets on your PC and enter."}'
+            f'</span></span><span class="go">Enter a bot →</span></a>'
+            if sub_open_now else "")
+    arena_ladder = (
+        f'<section class="ladder arenaladder" id="ladder"><div class="sechead"><div><p class="eyebrow">Leaderboard · '
+        f'{esc(era)}</p><h2>The Arena ladder</h2></div>'
+        + (f'<a class="more" href="{L("/enter/#format")}">How entries are rated →</a>' if aspec else "")
+        + f'</div><div class="ladmeta"><span class="pill{"" if sub_open_now else " closed"}">{esc(state)}</span>'
+        f'</div><div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th><th>Bot</th>'
+        f'<th class="num">Rating</th><th class="cicol"><span class="sr">95% interval</span></th>'
+        f'<th class="num hide-s">Score</th><th class="num hide-s">Games</th></tr></thead><tbody>{"".join(lad)}</tbody>'
+        f'</table></div>{seat}</section>')
+
+    intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, all under the same rules. "
+             + (f"{esc(era)} is open: train one on your PC and enter it." if sub_open_now else
+                "Submissions are closed right now."))
+    head_btns = (f'<a class="btn primary" href="{L("/enter/")}">Enter a bot</a>' if sub_open_now else
+                 f'<a class="btn primary" href="{L("/enter/")}">Build a bot</a>') + \
+        f'<a class="btn ghost" href="{L("/replays/")}">{PLAY_ICON}Watch replays</a>'
+    cta_cards = (
+        '<section class="cards two cta">'
+        + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
+           f'the real game with the vs-bot mod.</span></a>' if has_play else
+           f'<a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
+           f'games, the quickest knockouts, the narrowest promotions.</span></a>')
+        + f'<a class="card" href="{L("/hustlebot/")}">{ICONS["chart"]}<b>HustleBot\'s journey</b><span>Every generation, '
+        f'its rating and the test that promoted it.</span></a></section>')
+    body = (f'<header class="pagehead arenahead"><div class="headrow"><div class="headtext"><p class="eyebrow">Your Only '
+            f'Move Is HUSTLE · bot arena</p><h1>The Arena</h1><p class="lead">{intro}</p></div>'
+            f'<div class="btns">{head_btns}</div></div></header>'
+            f'{hero}{arena_ladder}{latest}{cta_cards}')
     routes["/"] = ("Arena", "arena", body)
 
     # a page per bot: for a house generation, its showcase too ---------------------------------------------------
     gens_sorted = [r["generation"] for r in rels]
-    for b in board:
+    for b in board + [b for b in era_players if b not in point]:
         opp = {}
-        for i, j, s, n in res:
+        for i, j, s, n in (res if b in point else era_res):
             if b in (i, j):
                 o, sc = (j, s) if i == b else (i, 1 - s)
                 t = opp.setdefault(o, [0.0, 0])
@@ -1612,16 +1656,21 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         links = ((f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release</a> · house bot, weights not public'
                   if b in weights_lag else
                   f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release and weights</a>') if r else "")
-        tiles = tile(f"{point[b]:.0f}", "Rating", ci_text(b, ci, base_bot), True) + \
-            tile(f"#{board.index(b) + 1}", "Rank", f"of {len(board)}")
+        tiles = (tile(f"{point[b]:.0f}", "House rating", ci_text(b, ci, base_bot), True)
+                 + tile(f"#{board.index(b) + 1}", "House rank", f"of {len(board)}")) if b in point else ""
+        tiles += (tile(f"{apt[b]:.0f}", "Arena rating", f"{aci[b][0]:.0f} to {aci[b][1]:.0f} · {era}", b not in point)
+                  if b in apt else tile("—", "Arena rating", "no rated games yet", True) if b not in point else "")
         if r:
             g = r["gate"]["pooled"]
             tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
                           f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
                                                             "in its training window")
-        else:
+        elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
+        else:
+            tiles += tile(f"{era_games.get(b, 0):,}", "Arena games", era) + \
+                tile(pct(era_won[b] / era_games[b] if era_games.get(b) else None), "Score", "share of points")
         g_n = gen_of(b)
         step = ""
         if r and g_n in gens_sorted:
@@ -1639,7 +1688,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             tags.append(f'<span class="tag">{esc(era_short(r["era"]))}</span>')
         hm = heatmap(r, f"{short(b)} against g{r['opponent_generation']} by character pairing") \
             if r and r.get("opponent_generation") is not None else ""
-        crumb = (f'<a href="{L("/history/")}">← History</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
+        crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
                 f'{"The house bot" if is_house(b) else "Arena entry"}</p><h1>{esc(label(b))}</h1>'
@@ -1666,9 +1715,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                              f'</span></div>' for k, (s, n) in arena_mu.items()) + '</div></section>' if arena_mu else "")
                 + (f'<details class="panel"><summary>As the opponent · {len(seen)} games</summary>'
                    f'{replay_grid(seen)}</details>' if seen else ""))
-        routes[bot_route(b)] = (label(b), "history" if is_house(b) else "arena", body)
+        routes[bot_route(b)] = (label(b), "hustlebot" if is_house(b) else "arena", body)
 
-    # History: the climb ------------------------------------------------------------------------------------------
+    # HustleBot: HustleBot's journey ------------------------------------------------------------------------------------------
     house_gens = sorted(gen_of(b) for b in point if is_house(b))
     era_of = lambda g: by_gen[house(g)]["era"] if house(g) in by_gen else None  # noqa: E731
     stats = ""
@@ -1687,12 +1736,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     for r in rels:
         tl.append((r, what_changed(r, prev)))
         prev = r
-    tl_html, last_era = [], None
+    tl_html, tl_old, last_era = [], [], None
     for r, changed in reversed(tl):
         e = json.dumps(r["era"], sort_keys=True)
+        dest = tl_html if e == cur_era else tl_old  # earlier eras fold away
         if e != last_era:
             members = [x["generation"] for x, _ in tl if json.dumps(x["era"], sort_keys=True) == e]
-            tl_html.append(f'<li class="tl-era"><span>{"Current era" if e == cur_era else "Era"}</span>'
+            dest.append(f'<li class="tl-era"><span>{"Current era" if e == cur_era else "Era"}</span>'
                            f'<b>{esc(era_label(r["era"]))}</b><span class="dim">g{members[0]}'
                            f'{"–g" + str(members[-1]) if len(members) > 1 else ""}</span></li>')
             last_era = e
@@ -1701,7 +1751,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         pv = next((v["poster"] for v in vids if v["gen"] == r["generation"] and v.get("poster")
                    and v.get("group") == "featured"), None)
         d = delta(hb)
-        tl_html.append(
+        dest.append(
             f'<li class="tl-item{" champ" if hb == champ else ""}"><a class="tl-card" href="{L(bot_route(hb))}">'
             + (f'<img src="{M(pv)}" alt="" loading="lazy">' if pv else '<span class="noposter"></span>')
             + f'<div class="tl-body"><div class="tl-top">{badge(hb, e == cur_era, hb == champ)}<b>HustleBot '
@@ -1712,6 +1762,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'{g.get("games")} games{" · " + signed(d) + " rating" if d is not None else ""}'
             f'{" · " + kcount(r.get("games_trained")) + " self-play games" if r.get("games_trained") else ""}</p>'
             f'<p class="changed">{esc("; ".join(changed))}</p></div></a></li>')
+    old_gens = [r["generation"] for r in rels if json.dumps(r["era"], sort_keys=True) != cur_era]
+    tl_more = (f'<details class="explain tlmore"><summary>Earlier eras · g{old_gens[0]}–g{old_gens[-1]}</summary>'
+               f'<ol class="tl">{"".join(tl_old)}</ol></details>') if tl_old and old_gens else ""
     table_rows = []
     for r in reversed(rels):
         n, g = r["generation"], r["gate"]["pooled"]
@@ -1724,30 +1777,40 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                           + f'<td class="num">{"" if d is None else signed(d)}</td>'
                           f'<td class="num">{pct(g.get("score"))}<span class="ci">vs g{r.get("opponent_generation")} · '
                           f'{g.get("games")}</span></td><td class="num hide-s">{kcount(r.get("games_trained"))}</td></tr>')
-    body = (subnav(HISTORY_NAV, "/history/", "History")
-            + f'<header class="pagehead"><p class="eyebrow">History</p><h1>The climb</h1><p class="lead">Every '
-            f'HustleBot generation learned from its own games and had to pass a head-to-head test against the best generation '
-            f'before it. This is that ladder, one promotion at a time.</p></header>{stats}'
+    body = (subnav(LAB_NAV, "/hustlebot/", "HustleBot")
+            + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>HustleBot\'s journey</h1><p class="lead">'
+            f'yomibench\'s own bot. Each generation learned from games against itself, and had to beat the one before '
+            f'it to be promoted.</p></header>{stats}'
             f'<section><div class="sechead"><div><h2>Rating by generation</h2></div><span class="small">by generation · 95% band · '
             f'g{rels[0]["generation"] if rels else "?"} = 0 · eras shaded</span></div>'
             f'{dual(rating_chart, house_gens, point, ci, era_of, champ)}'
             f'<p class="small note">A chain of promotion tests tends to overstate gains: a promoted net is the one that '
             f'won its test. Match settings and the move set changed between eras, so ratings compare cleanly only '
             f'within one.</p></section>'
-            f'<section><div class="sechead"><div><h2>How each promotion was won</h2></div><span class="small">score '
-            f'against the generation before · 95% interval</span></div>'
+            f'{house_ladder}'
+            f'<details class="explain"><summary>How each promotion was won</summary><div><p class="small">Score '
+            f'against the generation before, with a 95% interval.</p>'
             f'{dual(margin_chart, rels, wide=(960, 240), small=(420, 220))}'
             f'<details class="panel"><summary>As a table</summary><div class="tablewrap flat"><table><thead><tr>'
             f'<th>Generation</th><th class="hide-s">Promoted</th><th class="hide-s">Era</th><th class="num">Rating</th>'
             f'<th class="num">Gain</th><th class="num">Promotion test</th><th class="num hide-s">Self-play games</th>'
-            f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div></details></section>'
+            f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div></details></div></details>'
             f'<section><div class="sechead"><div><p class="eyebrow">Timeline</p><h2>Every generation</h2></div>'
-            f'<a class="more" href="{L("/history/records/")}">The record book →</a></div>'
-            f'<ol class="tl">{"".join(tl_html)}</ol></section>')
-    routes["/history/"] = ("History", "history", body)
-    redirects["/lab/generations/"] = "/history/"
+            f'<a class="more" href="{L("/hustlebot/records/")}">The record book →</a></div>'
+            f'<ol class="tl">{"".join(tl_html)}</ol>{tl_more}</section>'
+            f'<section class="cards three"><a class="card" href="{L("/hustlebot/how-it-works/")}">{ICONS["gear"]}<b>How it '
+            f'works</b><span>Candidates, the policy shortlist, the solve, the value net, self-play and promotion.</span>'
+            f'</a><a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
+            f'games, the quickest knockouts, the narrowest promotions.</span></a><a class="card" '
+            f'href="{L("/replays/")}">{ICONS["play"]}<b>Replays</b><span>Every published game, replayed in the real '
+            f'game.</span></a></section>{CREDITS}')
+    routes["/hustlebot/"] = ("HustleBot's journey", "hustlebot", body)
+    redirects["/history/"] = "/hustlebot/"
+    if not PLAY_PUBLIC:
+        redirects["/play/"] = "/"
+    redirects["/lab/generations/"] = "/hustlebot/"
 
-    # History: the record book ------------------------------------------------------------------------------------
+    # HustleBot: the record book ------------------------------------------------------------------------------------
     book = record_book(rels, vids, point)
     groups_html = []
     for gname, recs in book.items():
@@ -1780,15 +1843,16 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                         f'<td>{bot_link(house(top["generation"]))}</td>'
                         f'<td class="num">{point.get(house(top["generation"]), 0):.0f}</td>'
                         f'<td class="num hide-s">{kcount(sum(r.get("games_trained") or 0 for r in members))}</td></tr>')
-    body = (subnav(HISTORY_NAV, "/history/records/", "History")
-            + f'<header class="pagehead"><p class="eyebrow">History</p><h1>The record book</h1><p class="lead">'
+    body = (subnav(LAB_NAV, "/hustlebot/records/", "HustleBot")
+            + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>The record book</h1><p class="lead">'
             f'The longest games, the quickest knockouts, the narrowest promotions: the extremes of HustleBot\'s '
             f'history so far. Every record updates itself when a new generation is promoted.</p></header>'
             + "".join(groups_html)
             + f'<section><h2>Era by era</h2><div class="tablewrap"><table><thead><tr><th>Era</th><th>Generations</th>'
             f'<th>Best</th><th class="num">Rating</th><th class="num hide-s">Self-play games</th></tr></thead><tbody>'
             f'{"".join(reversed(era_rows))}</tbody></table></div></section>')
-    routes["/history/records/"] = ("Record book", "history", body)
+    routes["/hustlebot/records/"] = ("Record book", "hustlebot", body)
+    redirects["/history/records/"] = "/hustlebot/records/"
 
     # Replays ----------------------------------------------------------------------------------------------------
     ordered = sorted(vids, key=lambda v: (-v["gen"], v.get("group") != "featured"))
@@ -1818,58 +1882,77 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     for r in rels:
         redirects[f"/lab/showcase/g{r['generation']}/"] = f"/bots/g{r['generation']}/"
 
-    # Lab overview -----------------------------------------------------------------------------------------------
     writeups = sorted((docs / "lab").glob("*.md")) if (docs / "lab").is_dir() else []
-    tiles = ""
-    if cur:
-        g, cb = cur["gate"]["pooled"], house(cur["generation"])
-        tiles = (tile(f'g{cur["generation"]}', "Current best HustleBot", f'promoted {day(cur.get("promoted_utc"))}', True)
-                 + tile(pct(g["score"]), "Promotion test",
-                        f'vs g{cur["opponent_generation"]}, {pct((g.get("ci95") or [None])[0])}–'
-                        f'{pct((g.get("ci95") or [None, None])[1])}, {g["games"]} games')
-                 + (tile(f"{point[cb]:.0f}", "Rating", f"{ci[cb][0]:.0f} to {ci[cb][1]:.0f}") if cb in point else "")
-                 + tile(str(len(rels)), "Generations",
-                        f'published, {rels[0]["generation"]} to {rels[-1]["generation"]}'))
-    cards = [("/lab/how-it-works/", "How it works", "Search over the game's real moves, scored by a value net.", "gear"),
-             ("/lab/training/", "Training", "Self-play, training and promotion, on one PC or many.", "loop"),
-             ("/history/", "History", "The rating climb, generation by generation, and the record book.", "chart"),
-             ("/replays/", "Replays", "Every published game, replayed in the real game.", "play"),
-             ("/lab/mod/", "The game mod", "The in-game engine server the harness talks to.", "mod")]
-    cards = [c for c in cards if c[0] not in ("/lab/how-it-works/", "/lab/training/", "/lab/mod/")
-             or (docs / next(k for k, v in DOC_ROUTES.items() if v == c[0])).exists()]
-    cards += [(f"/lab/writeups/{w.stem.lower()}/", w.stem.replace("-", " ").title(), "Write-up", "doc") for w in writeups]
-    card_html = "".join(f'<a class="card" href="{L(p)}">{ICONS[i]}<b>{esc(t)}</b><span>{esc(d)}</span></a>'
-                        for p, t, d, i in cards)
-    body = (subnav(LAB_NAV, "/lab/", "Lab") + f'<header class="pagehead"><p class="eyebrow">The Lab</p><h1>HustleBot: a '
-            f'bot that learns by playing itself</h1><p class="lead">yomibench is an open-source fan project for <i>Your '
-            f'Only Move Is HUSTLE</i>, made with the developer Ivy Sly\'s permission and credited below; it isn\'t an '
-            f'official product of the game. HustleBot is its bot: each generation trains on its own games and is '
-            f'promoted only if it beats the best generation before it. This page updates itself on every promotion.'
-            f'</p><p class="small">HustleBot trains in a private simulator, a Rust rewrite of the game\'s engine made '
-            f'with Ivy Sly\'s permission and checked against the real game; every video on this site is replayed in '
-            f'the real game. Everything you can download runs on the regular game: headless copies of your own Steam '
-            f'install.</p></header><div class="tiles">{tiles}</div>'
-            f'<section class="cards three">{card_html}</section>{CREDITS}')
-    routes["/lab/"] = ("Lab", "lab", body)
 
-    # Get started ------------------------------------------------------------------------------------------------
-    steps = [("Download the harness", "You need your own copy of the game on Steam, Python 3.11 or newer and uv. "
-              "Clone the repository, then follow the setup guide.", "/get-started/setup/", "Setup guide",
-              f"git clone {REPO}\ncd yomibench\nuv sync --extra train"),
-             ("Train your own on one PC", "One command runs the whole loop on one machine: self-play in headless "
-              "copies of your game, training, and a promotion test. Start from scratch or from a published generation "
-              "(weights are published two generations behind the current best).",
-              "/lab/training/", "Training guide", "uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train")]
-    body = ('<header class="pagehead"><p class="eyebrow">Get started</p><h1>Train a bot</h1><p class="lead">'
-            'Two steps from your copy of the game to a bot of your own.</p></header>'
-            + agent_prompt("start", "Prompt to get started",
-                           "A prompt that walks you through setup and training", PROMPT_START)
-            + '<ol class="steps">'
-            + "".join(f'<li><h2>{esc(t)}</h2><p>{esc(d)}</p><pre class="cmd" id="step-{i}">'
-                      f'{copy_button(f"step-{i}", "Copy commands", one_line(c), small=True)}<code>{esc(c)}</code></pre>'
-                      f'<a class="more" href="{L(h)}">{esc(lk)} →</a></li>'
-                      for i, (t, d, h, lk, c) in enumerate(steps, 1)) + "</ol>")
-    routes["/get-started/"] = ("Get started", "start", body)
+    # Enter a bot: the steps first, then the rules and the questions ------------------------------------------------
+    cset = aspec.get("candidate_set", "?") if aspec else "?"
+    k_top = search_k(aspec.get("search", "")) if aspec else None
+    pub = next((r["generation"] for r in reversed(rels) if house(r["generation"]) not in weights_lag), None)
+    steps = [
+        ("Set up", "Your Steam copy of the game, Python 3.11+ and uv.", "/enter/setup/", "Setup guide",
+         f"git clone{' --branch ' + era_tag(aspec) if era_tag(aspec) else ''} {REPO}\ncd yomibench\n"
+         "uv sync --extra train"),
+        ("Train a value net", "Self-play, train, test, repeat. Your best net is kept."
+         + (f" Tip: start from g{pub}'s public weights." if pub else ""), "/enter/training/", "Training guide",
+         f"uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train --candidate-set {cset}"),
+        ("Train a policy net", "It learns which moves your search plays"
+         + (f", and picks the top {k_top} the Arena searches." if k_top else "."), "", "",
+         "uv run python -m yomibench.train_policy \\\n  ~/.yomibench/train/cycle-1/selfplay \\\n"
+         "  --heldout-root ~/.yomibench/train/heldout \\\n  --out policy.npz"),
+        ("Pack and check", "One bot file, and the same checks the Arena runs.", "", "",
+         "uv run python -m yomibench.botfile pack \\\n  --value PATH/TO/value.npz --policy policy.npz \\\n"
+         "  --out my-bot-1.npz\nuv run python tools/validate_submission.py \\\n  --bot my-bot-1.npz --name my-bot-1"),
+    ]
+    funnel = "".join(
+        f'<li><div class="ftext"><div class="fhead"><span class="fnum">{i}</span><h3>{esc(t)}</h3></div><p>{esc(d)}</p>'
+        + (f'<a class="more" href="{L(h)}">{esc(lk)} →</a>' if h else "")
+        + f'</div><pre class="cmd" id="step-{i}">'
+        f'{copy_button(f"step-{i}", "Copy commands", one_line(c), small=True)}<code>{esc(c)}</code></pre></li>'
+        for i, (t, d, h, lk, c) in enumerate(steps, 1))
+    funnel += (f'<li class="last"><div class="ftext"><div class="fhead"><span class="fnum">{len(steps) + 1}</span>'
+               f'<h3>Submit</h3></div><p>Sign in with Hugging Face and drop in the file.</p></div><div class="fgo">'
+               + (f'<a class="btn primary" href="{L("/submit/")}">Submit a bot →</a>' if sub_open_now else
+                  '<span class="pill closed">Submissions are closed; entries open with the next era</span>')
+               + '</div></li>')
+    faq = [
+        ("How soon does my bot get a rating?", "The checker answers within a few minutes. Rated games then run on our "
+         "machines against the house bot and every other entry, and your bot shows on the ladder from its first "
+         "results."),
+        ("Can I test under the Arena's rules on my PC?", "Yes. tools/arena_match.py plays two bot files under "
+         "everything the Arena pins: the search"
+         + (f" (top-{k_top}:BOT.npz)" if k_top else "") + ", the moves, the match settings and the characters. "
+         "See the Training guide, \"Test it like the Arena\"."),
+        ("Can I start from HustleBot?", "Yes, from its value net: each release publishes one generation's weights, "
+         "two generations behind the current best" + (f" (g{pub} now)" if pub else "") + ". Fine-tune it with the "
+         "training loop's --start-from. Its policy net isn't published: train your own from your self-play (step 3). "
+         "HustleBot's own nets, unchanged, are refused as entries."),
+        ("Is what I submit public?", "Yes. An entry is a pull request on a public Hugging Face dataset, under your "
+         "account. Only the arrays are stored; nothing is run as code."),
+        ("Can I update my bot?", "Enter the new version under a new name (my-bot-2). Names are first come, first "
+         "served."),
+        ("What's not allowed?", "Nets you don't have the right to enter, game files, and data from other players' "
+         "replays. Bots never play online."),
+    ]
+    faq_html = "".join(f'<details class="panel faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>' for q, a in faq)
+    state = (f'{esc(era)} is open · {n_entries} entr{"y" if n_entries == 1 else "ies"} so far' if sub_open_now
+             else "Submissions are closed")
+    body = (subnav(ENTER_NAV, "/enter/", "Enter a bot")
+            + f'<header class="pagehead"><div class="headrow"><div class="headtext"><p class="eyebrow">Enter a bot</p>'
+            f'<h1>Build a bot for the Arena</h1><p class="lead">Train two small nets on your PC, check them, submit '
+            f'them. They play HustleBot and every other entry.</p><span class="pill{"" if sub_open_now else " closed"}">'
+            f'{state}</span></div></div></header>'
+            + f'<section><div class="sechead"><div><p class="eyebrow">Step by step</p><h2>From your PC to the ladder'
+            f'</h2></div></div><ol class="funnel">{funnel}</ol>'
+            + agent_prompt("start", "Prefer a coding agent?", "Paste this prompt and it walks you through every step",
+                           PROMPT_START) + '</section>'
+            + era_format(aspec or {}, house_names)
+            + f'<section><div class="sechead"><div><p class="eyebrow">Questions</p><h2>Good to know</h2></div></div>'
+            f'<div class="faqs">{faq_html}</div></section>')
+    routes["/enter/"] = ("Enter a bot", "enter", body)
+    for old, new in (("/get-started/", "/enter/"), ("/get-started/setup/", "/enter/setup/"),
+                     ("/lab/training/", "/enter/training/"), ("/lab/mod/", "/hustlebot/how-it-works/"), ("/lab/", "/hustlebot/"),
+                     ("/lab/records/", "/hustlebot/records/"), ("/lab/how-it-works/", "/hustlebot/how-it-works/")):
+        redirects[old] = new
 
     # docs and write-ups -----------------------------------------------------------------------------------------
     try:
@@ -1904,8 +1987,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         page = md(fix(text)).replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
         return with_copy(page, copy_key) if copy_key else page
 
-    sections = {"/get-started/setup/": "start", "/lab/training/": "lab", "/lab/how-it-works/": "lab", "/play/": "play",
-                "/lab/mod/": "lab"}
+    sections = {"/enter/setup/": "enter", "/enter/training/": "enter", "/hustlebot/how-it-works/": "hustlebot", "/play/": "play"}
     for name, path in DOC_ROUTES.items():
         src = docs / name
         if not src.exists():
@@ -1913,34 +1995,32 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         text = src.read_text(encoding="utf-8")
         title = (re.search(r"^#\s+(.+)$", text, re.M) or [None, name[:-3].title()])[1]
         top = ""
-        if path == "/get-started/setup/":
-            top = f'<nav class="crumbs"><a href="{L("/get-started/")}">← Get started</a></nav>'
-        sub = subnav(LAB_NAV, path, "Lab") if sections[path] == "lab" else ""
+        sub = (subnav(LAB_NAV, path, "HustleBot") if sections[path] == "hustlebot" else
+               subnav(ENTER_NAV, path, "Enter a bot") if sections[path] == "enter" else "")
         copy_key = {"/play/": "play"}.get(path, "")  # the pages people copy commands from
         routes[path] = (title, sections[path], f'{sub}{top}<article class="doc">{doc_html(text, copy_key)}</article>')
     # /submit/ is the Hugging Face entry form once arena/submit.json says the Arena is open (or --submit-open previews
     # it); until then it's only the paused note, so old links land somewhere, and nothing on the site links here.
-    sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
-    if submit_open if submit_open is not None else sub_cfg.get("open"):
-        routes["/submit/"] = ("Enter a bot", "arena", submit_page(sub_cfg, aspec or {}))
+    if sub_open_now:
+        routes["/submit/"] = ("Submit a bot", "enter", submit_page(sub_cfg, aspec or {}, house_names))
     else:
-        routes["/submit/"] = ("Submissions paused", "arena",
+        routes["/submit/"] = ("Submissions paused", "enter",
                               '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Submissions are paused</h1>'
                               '</header><div class="callout"><div><b>The Arena is being redesigned.</b><span>Two '
                               'divisions are coming: Model alone (submit a model file, rated with no search) and Full '
                               'bot (your own bot and search, run in a sealed container with the same time per move for '
                               'everyone). Submissions are paused until then.</span></div></div>')
     for w in writeups:
-        routes[f"/lab/writeups/{w.stem.lower()}/"] = (
-            w.stem.replace("-", " ").title(), "lab",
-            subnav(LAB_NAV, "", "Lab") + f'<article class="doc">{doc_html(w.read_text(encoding="utf-8"))}</article>')
+        routes[f"/hustlebot/writeups/{w.stem.lower()}/"] = (
+            w.stem.replace("-", " ").title(), "hustlebot",
+            subnav(LAB_NAV, "", "HustleBot") + f'<article class="doc">{doc_html(w.read_text(encoding="utf-8"))}</article>')
     notfound = ('<header class="pagehead"><p class="eyebrow">404</p><h1>Page not found</h1><p class="lead">That page '
-                f'isn\'t here. Try the <a href="{L("/")}">Arena</a>, <a href="{L("/history/")}">History</a> or '
+                f'isn\'t here. Try the <a href="{L("/")}">Arena</a>, <a href="{L("/hustlebot/")}">HustleBot</a> or '
                 f'<a href="{L("/replays/")}">Replays</a>.</p></header>')
     redirects = {p: t for p, t in redirects.items() if p not in routes}
 
     targets = set(re.findall(r"@@L:([^@#]*)", "".join(b for _, _, b in routes.values()) + notfound + nav_html("")
-                             + FOOTER))
+                             + footer_html()))
     targets |= set(redirects.values())
     missing = sorted(targets - set(routes))
     if missing:  # a link to a page that isn't built: usually a doc missing from --docs
@@ -1970,19 +2050,22 @@ THEME_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1
 HEADER = ('<a class="skip" href="#main">Skip to content</a><header class="top"><div class="bar"><a class="brand" '
           'href="{home}"><span class="mark" aria-hidden="true"></span><span class="brandtext">yomibench</span></a>'
           '<nav class="mainnav" aria-label="Site">{nav}</nav><div class="actions">'
-          '<a class="btn primary sm cta{start_on}" href="{start}" data-section="start">Train a bot</a>'
+          '<a class="btn primary sm cta{start_on}" href="{start}" data-section="enter">{cta}</a>'
           f'<button type="button" class="themebtn" aria-label="Switch light or dark theme" title="Light or dark">'
           f'{THEME_ICON}</button><a class="gh" href="{REPO}" aria-label="yomibench on GitHub">{GITHUB}</a></div></div>'
           '</header>')
+SUBMIT_LINK = f'<a href="{L("/submit/")}">Submit</a>'
 FOOTER = ('<footer class="foot"><div class="footin"><div class="footgrid"><div class="footabout"><a class="brand" '
           f'href="{L("/")}"><span class="mark" aria-hidden="true"></span><span>yomibench</span></a>'
           '<p><b>yomibench</b> is open source (MIT), '
           f'<a href="{REPO}">on GitHub</a>: a fan project, made with the developer\'s permission, not an official product. The videos show bot matches played in <i>Your Only Move Is HUSTLE</i>, Ivy '
           'Sly\'s game; no game files are distributed here, and the harness runs on your own copy from Steam.</p></div>'
-          f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/history/")}">History</a>'
-          f'<a href="{L("/history/records/")}">Record book</a><a href="{L("/replays/")}">Replays</a></nav>'
-          f'<nav aria-label="Build"><b>Build</b><a href="{L("/get-started/")}">Get started</a><a href="{L("/lab/")}">'
-          f'The Lab</a><a href="{REPO}/releases">Releases</a><a href="{REPO}">Source</a></nav></div>'
+          f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/replays/")}">Replays</a>'
+          f'<a href="{L("/hustlebot/")}">HustleBot\'s journey</a><a href="{L("/hustlebot/records/")}">Record book</a>'
+          + (f'<a href="{L("/play/")}">Play HustleBot</a>' if PLAY_PUBLIC else "") + '</nav>'
+          f'<nav aria-label="Build"><b>Build</b><a href="{L("/enter/")}">Enter a bot</a>{SUBMIT_LINK}'
+          f'<a href="{L("/enter/training/")}">Training guide</a><a href="{REPO}/releases">Releases</a>'
+          f'<a href="{REPO}">Source</a></nav></div>'
           f'<p class="dim">{FOOT_CREDITS}</p></div></footer>')
 # Applies a theme the viewer picked before (the toggle stores it) before the first paint.
 THEME_EARLY = ('<script>try{var t=localStorage.getItem("yomi-theme");if(t==="light"||t==="dark")'
@@ -2075,9 +2158,17 @@ COPY = ('<script>document.addEventListener("click",function(e){var b=e.target.cl
         'pick)}else{pick()}})</script>')
 
 
+CTA = {"label": "Enter a bot", "open": True}  # set per build: the header button's label, and whether entries are open  # the header button's words: "Build a bot" while submissions are closed (build sets it)
+
+
+def footer_html() -> str:
+    """The footer; while submissions are closed it has no Submit link."""
+    return FOOTER if CTA["open"] else FOOTER.replace(SUBMIT_LINK, "")
+
+
 def header_html(section: str) -> str:
-    return HEADER.format(home=L("/"), nav=nav_html(section), start=L("/get-started/"),
-                         start_on=" on" if section == "start" else "")
+    return HEADER.format(home=L("/"), nav=nav_html(section), start=L("/enter/"), cta=esc(CTA["label"]),
+                         start_on=" on" if section == "enter" else "")
 
 
 def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict[str, str] | None = None) -> None:
@@ -2096,7 +2187,7 @@ def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict
                 + (f'<link rel="canonical" href="{esc(base + canon)}">' if base and canonical else "")
                 + f'<link rel="icon" href="{ICON}"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
                 f'<link rel="stylesheet" href="{FONTS}"><link rel="stylesheet" href="{css}">{THEME_EARLY}</head><body>')
-        return (head + header_html(section) + f'<main id="main" class="wrap">{body}</main>' + FOOTER + SCRIPT + COPY
+        return (head + header_html(section) + f'<main id="main" class="wrap">{body}</main>' + footer_html() + SCRIPT + COPY
                 + "</body></html>")
 
     for path, (title, section, body) in routes.items():
@@ -2124,7 +2215,10 @@ SPA_SCRIPT = """<script>
   var view = document.getElementById("main"), routes = {};
   document.querySelectorAll("template[data-route]").forEach(function (t) { routes[t.dataset.route] = t; });
   function show() {
-    var name = decodeURIComponent(location.hash.slice(1)) || "arena";
+    var parts = decodeURIComponent(location.hash.slice(1)).split("~"), name = parts[0] || "arena", sec = parts[1];
+    if (!routes[name] && !sec && document.getElementById(name)) {  // an in-page link (the skip link's #main)
+      document.getElementById(name).focus({preventScroll: true}); document.getElementById(name).scrollIntoView(); return;
+    }
     var t = routes[name] || routes["not-found"];
     if (t.dataset.redirect && t.dataset.redirect !== name) { location.replace("#" + t.dataset.redirect); return; }
     view.replaceChildren(t.content.cloneNode(true));
@@ -2135,7 +2229,8 @@ SPA_SCRIPT = """<script>
       a.classList.toggle("on", on);
       if (on) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
     });
-    window.scrollTo(0, 0);
+    var target = sec && document.getElementById(sec);
+    if (target) { target.scrollIntoView(); } else { window.scrollTo(0, 0); }
   }
   window.addEventListener("hashchange", show);
   show();
@@ -2159,7 +2254,7 @@ def write_spa(spa: Path, routes, notfound: str, title: str = "yomibench", head: 
     page = (f'<meta charset="utf-8"><title>{esc(title)}</title>\n{head}\n<meta name="color-scheme" content="light dark">'
             f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="{FONTS}">'
             f'<link rel="stylesheet" href="style.css">{THEME_EARLY}\n'
-            + header_html("arena") + '<main id="main" class="wrap"></main>' + FOOTER
+            + header_html("arena") + '<main id="main" class="wrap"></main>' + footer_html()
             + tpl + SCRIPT + COPY + SPA_SCRIPT)
     spa.write_text(resolve(page, "/", True), encoding="utf-8")
 

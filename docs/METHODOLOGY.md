@@ -19,6 +19,10 @@ payoff table. The bot solves it with regret matching for a mixed strategy, the e
 then samples its move from that mix. On big turns it refines the table around the best answers instead of
 previewing every pair (double oracle).
 
+In the Arena, each bot's policy net first picks its own most promising moves (its top 12, plus Continue, in Era 2's
+`top-12` search), and the solve weighs them against every reply the opponent has: the same budget for every bot, spent
+where its own policy net points.
+
 ## 3. Judging positions: the value net
 
 Scoring a previewed position needs a sense of who's winning. That's a small neural network that reads a position
@@ -33,7 +37,8 @@ little exploration keeps rare moves in the data.
 
 ## 5. Training
 
-The value net trains on those records to predict the final result from each position. A held-out slice of games,
+The value net trains on those records to predict the final result from each position. The policy net trains on the
+same records to predict the mix the search settled on, so it learns which moves are worth searching. A held-out slice of games,
 fixed once, measures it honestly. Averaging the weights of the last few checkpoints gives a steadier net.
 
 ## 6. Gating
@@ -52,6 +57,6 @@ The leaderboard fits a Bradley–Terry model over every published head-to-head r
 the Arena's own ranked games as they come in) and shows it on an Elo-like scale. Two caveats go with it:
 
 - A chain of promotion tests alone overstates gains, since a promoted net is the one that happened to win its test.
-  The Arena's own ranked games will correct for that once the redesigned Arena runs.
+  The Arena's own rated games, every bot against every other under one format, correct for that as they come in.
 - Settings changed between eras (characters, candidate sets, the ranked preset). Ratings compare cleanly only
   within an era, and the chart marks the breaks.
