@@ -260,3 +260,29 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     assert 'data-client-id="cid-1"' in page and 'data-dataset="org/subs"' in page and "candidate set 7" in page
     assert "@huggingface/hub@2.17.10/+esm" in page and "Sign in with Hugging Face" in page
     assert "@@" not in page and 'href="../lab/training/"' in page
+
+
+def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):
+    """When gate.directed_matchups is present, heatmap() renders all 25 directed (me -> opp) cells with zero empty
+    boxes, axis label 'gN ↓ · gM →', and a caption matching whether a uniform match or promotion gate is shown."""
+    r = rel(22, 21, 0.57, 320)
+    dm = {f"{a} vs {b}": {"score": 0.625, "games": 8} for a in sb.CHARACTERS for b in sb.CHARACTERS}
+    r["gate"]["directed_matchups"] = {"source": "uniform", "games": 200, "matchups": dm}
+    hm = sb.heatmap(r, "g22 vs g21")
+    assert "g22 ↓ · g21 →" in hm
+    assert "hmc none" not in hm
+    assert hm.count('class="hmc ') == 25
+    assert "g22 as Cowboy vs g21 as Ninja" in hm
+    assert "under 8 games" not in hm  # all 25 cells have 8 games: no hatched cells
+    cap = sb.heatmap_caption(r, full_opp=True)
+    assert "uniform 200-game match" in cap and "g22's character down the side" in cap
+
+    # Promotion-gate directed fallback caption
+    r["gate"]["directed_matchups"]["source"] = "gate"
+    assert "promotion test" in sb.heatmap_caption(r, full_opp=False)
+
+    # Legacy release without directed_matchups still renders P1/P2 fallback cleanly
+    del r["gate"]["directed_matchups"]
+    r["gate"]["matchups"] = {"Cowboy vs Ninja": {"score": 0.6, "games": 20}, "Ninja vs Cowboy": {"score": 0.55, "games": 20}}
+    legacy = sb.heatmap(r, "g22 vs g21")
+    assert "P1 ↓ · P2 →" in legacy and "hmc none" in legacy

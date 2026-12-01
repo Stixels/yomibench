@@ -688,16 +688,46 @@ CHAR_TILE_GAMES = 10  # a bot page shows its rating as a character from this man
 THIN = 20  # cells with fewer games than this are hatched: too few to read much into
 
 
+def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
+    """Plain-English caption for `heatmap(rel)`, matching whether a uniform 5x5 directed match or the promotion gate
+    is shown."""
+    me = short(house(rel["generation"]))
+    opp_h = house(rel["opponent_generation"])
+    opp = label(opp_h) if full_opp else short(opp_h)
+    dm = (rel["gate"].get("directed_matchups") or {})
+    if dm.get("matchups"):
+        if dm.get("source") == "uniform":
+            n = dm.get("games") or sum(int(m.get("games") or 0) for m in dm["matchups"].values())
+            return (f"A uniform {n:,}-game match against {opp} (equal games in all 25 pairings): "
+                    f"{me}'s character down the side, {short(opp_h)}'s across the top. Hover a cell for its score and "
+                    f"game count.")
+        return (f"Its promotion test against {opp}: {me}'s character down the side, {short(opp_h)}'s across the top. "
+                f"Hover a cell for its score and game count.")
+    if cowboy_gate(rel):
+        return (f"It played Cowboy in every game, against {opp}." if full_opp else
+                f"Its promotion test against {opp}, with {me} as Cowboy every game.")
+    return (f"Against {opp}: P1's character down the side, P2's across the top; it played each pairing from both seats."
+            if full_opp else
+            f"Its promotion test against {opp}: every character pairing, P1's character down the side, P2's across "
+            f"the top, each played from both seats. Hover a cell for its games and interval.")
+
+
 def heatmap(rel: dict, name: str) -> str:
-    """A promotion test's score by character pairing, as a table: rows are the first character, columns the second.
-    Diverging around 50%: the new generation's colour when it scored more, its opponent's when less."""
-    mus = {k: m for k, m in (rel["gate"].get("matchups") or {}).items() if m.get("score") is not None}
+    """A generation's score by character pairing, as a table. Prefers the full 5x5 directed grid
+    (`rel["gate"]["directed_matchups"]`: new generation's character on rows x opponent's character on columns)
+    when present; falls back to legacy unordered `rel["gate"]["matchups"]` for older generations."""
+    dm = rel["gate"].get("directed_matchups") or {}
+    directed = bool(dm.get("matchups"))
+    raw = dm.get("matchups") if directed else (rel["gate"].get("matchups") or {})
+    mus = {k: m for k, m in raw.items() if m.get("score") is not None}
     if not mus:
         return ""
-    cow = cowboy_gate(rel)
+    cow = (not directed) and cowboy_gate(rel)
     firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
     seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
     me, opp = short(house(rel["generation"])), short(house(rel["opponent_generation"]))
+    thin_below = 8 if (directed and dm.get("source") == "uniform") else THIN
+    any_thin = False
     head = "".join(f'<th scope="col">{"vs " if cow else ""}{esc(c)}</th>' for c in seconds)
     body = []
     for a in firsts:
@@ -708,18 +738,22 @@ def heatmap(rel: dict, name: str) -> str:
                 cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
                 continue
             s, n = float(m["score"]), int(m.get("games") or 0)
-            k = min(100 if n >= THIN else 40, round(100 * abs(s - 0.5) / 0.3))  # few games: a paler cell
+            is_thin = n < thin_below
+            any_thin = any_thin or is_thin
+            k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))  # few games: a paler cell
             lo, hi = (m.get("ci95") or [None, None])[:2]
-            where = f"{me} as {a} vs {opp} as {b}" if cow else f"P1 {a} vs P2 {b}, both bots on both sides"
+            where = f"{me} as {a} vs {opp} as {b}" if (directed or cow) else f"P1 {a} vs P2 {b}, both bots on both sides"
             tip = (f"{me} scored {pct(s)}\n{where}\n{n} games"
                    + (f" · 95% {pct(lo)} to {pct(hi)}" if lo is not None else ""))
-            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if n < THIN else ""}{" strong" if k >= 55 else ""}'
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
             cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
                          f'<b>{round(100 * s)}</b><small>{n}</small></td>')
         body.append(f'<tr><th scope="row">{"as " if cow else ""}{esc(a)}</th>{"".join(cells)}</tr>')
-    corner = "" if cow else '<span class="axes">P1 ↓ · P2 →</span>'
+    corner = (f'<span class="axes">{esc(me)} ↓ · {esc(opp)} →</span>' if directed else
+              ("" if cow else '<span class="axes">P1 ↓ · P2 →</span>'))
+    thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
     legend = (f'<div class="hmlegend" aria-hidden="true"><span>{esc(opp)} better</span><i class="ramp"></i>'
-              f'<span>{esc(me)} better</span><span class="thinkey"><i></i>under {THIN} games</span></div>')
+              f'<span>{esc(me)} better</span>{thin_key}</div>')
     return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
             f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
 
@@ -1443,10 +1477,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         cr = by_gen[champ]
         hm = heatmap(cr, f"{short(champ)} against g{cr['opponent_generation']} by character pairing")
         if hm:
-            how = ("Its promotion test against " + esc(short(house(cr["opponent_generation"]))) +
-                   (", with " + esc(short(champ)) + " as Cowboy every game." if cowboy_gate(cr) else
-                    ": every character pairing, P1's character down the side, P2's across the top, each played from "
-                    "both seats. Hover a cell for its games and interval."))
+            how = esc(heatmap_caption(cr, full_opp=False))
             matchup_sec = (f'<div class="panelbox"><div class="sechead"><div><p class="eyebrow">Matchups</p><h2>How '
                            f'{esc(short(champ))} fares by character</h2></div></div><p class="small">{how}</p>{hm}</div>')
     tabs, panels = [], []
@@ -1615,12 +1646,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 + (f'<details class="panel"><summary>Cowboy vs the cast · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
-                + (f'<section><div class="sechead"><h2>Record by matchup in its promotion test</h2></div>'
-                   f'<p class="small">' + (f"It played Cowboy in every game, against {esc(label(house(r['opponent_generation'])))}."
-                                           if cowboy_gate(r) else
-                                           f"Against {esc(label(house(r['opponent_generation'])))}: P1's character down "
-                                           f"the side, P2's across the top; it played each pairing from both seats.")
-                   + f'</p>{hm}</section>' if hm else "")
+                + (f'<section><div class="sechead"><h2>'
+                   + ("Record by character matchup" if (r["gate"].get("directed_matchups") or {}).get("source") == "uniform"
+                      else "Record by matchup in its promotion test")
+                   + f'</h2></div><p class="small">{esc(heatmap_caption(r, full_opp=True))}</p>{hm}</section>' if hm else "")
                 + (f'<section><h2>Rating by character</h2><div class="tiles">{by_char}</div></section>' if by_char else "")
                 + f'<section><h2>Results by opponent</h2><div class="tablewrap"><table><thead><tr><th>Opponent</th>'
                 f'<th class="num">Score</th><th class="metercol"><span class="sr">Score bar</span></th>'
