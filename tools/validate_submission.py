@@ -6,10 +6,9 @@
     python tools/validate_submission.py --issue-body BODY.md --bundle-url      # print the bundle's link
     python tools/validate_submission.py --render-comment RESULT.json            # the issue comment, made safe
 
-A submission is a bundle (`yomibench bundle pack`: NAME/bundle.json plus value.npz and optionally policy.npz,
-arrays only) and an entry: who it is, the candidate set its nets were trained on, and search settings for our
-existing search. The Arena fixes the match settings and the per-move thinking budget for every bot
-(arena/spec.json); an entry's settings may only narrow what its bot searches inside that budget, never widen it.
+A submission is a bundle (`yomibench bundle pack`: NAME/bundle.json plus value.npz and policy.npz, arrays only) and
+an entry: who it is and the candidate set its nets were trained on. The Arena fixes the search, the match settings and
+the per-move thinking budget for every bot (arena/spec.json); an entry brings only its two nets.
 
 Checks, in order, each bounded before anything is allocated:
 - the zip: at most 25 MB, exactly NAME/bundle.json plus value.npz and/or policy.npz, no duplicate or other entries,
@@ -31,7 +30,7 @@ bundle owned by the submitter's account and runs every check above on it, with b
 search uses both.
 
 Exit 0 when the submission is valid, 1 with the reasons when it isn't. Nothing in a submission is ever run: a net is
-arrays, and settings are numbers and names from a fixed list. Messages quote submitted text only in a bounded,
+arrays, and an entry takes no search settings. Messages quote submitted text only in a bounded,
 quoted form, and --render-comment strips anything that could break out of the comment's code block.
 """
 from __future__ import annotations
@@ -59,13 +58,9 @@ OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?$")      # 
 ENTRY_KEYS = {"name", "owner", "bundle_sha256", "candidate_set", "settings", "notes"}
 SPEC = ROOT / "arena" / "spec.json"  # the Arena's pinned versions: candidate set, net features
 BOTS = ROOT / "arena" / "bots.json"  # bots already entered
-# Search settings a phase-1 entry may set, each of which can only narrow the Arena's fixed search:
-# a policy net shortlists moves before the value net's search (yomibench.bots.PolicyPrune).
-SETTINGS = {
-    "prune_k": (int, 4, 12),                 # keep the policy's top K candidates (narrows smart-12's 12-move shortlist)
-    "prune_scope": (str, ("own", "both")),   # prune only this bot's own moves, or both seats' in its search
-}
-NEEDS = {"prune_k": "policy.npz", "prune_scope": "policy.npz"}
+# Search settings an entry may set: none. Every entry plays the Arena's one search (arena/spec.json "search") with its
+# own two nets, so `settings`, when present, must be empty.
+SETTINGS: dict[str, tuple] = {}
 
 
 def q(text, limit: int = 60) -> str:
@@ -127,16 +122,10 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
     settings = entry.get("settings", {})
     if not isinstance(settings, dict):
         return bad + ["settings: a JSON object"]
-    for k, v in settings.items():
-        rule = SETTINGS.get(k)
-        if rule is None:
-            bad.append(f"settings: {q(k, 30)} isn't a phase-1 setting (allowed: {', '.join(sorted(SETTINGS))})")
-        elif rule[0] is int and not (type(v) is int and rule[1] <= v <= rule[2]):
-            bad.append(f"settings.{k}: a whole number from {rule[1]} to {rule[2]}")
-        elif rule[0] is str and v not in rule[1]:
-            bad.append(f"settings.{k}: one of {', '.join(rule[1])}")
-    if "prune_scope" in settings and "prune_k" not in settings:
-        bad.append("settings.prune_scope needs settings.prune_k")
+    for k in settings:
+        if k not in SETTINGS:
+            bad.append(f"settings: {q(k, 30)} isn't a setting; every entry plays the Arena's one search with its own "
+                       f"nets, so an entry takes no search settings")
     for e in entered or []:
         if isinstance(name, str) and e.get("name") == name:
             bad.append(f"name: {q(name)} is already entered; a new version needs a new name (like {name}-2)")
@@ -291,9 +280,9 @@ def check_policy_net(path: Path) -> list[str]:
 
 
 def validate(entry: object, bundle: Path, author: str | None = None, house: set[str] | None = None,
-             entered: list | None = None, need_policy: bool = False) -> tuple[list[str], dict | None]:
+             entered: list | None = None, need_policy: bool = True) -> tuple[list[str], dict | None]:
     """(problems, the bundle's manifest when it checked out). `entered`: the bots already in (default
-    arena/bots.json); `need_policy`: refuse a bundle without a policy net."""
+    arena/bots.json); `need_policy` (the default; the Arena's search uses both nets): refuse a bundle without a policy net."""
     from yomibench.ladder import LadderError, _verify_dir
 
     bad = check_entry(entry, author, _json(BOTS) or [] if entered is None else entered)
@@ -338,9 +327,6 @@ def validate(entry: object, bundle: Path, author: str | None = None, house: set[
         for f, info in manifest["files"].items():
             if spec and info.get("features") not in spec["features"]:
                 bad.append(f"{f}: features version {q(info.get('features'), 10)}; the Arena plays {spec['features']}")
-        for k in (entry.get("settings") or {}) if isinstance(entry.get("settings"), dict) else ():
-            if k in NEEDS and NEEDS[k] not in manifest["files"]:
-                bad.append(f"settings.{k} needs {NEEDS[k]} in the bundle")
     return bad, manifest
 
 

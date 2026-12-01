@@ -15,20 +15,18 @@ spec = importlib.util.spec_from_file_location("validate_submission",
 vs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vs)
 
-GOOD = {"name": "ours-v1", "owner": "Someone", "bundle_sha256": "0" * 64, "candidate_set": 7,
-        "settings": {"prune_k": 8}}
+GOOD = {"name": "ours-v1", "owner": "Someone", "bundle_sha256": "0" * 64, "candidate_set": 7}
 
 
 def sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def test_the_entry_schema_allows_only_narrowing_settings_and_real_owners():
+def test_the_entry_schema_takes_no_search_settings_and_real_owners():
     assert vs.check_entry(GOOD) == []
-    assert vs.check_entry({**GOOD, "settings": {"prune_k": 8, "prune_scope": "both"}}) == []
-    assert any("isn't a phase-1 setting" in b for b in vs.check_entry({**GOOD, "settings": {"iterations": 10_000}}))
-    assert any("prune_k" in b for b in vs.check_entry({**GOOD, "settings": {"prune_k": 500}}))
-    assert any("prune_k" in b for b in vs.check_entry({**GOOD, "settings": {"prune_k": True}}))
+    assert vs.check_entry({**GOOD, "settings": {}}) == []
+    for settings in ({"iterations": 10_000}, {"prune_k": 8}, {"prune_scope": "both"}):
+        assert any("takes no search settings" in b for b in vs.check_entry({**GOOD, "settings": settings})), settings
     for reserved in ("gen-14", "g13", "gen13", "random", "matrix-do", "house-v2", "con", "nul.x"):
         assert any("reserved" in b for b in vs.check_entry({**GOOD, "name": reserved})), reserved
     assert any("name:" in b for b in vs.check_entry({**GOOD, "name": "trailing."}))
@@ -77,11 +75,11 @@ def test_a_real_bundle_validates_and_mismatches_are_refused(nets, tmp_path):  # 
     assert any("isn't the bundle's" in b for b in bad)
     bad, _ = vs.validate({**entry, "bundle_sha256": "1" * 64}, zip_)
     assert any("doesn't match" in b for b in bad)
-    # pruning needs a policy net; the Arena's search needs a value net
+    # the Arena's search needs both nets
     vonly = tmp_path / "v.zip"
     ladder.pack("ours-v1", "Someone", value, None, vonly)
     bad, _ = vs.validate({**entry, "bundle_sha256": sha(vonly)}, vonly)
-    assert bad == ["settings.prune_k needs policy.npz in the bundle"]
+    assert bad == ["the Arena's search needs a policy net (policy.npz) too"]
     ponly = tmp_path / "p.zip"
     ladder.pack("ours-v1", "Someone", None, policy, ponly)
     bad, _ = vs.validate({**entry, "settings": {}, "bundle_sha256": sha(ponly)}, ponly)
@@ -109,14 +107,14 @@ def test_bundles_are_bounded_and_nets_must_be_able_to_play(nets, tmp_path):  # n
     np.savez(broken, **{k: v for k, v in arrays.items() if k != "w2"})
     zb = tmp_path / "broken.zip"
     ladder.pack("ours-v1", "Someone", broken, None, zb)
-    bad, _ = vs.validate({**GOOD, "settings": {}, "bundle_sha256": sha(zb)}, zb)
+    bad, _ = vs.validate({**GOOD, "settings": {}, "bundle_sha256": sha(zb)}, zb, need_policy=False)
     assert any("can't score a position" in b for b in bad)
     # a NaN weight
     nan = tmp_path / "nan.npz"
     np.savez(nan, **{k: (np.full_like(v, np.nan) if k == "w1" else v) for k, v in arrays.items()})
     zn = tmp_path / "nan.zip"
     ladder.pack("ours-v1", "Someone", nan, None, zn)
-    bad, _ = vs.validate({**GOOD, "settings": {}, "bundle_sha256": sha(zn)}, zn)
+    bad, _ = vs.validate({**GOOD, "settings": {}, "bundle_sha256": sha(zn)}, zn, need_policy=False)
     assert any("NaN or infinite" in b for b in bad)
     # an array whose header claims more than the limit is refused before it's loaded
     big = tmp_path / "big.npz"
@@ -133,7 +131,7 @@ def test_bundles_are_bounded_and_nets_must_be_able_to_play(nets, tmp_path):  # n
 def test_a_house_models_weights_are_refused_whatever_its_metadata(nets, tmp_path):  # noqa: F811
     import numpy as np
 
-    value, _ = nets
+    value, policy = nets
     house = tmp_path / "house-hashes.json"
     house.write_text(json.dumps({"hashes": [vs.array_hash(value)]}))
     # the same arrays with other metadata (a "trimmed" copy) still match
@@ -145,7 +143,7 @@ def test_a_house_models_weights_are_refused_whatever_its_metadata(nets, tmp_path
     np.savez(copy, meta=np.array(json.dumps(meta)), **arrays)
     assert vs.array_hash(copy) == vs.array_hash(value)
     z = tmp_path / "ours-v1.zip"
-    ladder.pack("ours-v1", "Someone", copy, None, z)
+    ladder.pack("ours-v1", "Someone", copy, policy, z)
     entry = {**GOOD, "settings": {}, "bundle_sha256": sha(z)}
     bad, _ = vs.validate(entry, z, house=vs.load_house_hashes(house))
     assert any("HustleBot's weights" in b for b in bad)

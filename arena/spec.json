@@ -1,6 +1,7 @@
 {
  "format": 1,
- "notes": "The Arena's Era 2 rating spec (candidate set 7, smart-12 search, uniform 5-character play). arena_run.py refuses to play on any mismatch; a change starts a new rating era.",
+ "evaluation": "2.0.0",
+ "notes": "The Arena's Era 2 rating spec, evaluation 2.0.0 (git tag arena-2.0.0; candidate set 7, top-12 search, uniform 5-character play). arena_run.py refuses to play on any mismatch; a change starts a new rating era.",
  "game": {
   "version": "1.10.0",
   "steam_build_id": "23959498",
@@ -18,8 +19,8 @@
  },
  "mod_md5": "d358bc593c85d7f60b8baf74d6933801",
  "harness": {
-  "version": "0.1.0",
-  "code_sha256": "eaf181ea336d736721649e3dece29e2cf0c64979e92bb45d98d21bbd525bad5b"
+  "version": "2.0.0",
+  "code_sha256": "a28273979a8ec6d40b3b7fd937f0768af7e1e993bc12b5113a5258fe46d14f84"
  },
  "candidate_set": 7,
  "set5": "all",
@@ -43,7 +44,7 @@
   "Robot"
  ],
  "max_turns": 1000,
- "search": "smart-12",
+ "search": "top-12",
  "house_policy_sha256": "893fd9171a0e19818c3f6b96a931944f8e44003ac666c13bc3eb8921c9fadc67",
  "pairs_per_pairing": 1,
  "shards_per_block": 5,
