@@ -210,11 +210,11 @@ def check_net_file(path: Path, max_arrays: int = MAX_ARRAYS, max_bytes: int = MA
             if dtype.hasobject or dtype.kind not in "fiubU":
                 return [f"{name}: {q(i.filename, 40)} has dtype {dtype}; nets hold numbers only"]
             size = int(np.prod(shape, dtype=np.int64)) * dtype.itemsize if shape else dtype.itemsize
-            if i.file_size != hdr_bytes + size:
-                return [f"{name}: {q(i.filename, 40)} size doesn't match its numpy header"]
             total += max(size, i.file_size)
             if total > max_bytes:
                 return [f"{name}: more than {max_bytes >> 20} MB of arrays"]
+            if i.file_size != hdr_bytes + size:
+                return [f"{name}: {q(i.filename, 40)} size doesn't match its numpy header"]
     return []
 
 
@@ -419,7 +419,7 @@ def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house:
         try:
             nets = botfile.split(bot, tmp)
         except (ValueError, OSError, zipfile.BadZipFile) as e:
-            return [f"bot file: {q(_scrub_paths(e, tmp, bot.parent), 200)} (pack your nets with: python -m yomibench.botfile pack)"], None
+            return [f"bot file: {_scrub_paths(e, tmp, bot.parent)[:200]} (pack your nets with: python -m yomibench.botfile pack)"], None
         return validate_nets(name, owner, nets["value"], nets["policy"], notes, house, entered)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
