@@ -188,7 +188,7 @@ section { display: flex; flex-direction: column; gap: var(--s4); }
 .tile.big .tval { color: var(--accent-ink); }
 .tsub { font-size: var(--fs-xs); color: var(--muted); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s3); flex-direction: unset; }
-.cards.three { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.cards.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
 .card { display: flex; flex-direction: column; gap: 4px; padding: var(--s5); background: var(--panel); border: 1px solid var(--line);
         border-radius: var(--r-lg); text-decoration: none; color: var(--ink); transition: border-color 0.15s, transform 0.15s; min-width: 0; }
 .card:hover { border-color: var(--accent); color: var(--ink); transform: translateY(-2px); }
@@ -325,7 +325,7 @@ details.explain > div { display: flex; flex-direction: column; gap: var(--s3); m
 .feed .n { font: 500 var(--fs-xs) var(--mono); color: var(--muted); text-align: right; }
 
 /* replay cards */
-.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--s4); }
+.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: var(--s4); }
 details .rgrid { margin-top: var(--s3); }
 .rcard { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; min-width: 0;
          transition: border-color 0.15s, transform 0.15s; }
@@ -435,7 +435,7 @@ details.panel .tablewrap { margin: var(--s2) 0 var(--s2); }
 
 /* Enter a bot: the format card and the steps from a copy of the game to the ladder */
 .format { gap: var(--s4); }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--s3); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: var(--s3); }
 .fact { display: flex; flex-direction: column; gap: 4px; padding: var(--s4) var(--s5); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; }
 .fact b { font: 700 var(--fs-lg)/1.15 var(--display); color: var(--ink); }
 .fact:first-child { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), var(--panel) 85%); }
@@ -454,7 +454,7 @@ details.panel .tablewrap { margin: var(--s2) 0 var(--s2); }
 .fnum { flex: none; width: 30px; height: 30px; border-radius: 999px; display: inline-grid; place-items: center; font: 700 var(--fs-sm) var(--display);
         color: var(--on-accent); background: var(--accent); }
 @media (max-width: 860px) { .funnel > li { grid-template-columns: minmax(0, 1fr); } }
-.faqs { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s2); align-items: start; }
+.faqs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--s2); align-items: start; }
 details.faq > summary { font-size: var(--fs-sm); }
 details.faq p { color: var(--ink-2); font-size: var(--fs-sm); padding-bottom: var(--s2); }
 .erastrip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); background: var(--panel);

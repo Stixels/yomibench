@@ -100,8 +100,8 @@ def rel_to(here: str, path: str) -> str:
 def resolve(text: str, here: str, spa: bool) -> str:
     def link(m):
         path, anchor = m.group(1).partition("#")[::2]
-        if spa:
-            return "#" + hash_of(path)
+        if spa:  # a section rides along after "~" (#enter~format): the router scrolls to it once the page is shown
+            return "#" + hash_of(path) + (f"~{anchor}" if anchor else "")
         return rel_to(here, path) + (f"#{anchor}" if anchor else "")
     text = re.sub(r"@@L:([^@]*)@@", link, text)
     return re.sub(r"@@M:([^@]*)@@", lambda m: ("media/" if spa else rel_to(here, "/media/")) + m.group(1), text)
@@ -191,7 +191,6 @@ def baselines(rels: list[dict]) -> dict[str, list[tuple[int, float, int]]]:
 
 # --- ratings ---------------------------------------------------------------------------------------------------
 WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behind the current best
-ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena rates on its own games alone
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
@@ -1403,15 +1402,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                     if (releases / name).exists() and not (media / name).exists():
                         shutil.copyfile(releases / name, media / name)
     media = dirs[0]
-    # Until every bot has ARENA_ONLY_GAMES games in this spec's era, the house generations' promotion tests fill in.
-    arena_bots = {x for r in rows for x in (r["a"], r["b"])}
-    pool = set(json.loads((arena / "house.json").read_text(encoding="utf-8"))) \
-        if arena is not None and (arena / "house.json").exists() else {house(r["generation"]) for r in rels}
-    arena_only = bool(rows) and all(sum(r["games"] for r in rows if b in (r["a"], r["b"])) >= ARENA_ONLY_GAMES
-                                    for b in arena_bots | pool | {e["name"] for e in entered})
-    rated_rels = [] if arena_only else rels
-    point, ci = ratings(rated_rels, rows) if rated_rels else ratings_rows(rows, rels)
-    res = results(rated_rels, rows)
+    # HustleBot's own ratings (the house ladder, its pages, the hero) come from its promotion tests alone, on one scale
+    # with the first published generation at 0. The Arena ladder fits this era's rated games on their own (below), anchored to that scale, so
+    # an Arena result never moves a house rating and every generation keeps its page however many Arena games exist.
+    point, ci = ratings(rels)
+    res = results(rels)
     vids = games(rels, media)
     by_gen = {house(r["generation"]): r for r in rels}
     owners = {b["name"]: b.get("owner", "") for b in entered}
@@ -1460,7 +1455,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                      tile(pct(scored[champ] / played[champ] if played[champ] else None), "Score", "share of points")]
             lead = f'An Arena entry by {esc(owners.get(champ) or "—")}.'
         btns = [f'<a class="btn primary" href="{L(bot_route(champ) + "#in-action")}">{PLAY_ICON}Watch '
-                f'{esc(short(champ))} play</a>']
+                f'{esc(short(champ))} play</a>'] if any(v["bots"][0] == champ and v.get("group") == "featured"
+                                                        for v in vids) else []  # its page's #in-action section
         if has_play and is_house(champ):
             btns.append(f'<a class="btn ghost" href="{L("/play/")}">Play against HustleBot</a>')
         vid = ""
@@ -1482,14 +1478,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
 
     # the house ladder (on the HustleBot page): one table; "This era" hides the earlier eras' rows (CSS), "All time" shows them
     lab_board = [b for b in board if is_house(b)]
-    if arena_only:
-        groups = [(None, lab_board)]
-    else:  # promotion history: one block per settings era, newest era first, ranked within each
-        key = lambda b: (json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen  # noqa: E731
-                         else "before" if is_house(b) else "entries")
-        order = ["entries"] + [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
-        eras = sorted({key(b) for b in lab_board}, key=lambda e: order.index(e) if e in order else len(order))
-        groups = [(e, [b for b in lab_board if key(b) == e]) for e in eras]
+    # promotion history: one block per settings era, newest era first, ranked within each
+    key = lambda b: json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen else "before"  # noqa: E731
+    order = [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
+    eras = sorted({key(b) for b in lab_board}, key=lambda e: order.index(e) if e in order else len(order))
+    groups = [(e, [b for b in lab_board if key(b) == e]) for e in eras]
     trs = []
     for era_key, members in groups:
         now = era_key in (None, "entries", cur_era)
@@ -1512,7 +1505,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                        f'</td><td class="cicol">{cibar(ci[b][0], ci[b][1], point[b], scale)}</td>'
                        f'<td class="num hide-s delta">{"" if d is None else signed(d)}</td>'
                        f'<td class="num hide-s">{played[b]:,}</td></tr>')
-    multi_era = not arena_only and len(groups) > 1
+    multi_era = len(groups) > 1
     ladder_tabs = ('<div class="seg" role="group" aria-label="Which bots"><input type="radio" name="lad" id="lad-now" '
                    'checked><label for="lad-now">This era</label><input type="radio" name="lad" id="lad-all">'
                    '<label for="lad-all">All time</label></div>') if multi_era else ""
@@ -1523,21 +1516,12 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<span><b>{esc(name)}</b>: scored {pct(1 - sum(s * n for _, s, n in xs) / sum(n for _, _, n in xs))} '
             f'in {sum(n for _, _, n in xs)} games against '
             + ", ".join(f"g{g}" for g, _, _ in xs) + "</span>" for name, xs in bl.items()) + "</p>"
-    if arena_only:
-        board_eyebrow, board_title = "The house ladder", "Every generation, rated"
-        board_lead = "Rated on the Arena's own ranked games."
-        note = "Every rating comes from the Arena's own ranked games."
-        era_start = ERA_STARTS.get(spec_hash(aspec)) if aspec else None
-        if era_start:
-            note += (f" A new rating era started with spec {spec_hash(aspec)} on {era_start[0]}; earlier results stay "
-                     f"under the old spec {era_start[1]}.")
-    else:
-        board_eyebrow, board_title = "The house ladder", "Every generation, rated"
-        board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
-                      "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
-                      "uniformly, seat-swapped.")
-        note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
-                f"{gate_history(rels)} Compare ratings within an era.")
+    board_eyebrow, board_title = "The house ladder", "Every generation, rated"
+    board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
+                  "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
+                  "uniformly, seat-swapped.")
+    note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
+            f"{gate_history(rels)} Compare ratings within an era.")
     house_ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
               f'<h2>{board_title}</h2></div>{ladder_tabs}</div><p class="small note">{esc(board_lead)}</p>'
               f'<div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th>'
@@ -1588,7 +1572,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                else f'by {owners.get(b) or "—"}')
         inner = (f'{badge(b, True, False)}<span class="bn"><span class="full">{esc(label(b))}</span>'
                  f'<span class="shortn">{esc(short(b))}</span><span class="era">{esc(who)}</span></span>')
-        name = f'<a class="botname" href="{L(bot_route(b))}">{inner}</a>' if b in point else f'<span class="botname">{inner}</span>'
+        name = f'<a class="botname" href="{L(bot_route(b))}">{inner}</a>'  # every bot on it has a page
         lad.append(f'<tr{" class=top1" if k == 1 and rated else ""}><td class="rank">{k if rated else "–"}</td>'
                    f'<th scope="row">{name}</th>'
                    + (f'<td class="num rating"><b>{apt[b]:.0f}</b><span class="ci">{aci[b][0]:.0f} to {aci[b][1]:.0f}'
@@ -1608,8 +1592,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             if sub_open_now else "")
     arena_ladder = (
         f'<section class="ladder arenaladder" id="ladder"><div class="sechead"><div><p class="eyebrow">Leaderboard · '
-        f'{esc(era)}</p><h2>The Arena ladder</h2></div><a class="more" href="{L("/enter/#format")}">How entries are rated →'
-        f'</a></div><div class="ladmeta"><span class="pill{"" if sub_open_now else " closed"}">{esc(state)}</span>'
+        f'{esc(era)}</p><h2>The Arena ladder</h2></div>'
+        + (f'<a class="more" href="{L("/enter/#format")}">How entries are rated →</a>' if aspec else "")
+        + f'</div><div class="ladmeta"><span class="pill{"" if sub_open_now else " closed"}">{esc(state)}</span>'
         f'</div><div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th><th>Bot</th>'
         f'<th class="num">Rating</th><th class="cicol"><span class="sr">95% interval</span></th>'
         f'<th class="num hide-s">Score</th><th class="num hide-s">Games</th></tr></thead><tbody>{"".join(lad)}</tbody>'
@@ -1637,9 +1622,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
 
     # a page per bot: for a house generation, its showcase too ---------------------------------------------------
     gens_sorted = [r["generation"] for r in rels]
-    for b in board:
+    for b in board + [b for b in era_players if b not in point]:
         opp = {}
-        for i, j, s, n in res:
+        for i, j, s, n in (res if b in point else era_res):
             if b in (i, j):
                 o, sc = (j, s) if i == b else (i, 1 - s)
                 t = opp.setdefault(o, [0.0, 0])
@@ -1671,16 +1656,21 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         links = ((f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release</a> · house bot, weights not public'
                   if b in weights_lag else
                   f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release and weights</a>') if r else "")
-        tiles = tile(f"{point[b]:.0f}", "Rating", ci_text(b, ci, base_bot), True) + \
-            tile(f"#{board.index(b) + 1}", "Rank", f"of {len(board)}")
+        tiles = (tile(f"{point[b]:.0f}", "House rating", ci_text(b, ci, base_bot), True)
+                 + tile(f"#{board.index(b) + 1}", "House rank", f"of {len(board)}")) if b in point else ""
+        tiles += (tile(f"{apt[b]:.0f}", "Arena rating", f"{aci[b][0]:.0f} to {aci[b][1]:.0f} · {era}", b not in point)
+                  if b in apt else tile("—", "Arena rating", "no rated games yet", True) if b not in point else "")
         if r:
             g = r["gate"]["pooled"]
             tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
                           f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
                                                             "in its training window")
-        else:
+        elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
+        else:
+            tiles += tile(f"{era_games.get(b, 0):,}", "Arena games", era) + \
+                tile(pct(era_won[b] / era_games[b] if era_games.get(b) else None), "Score", "share of points")
         g_n = gen_of(b)
         step = ""
         if r and g_n in gens_sorted:
@@ -2225,7 +2215,10 @@ SPA_SCRIPT = """<script>
   var view = document.getElementById("main"), routes = {};
   document.querySelectorAll("template[data-route]").forEach(function (t) { routes[t.dataset.route] = t; });
   function show() {
-    var name = decodeURIComponent(location.hash.slice(1)) || "arena";
+    var parts = decodeURIComponent(location.hash.slice(1)).split("~"), name = parts[0] || "arena", sec = parts[1];
+    if (!routes[name] && !sec && document.getElementById(name)) {  // an in-page link (the skip link's #main)
+      document.getElementById(name).focus({preventScroll: true}); document.getElementById(name).scrollIntoView(); return;
+    }
     var t = routes[name] || routes["not-found"];
     if (t.dataset.redirect && t.dataset.redirect !== name) { location.replace("#" + t.dataset.redirect); return; }
     view.replaceChildren(t.content.cloneNode(true));
@@ -2236,7 +2229,8 @@ SPA_SCRIPT = """<script>
       a.classList.toggle("on", on);
       if (on) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
     });
-    window.scrollTo(0, 0);
+    var target = sec && document.getElementById(sec);
+    if (target) { target.scrollIntoView(); } else { window.scrollTo(0, 0); }
   }
   window.addEventListener("hashchange", show);
   show();

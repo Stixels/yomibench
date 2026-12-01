@@ -121,9 +121,29 @@ def test_arena_entries_join_the_leaderboard_with_their_own_page(tmp_path):
     bots = [{"name": "someone-v1", "owner": "Someone", "digest": "d" * 64, "settings": {}, "entered_utc": "2026-02-01"}]
     out = site(tmp_path, rels, rows, bots)
     home = read(out, "/")
-    assert home.index("bots/someone-v1/") < home.index("bots/g3/") and "Someone" in home and "At launch" not in home
+    ladder = home[home.index('class="ladder arenaladder"'):]
+    assert ladder.index("bots/someone-v1/") < ladder.index("bots/g3/") and "Someone" in ladder
     page = read(out, "/bots/someone-v1/")
-    assert "Arena entry" in page and "by Someone" in page and "bots/g3/" in page
+    assert "Arena entry" in page and "by Someone" in page and "bots/g3/" in page and "Arena rating" in page
+    # the entrant tops the Arena, but the showcase hero stays HustleBot's best and the house ladder stays house-only
+    hero = home[home.index('class="hero'):home.index("</section>")]
+    assert "someone-v1" not in hero and "bots/g3/" in hero
+    assert "someone-v1" not in read(out, "/hustlebot/")
+    assert "House rating" in read(out, "/bots/g3/") and "Arena rating" in read(out, "/bots/g3/")
+
+
+def test_every_generation_keeps_its_page_however_many_arena_games(tmp_path):
+    """Review of #36: once every Arena bot had 100 rated games the old build rated from Arena games alone, dropped the
+    older generations' pages and failed on links to them. House ratings now always come from the promotion tests."""
+    rels = [rel(n, n - 1, 0.6, 200) for n in range(2, 6)]
+    (tmp_path / "arena").mkdir()
+    (tmp_path / "arena" / "house.json").write_text(json.dumps({"gen-4": "a" * 64, "gen-5": "b" * 64}), encoding="utf-8")
+    rows = [{"a": "gen-4", "b": "gen-5", "score": 0.75, "games": 100, "utc": "2026-02-01T00:00:00Z"}]
+    out = site(tmp_path, rels, rows)
+    for n in range(2, 6):
+        assert (out / "bots" / f"g{n}" / "index.html").exists(), n
+    ladder = read(out, "/")[read(out, "/").index('class="ladder arenaladder"'):]
+    assert ladder.index("bots/g4/") < ladder.index("bots/g5/")  # the Arena ladder ranks by its own games
 
 
 def test_mp4_length_is_read_from_the_header(tmp_path):
