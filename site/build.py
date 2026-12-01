@@ -1550,13 +1550,19 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 (str(len(rels)), "generations promoted"), (big_count(total_trained), "self-play games trained on"),
                 (f"{total_test:,}", "promotion-test games"), (str(len(vids)), "replays in the real game"),
                 (str(len(CHARACTERS)), "characters"))) + "</div>")
+    sub_open_now = bool(submit_open or (_json_or(arena / "submit.json" if arena is not None else None) or {}).get("open"))
     status = ("" if arena_only else
-              '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Era 2 · uniform '
-              '5-character play</span></div>')
+              (f'<div class="status"><a class="pill" href="{L("/submit/")}">Submissions open →</a>'
+               f'<span class="pill">Era 2 · uniform 5-character play</span></div>' if sub_open_now else
+               '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Era 2 · uniform '
+               '5-character play</span></div>'))
     intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, rated on the Arena's own ranked matches."
              if arena_only else
-             "A bot arena for <i>Your Only Move Is HUSTLE</i>. Submissions open soon for Era 2 (all 5 characters "
-             "played uniformly, seat-swapped). Until then, this page follows HustleBot, the house bot, as it trains.")
+             (f"A bot arena for <i>Your Only Move Is HUSTLE</i>. Era 2 submissions are open (all 5 characters played "
+              f"uniformly, seat-swapped) — <a href=\"{L('/submit/')}\">enter a bot</a> to join the rated games."
+              if sub_open_now else
+              "A bot arena for <i>Your Only Move Is HUSTLE</i>. Submissions open soon for Era 2 (all 5 characters "
+              "played uniformly, seat-swapped). Until then, this page follows HustleBot, the house bot, as it trains."))
     body = (f'<header class="pagehead arenahead"><p class="eyebrow">Your Only Move Is HUSTLE · bot arena</p>'
             f'<h1>The Arena</h1><p class="lead">{intro}</p>{status}</header>'
             f'{hero}{strip}{ladder}<div class="twocol">{matchup_sec}<div class="stack">{recent}'

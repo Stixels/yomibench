@@ -1,7 +1,7 @@
 {
  "format": 1,
  "division": "ranked",
- "status": "submission checks live; Era 2 rated matches (candidate set 7, smart-12 search, uniform 5-character play) open soon.",
+ "status": "Era 2 submissions open (candidate set 7, smart-12 search, uniform 5-character play).",
  "match_settings": "ranked",
  "candidate_set": 7,
  "candidate_rules": "d1bd8211465b (candidate set 7 with switch_sets enabled)",
