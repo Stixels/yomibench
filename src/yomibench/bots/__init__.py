@@ -865,6 +865,35 @@ def _payoff_matrix(
     return [[vals[i * n1 + j] for i in range(n0)] for j in range(n1)]
 
 
+TOP_K = re.compile(r"top-(\d+)")  # the Arena's search (arena/spec.json "search": "top-12"), see _top_k_bot
+
+
+def _top_k_bot(k: int, path: str) -> "MatrixBot":
+    """`top-K:BOT.npz`: the Arena's search over one bot file (yomibench.botfile, a value net and a policy net). On its
+    own turns the bot keeps Continue and its policy net's K best other moves (every move when it has K + 1 or fewer),
+    weighs them against every reply the opponent has, and the double-oracle search (`matrix-do`) solves that game,
+    scoring positions with the value net. It is `matrix-do:VALUE@prune=K:0:0:own:POLICY` from one file: nothing random,
+    nothing audited, so the same bot file always searches the same moves."""
+    import tempfile
+    from pathlib import Path
+
+    from yomibench import botfile
+    from yomibench.policy import PolicyNet
+    from yomibench.valuenet import ValueNet
+
+    if k < 1:
+        raise ValueError(f"top-K needs K >= 1: top-{k}")
+    if botfile.read_header(Path(path)) is None:
+        raise ValueError(f"top-{k} plays a bot file (python -m yomibench.botfile pack), and {path!r} isn't one")
+    with tempfile.TemporaryDirectory() as tmp:
+        nets = botfile.split(Path(path), Path(tmp))
+        value, policy = ValueNet.load(nets["value"]), PolicyNet.load(nets["policy"])
+    bot = MatrixBot(value=value, search="oracle")
+    bot.policy = PolicyPrune(policy, k=k, random_k=0, audit=0.0, scope="own")
+    bot.name = f"top-{k}:{value.meta.get('name', Path(path).stem)}+{policy.meta.get('name', '?')}"
+    return bot
+
+
 def make_bot(spec: str) -> Bot:
     """A builtin name, or `matrix:MODEL.npz` / `matrix-do:MODEL.npz` for a matrix bot that scores
     previews with a trained value net; it is named after the model so arenas tell them apart.
@@ -881,7 +910,8 @@ def make_bot(spec: str) -> Bot:
     A `@di_fine_moves=K` suffix (matrix bots) asks candidate set 7's `di_fine_all` children only for each seat's K
     most likely support candidates (`MatrixBot.di_fine_moves`; default: every support candidate).
     `policy:POLICY.npz` is the no-search bot (`PolicyBot`), sampling the policy net's softmax;
-    `@temp=T` sets its temperature, and `@N` works as above."""
+    `@temp=T` sets its temperature, and `@N` works as above. `top-K:BOT.npz` is the Arena's search over a bot file
+    (`_top_k_bot`); it takes `@N` too."""
     if spec.startswith("policy:"):
         return _policy_bot(spec[len("policy:"):])
     spec, sep, rest = spec.partition("@")
@@ -919,7 +949,14 @@ def make_bot(spec: str) -> Bot:
         else:
             cset = opt
     name, _, model = spec.partition(":")
-    if not model:
+    top = TOP_K.fullmatch(name)
+    if top and (cheap or prune or forward or fine_di is not None):
+        raise ValueError(f"{name} is the Arena's fixed search; it takes no search options: {spec!r}")
+    if top:
+        if not model:
+            raise ValueError(f"{name} needs a bot file: {name}:BOT.npz")
+        bot = _top_k_bot(int(top.group(1)), model)
+    elif not model:
         bot = BUILTINS[name]()
     elif name not in ("matrix", "matrix-do"):
         raise ValueError(f"only matrix bots take a model: {spec!r}")

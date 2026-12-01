@@ -186,7 +186,7 @@ ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena r
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
     "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
-    "1426f7af96b0": ("Nov 30, 2026", "d9feb02ae9da"),
+    "7f5593ede0bd": ("Nov 30, 2026", "d9feb02ae9da"),  # Era 2 (repinned to top-12 before its first rated game)
 }
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
