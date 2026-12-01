@@ -1,6 +1,6 @@
 # Submit a bot to the Arena
 
-> **Submissions are paused while the Arena is redesigned.** When it reopens, you enter from the site's
+> **Era 2 submissions are open.** Enter a bot from the site's
 > [Submit page](https://stixels.github.io/yomibench/submit/).
 
 You send data only: one bot file, a `.npz` holding your bot's two trained nets (a value net and a policy net). Nothing you send is ever run as code. Every entry plays HustleBot's
