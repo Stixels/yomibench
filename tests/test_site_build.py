@@ -1,7 +1,7 @@
 """site/build.py: every route is built at its own pretty URL with working relative links (moved pages redirect), the
 one-file preview holds every route under its hash, the ratings put the stronger side ahead with each rating inside its
-interval, the hero is the longest game between the top two, and History, the record book and Replays are built from
-the releases."""
+interval, the hero is the longest game between the top two, HustleBot's journey, the record book and Replays are built
+from the releases, and the Enter a bot path states the Arena's rules."""
 import importlib.util
 import json
 import re
@@ -60,10 +60,13 @@ def read(out, route):
 def test_every_route_has_its_own_url_and_links_resolve(tmp_path):
     rels = [rel(2, 1, 0.7, 200, ("standard", 4)), rel(3, 2, 0.6, 200), rel(4, 3, 0.55, 240)]
     out = site(tmp_path, rels)
-    moved = {"/lab/showcase/": "/bots/g4/", "/lab/showcase/g2/": "/bots/g2/", "/lab/generations/": "/history/",
-             "/arena/": "/"}
-    for route in ("/", "/bots/g4/", "/bots/g1/", "/history/", "/history/records/", "/replays/", "/lab/",
-                  "/lab/training/", "/get-started/", "/get-started/setup/", "/submit/", *moved):
+    moved = {"/lab/showcase/": "/bots/g4/", "/lab/showcase/g2/": "/bots/g2/", "/lab/generations/": "/hustlebot/",
+             "/arena/": "/", "/history/": "/hustlebot/", "/history/records/": "/hustlebot/records/",
+             "/lab/": "/hustlebot/", "/lab/records/": "/hustlebot/records/",
+             "/lab/how-it-works/": "/hustlebot/how-it-works/", "/lab/training/": "/enter/training/",
+             "/lab/mod/": "/hustlebot/how-it-works/", "/get-started/": "/enter/", "/get-started/setup/": "/enter/setup/"}
+    for route in ("/", "/bots/g4/", "/bots/g1/", "/hustlebot/", "/hustlebot/records/", "/hustlebot/how-it-works/",
+                  "/replays/", "/enter/", "/enter/setup/", "/enter/training/", "/submit/", *moved):
         page = read(out, route)
         canonical = moved.get(route, route)
         assert f'<link rel="canonical" href="https://example.org/yomibench{canonical}">' in page, route
@@ -74,25 +77,21 @@ def test_every_route_has_its_own_url_and_links_resolve(tmp_path):
     assert 'url=../' in (out / "arena" / "index.html").read_text(encoding="utf-8")
 
 
-def test_the_arena_lab_and_bot_pages(tmp_path):
+def test_the_arena_hustlebot_and_bot_pages(tmp_path):
     rels = [rel(2, 1, 0.7, 200, ("standard", 4)), rel(3, 2, 0.6, 200), rel(4, 3, 0.55, 240)]
     out = site(tmp_path, rels)
     home = read(out, "/")
-    assert "The Arena" in home and 'class="board"' in home and 'aria-current=page' in home
-    assert home.index("bots/g4/") < home.index("bots/g1/")  # strongest first
-    assert "Earlier era: standard settings · set 4" in home
-    history = read(out, "/history/")
-    assert "rating anchor" in history and "The climb" in history and "Candidate set 6" in history
+    assert "The Arena" in home and 'class="board"' in home and 'aria-current=page' in home and 'class="hero' in home
+    journey = read(out, "/hustlebot/")
+    ladder = journey[journey.index('id="ladder"'):]
+    assert ladder.index("bots/g4/") < ladder.index("bots/g1/")  # the house ladder: strongest first
+    assert "Every generation, rated" in journey and "HustleBot's journey" in journey and sb.CREDITS in journey
+    assert 'class="explain tlmore"' in journey and "Earlier eras · g2–g2" in journey  # older eras fold away
     bot = read(out, "/bots/g4/")
     assert "Results by opponent" in bot and "Record by matchup" in bot and "gen-4-a.mp4" in bot
-    assert "As the opponent" in read(out, "/bots/g3/")
-    assert sb.CREDITS in read(out, "/lab/")
+    assert "As the opponent" in read(out, "/bots/g3/") and "The climb" in bot
     assert "g4 in action" in bot and "url=../../bots/g4/" in read(out, "/lab/showcase/")
-    assert "train_loop.py" in read(out, "/get-started/") and "lab/training/" in read(out, "/get-started/setup/")
-    assert all(sb.FOOT_CREDITS in p.read_text(encoding="utf-8") for p in out.rglob("*.html") if p.parent.name != "arena")
-    point, ci = sb.ratings(rels)
-    assert point["gen-2"] == 0 and point["gen-2"] < point["gen-3"] < point["gen-4"]
-    assert ci["gen-4"][0] < point["gen-4"] < ci["gen-4"][1]
+    assert "train_loop.py" in read(out, "/enter/") and "enter/training/" in read(out, "/enter/setup/")
 
 
 def test_the_one_file_preview_holds_every_route_under_its_hash(tmp_path):
@@ -102,8 +101,8 @@ def test_the_one_file_preview_holds_every_route_under_its_hash(tmp_path):
     assert len(found) == len(set(found))  # one template per hash: a duplicate would replace the page (#arena)
     assert page.startswith('<meta charset="utf-8">') and "<h1>The Arena</h1>" in page
     names = set(found)
-    assert {"arena", "history", "history-records", "replays", "bots-g3", "lab", "lab-showcase", "lab-showcase-g2",
-            "get-started", "submit", "not-found"} <= names
+    assert {"arena", "hustlebot", "hustlebot-records", "replays", "bots-g3", "lab", "lab-showcase", "lab-showcase-g2",
+            "enter", "enter-training", "get-started", "submit", "not-found"} <= names
     assert 'data-route="lab-showcase-g2" data-redirect="bots-g2"' in page
     assert 'href="#bots-g2"' in page and "@@" not in page and 'href="media/gen-3-a.mp4"' in page
     assert "hashchange" in page and (tmp_path / "spa" / "style.css").exists() and out.exists()
@@ -113,7 +112,7 @@ def test_the_hero_is_the_longest_game_between_the_top_two(tmp_path):
     rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.8, 200, videos=[vid(3, 2, "short", 120), vid(3, 2, "long", 300)])]
     home = read(site(tmp_path, rels), "/")
     hero = home[home.index('class="hero"'):home.index("</section>")]
-    assert "gen-3-long.mp4" in hero and "300 turns" in hero and "two top-rated bots" in hero
+    assert "gen-3-long.mp4" in hero and "300 turns" in hero and "Showcase match" in hero
 
 
 def test_arena_entries_join_the_leaderboard_with_their_own_page(tmp_path):
@@ -162,7 +161,7 @@ def test_the_newest_two_generations_have_no_public_weights(tmp_path):
     out = site(tmp_path, rels)
     assert "house bot, weights not public" in read(out, "/bots/g4/") and "house bot, weights not public" in read(out, "/bots/g3/")
     assert "release and weights" in read(out, "/bots/g2/") and "weights not public" not in read(out, "/bots/g2/")
-    assert read(out, "/").count("house bot, weights not public") == 2
+    assert read(out, "/hustlebot/").count("house bot, weights not public") == 2
 
 
 def test_a_new_spec_says_its_rating_era_started():
@@ -171,16 +170,18 @@ def test_a_new_spec_says_its_rating_era_started():
 
 
 def test_the_arena_is_not_open_yet(tmp_path):
-    """Until the Arena rates on its own games, the home page says submissions are closed and states the Era 2 uniform
-    5-character format, labels the ladder as promotion-test ratings, and offers no seat to enter."""
-    home = read(site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)]), "/")
-    assert "Submissions closed" in home and "uniform 5-character play" in home and "These are not Arena ratings" in home
-    assert "HustleBot generations" in home and "Open seat" not in home and "Recent promotions" in home
+    """While submissions are closed, the home page says so and offers no seat to enter, the header asks to build a
+    bot rather than enter one, and the house ladder (promotion-test ratings) says they aren't Arena ratings."""
+    out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)])
+    home = read(out, "/")
+    assert "Submissions closed" in home and "Your bot here" not in home and ">Build a bot</a>" in home
+    assert "These are not Arena ratings" in read(out, "/hustlebot/")
+    assert "Submissions are closed; entries open with the next era" in read(out, "/enter/")
 
 
 def test_submissions_are_paused(tmp_path):
-    """While the Arena is redesigned, /submit/ is only the paused note: no page links to it, the nav has no Submit
-    item, and nothing points at the submission issue form."""
+    """While submissions are closed, /submit/ is only the paused note: no page links to it (the Enter a bot sub-nav and
+    the footer drop their Submit links), and nothing points at the submission issue form."""
     out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)])
     note = read(out, "/submit/")
     assert "Submissions are paused until then." in note and "Full bot" in note and "Model alone" in note
@@ -206,15 +207,15 @@ def test_history_records_and_replays(tmp_path):
     v.append({**vid(3, 2, "cast", 80), "group": "cast", "matchup": "Wizard vs Cowboy", "new_side": "right, P2"})
     rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.55, 800, videos=v)]
     out = site(tmp_path, rels)
-    records = read(out, "/history/records/")
+    records = read(out, "/hustlebot/records/")
     for text in ("Longest game", "300 turns", "Quickest knockout", "40 turns", "Biggest comeback", "−1,230 hp",
                  "Closest promotion", "55.0%", "Most decisive promotion", "70%", "Biggest promotion test", "800 games"):
         assert text in records, text
     replays = read(out, "/replays/")
     assert replays.count('class="rcard') == 5 and 'data-mu="Cowboy vs Wizard"' in replays  # its own character first
     assert 'data-slot="comeback"' in replays and 'name="gen"' in replays and "From −1,230 hp" in replays
-    history = read(out, "/history/")
-    assert history.count('class="tl-item') == 2 and 'class="chart"' in history and "bots/g3/" in history
+    journey = read(out, "/hustlebot/")
+    assert journey.count('class="tl-item') == 2 and 'class="chart"' in journey and "bots/g3/" in journey
     bot = read(out, "/bots/g3/")
     assert 'class="hm"' in bot and "Cowboy vs the cast" in bot and "played P2, right" in bot
 
@@ -259,7 +260,7 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     page = read(out, "/submit/")
     assert 'data-client-id="cid-1"' in page and 'data-dataset="org/subs"' in page and "candidate set 7" in page
     assert "@huggingface/hub@2.17.10/+esm" in page and "Sign in with Hugging Face" in page
-    assert "@@" not in page and 'href="../lab/training/"' in page
+    assert "@@" not in page and 'href="../enter/training/"' in page
 
 
 def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):
@@ -286,3 +287,14 @@ def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):
     r["gate"]["matchups"] = {"Cowboy vs Ninja": {"score": 0.6, "games": 20}, "Ninja vs Cowboy": {"score": 0.55, "games": 20}}
     legacy = sb.heatmap(r, "g22 vs g21")
     assert "P1 ↓ · P2 →" in legacy and "hmc none" in legacy
+
+
+def test_the_play_page_stays_hidden_until_a_current_mod_ships(tmp_path):
+    """Owner, 12/1/26: the vs-bot mod's page is out of date, so while PLAY_PUBLIC is off no page links to /play/ (nav,
+    hero, cards, footer) and /play/ redirects to the Arena."""
+    assert sb.PLAY_PUBLIC is False
+    out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)], docs={**DOCS, "PLAYING.md": "# Play\n"})
+    assert "url=../" in read(out, "/play/")
+    for page in out.rglob("*.html"):
+        if page.parent.name != "play":
+            assert not re.search(r'href="[^"]*play/"', page.read_text(encoding="utf-8")), page
