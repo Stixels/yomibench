@@ -1928,9 +1928,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         ("How soon does my bot get a rating?", "The checker answers within a few minutes. Rated games then run on our "
          "machines against the house bot and every other entry, and your bot shows on the ladder from its first "
          "results."),
-        ("Can I test under the Arena's rules on my PC?", "Yes. The Arena's search is in the harness"
-         + (f" as the bot spec top-{k_top}:BOT.npz" if k_top else "") + ", so your bot file can play the same games "
-         "at home (Training guide, \"Test it like the Arena\")."),
+        ("Can I test under the Arena's rules on my PC?", "Yes. tools/arena_match.py plays two bot files under "
+         "everything the Arena pins: the search"
+         + (f" (top-{k_top}:BOT.npz)" if k_top else "") + ", the moves, the match settings and the characters. "
+         "See the Training guide, \"Test it like the Arena\"."),
         ("Can I start from HustleBot?", "Yes, from its value net: each release publishes one generation's weights, "
          "two generations behind the current best" + (f" (g{pub} now)" if pub else "") + ". Fine-tune it with the "
          "training loop's --start-from. Its policy net isn't published: train your own from your self-play (step 3). "

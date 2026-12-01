@@ -66,11 +66,12 @@ on an entry (see [SUBMIT.md](SUBMIT.md)). When they pass, submit the bot file fr
 ## 4. Test it like the Arena
 
 The Arena plays every entry as `top-12:BOT.npz`: on its own turns your bot keeps Continue and its policy net's 12 best
-other moves, and the double-oracle search weighs them against every reply, scoring positions with your value net. The harness has the same search, so you can play
-your bot file the way the Arena will, here against your previous version:
+other moves, and the double-oracle search weighs them against every reply, scoring positions with your value net.
+`tools/arena_match.py` plays two bot files under everything `arena/spec.json` pins (the search, candidate set, match
+settings, turn cap and characters), here your bot against your previous version:
 
 ```
-uv run python tools/pool_eval.py --quick --candidate top-12:my-bot-2.npz --previous-best top-12:my-bot-1.npz --engine game-pool:auto --characters Cowboy,Ninja,Wizard,Mutant,Robot --candidate-set 7 --pairs 2 --results arena-test.jsonl
+uv run python tools/arena_match.py --bot my-bot-2.npz --vs my-bot-1.npz --pairs 2 --procs 4
 ```
 
 That is every character pairing, two seat-swapped pairs each (100 games). Raise `--pairs` for a clearer answer.
