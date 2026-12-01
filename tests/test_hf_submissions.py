@@ -174,3 +174,31 @@ def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tm
     with pytest.raises(RuntimeError, match="unexpected tree changes"):
         hs.check_one(TamperedApi(moving=False), "r", 1, "me", {"0" * 64})
     assert events == ["merge"]
+
+
+def test_botfile_pack_and_split_are_cross_os_deterministic(tmp_path, monkeypatch):
+    import hashlib
+    import zipfile
+    import numpy as np
+    from yomibench import botfile
+
+    v = tmp_path / "v.npz"
+    p = tmp_path / "p.npz"
+    np.savez(v, meta=np.array('{"features": 4}'), w=np.zeros((2, 2), dtype=np.float32))
+    np.savez(p, meta=np.array('{"features": 3, "policy_features": 1}'), w=np.zeros((2, 2), dtype=np.float32))
+    b1 = botfile.pack(v, p, tmp_path / "b1.npz")
+    s1 = botfile.split(b1, tmp_path / "s1")
+
+    orig_init = zipfile.ZipInfo.__init__
+
+    def fake_win_init(self, *a, **k):
+        orig_init(self, *a, **k)
+        self.create_system = 0
+        self.external_attr = 0
+
+    monkeypatch.setattr(zipfile.ZipInfo, "__init__", fake_win_init)
+    b2 = botfile.pack(v, p, tmp_path / "b2.npz")
+    s2 = botfile.split(b2, tmp_path / "s2")
+    assert hashlib.sha256(b1.read_bytes()).hexdigest() == hashlib.sha256(b2.read_bytes()).hexdigest()
+    assert hashlib.sha256(s1["value"].read_bytes()).hexdigest() == hashlib.sha256(s2["value"].read_bytes()).hexdigest()
+    assert hashlib.sha256(s1["policy"].read_bytes()).hexdigest() == hashlib.sha256(s2["policy"].read_bytes()).hexdigest()

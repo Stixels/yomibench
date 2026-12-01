@@ -35,9 +35,12 @@ def _meta_entry(text: str) -> bytes:
 
 
 def _zip_info(name: str) -> zipfile.ZipInfo:
-    """Deterministic zip entry header (fixed timestamp, uncompressed) so split/pack hashes are reproducible."""
+    """Deterministic zip entry header (fixed timestamp, OS, mode, uncompressed) so pack/split hashes are reproducible
+    across operating systems."""
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     info.compress_type = zipfile.ZIP_STORED
+    info.create_system = 3
+    info.external_attr = 0o600 << 16
     return info
 
 
