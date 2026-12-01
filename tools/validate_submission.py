@@ -1,5 +1,6 @@
 """Check an Arena submission (phase 1: data only, no code): a model bundle plus an entry.
 
+    python tools/validate_submission.py --bot BOT.npz --name NAME [--json]   # what the site's Submit page sends
     python tools/validate_submission.py ENTRY.json BUNDLE.zip [--json]
     python tools/validate_submission.py --issue-body BODY.md --bundle BUNDLE.zip --issue-author LOGIN [--json]
     python tools/validate_submission.py --issue-body BODY.md --bundle-url      # print the bundle's link
@@ -23,6 +24,11 @@ Checks, in order, each bounded before anything is allocated:
 - the entry's schema (allowed keys only, types and ranges); its name isn't reserved (house generations and their
   page names, built-in bots, device names) or already entered with other files (arena/bots.json); on an issue, the
   owner is the issue's author.
+
+The site's Submit page sends one bot file (yomibench.botfile: the value net and the policy net in one .npz) and a
+name (tools/hf_submissions.py checks them): `--bot` bounds the file, splits it into its two nets, packs them into a
+bundle owned by the submitter's account and runs every check above on it, with both nets required, since the Arena's
+search uses both.
 
 Exit 0 when the submission is valid, 1 with the reasons when it isn't. Nothing in a submission is ever run: a net is
 arrays, and settings are numbers and names from a fixed list. Messages quote submitted text only in a bounded,
@@ -49,7 +55,7 @@ NAME = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$")
 RESERVED = re.compile(r"^(?:g|gen)[-_.]?\d+$"                                   # house generations and their pages
                       r"|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$"  # house and built-in bots
                       r"|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$")          # names Windows can't store
-OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")         # a GitHub login
+OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?$")      # a GitHub or Hugging Face username
 ENTRY_KEYS = {"name", "owner", "bundle_sha256", "candidate_set", "settings", "notes"}
 SPEC = ROOT / "arena" / "spec.json"  # the Arena's pinned versions: candidate set, net features
 BOTS = ROOT / "arena" / "bots.json"  # bots already entered
@@ -97,14 +103,14 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
         bad.append(f"unknown entry keys {', '.join(q(k, 30) for k in sorted(map(str, extra))[:5])} "
                    f"(allowed: {', '.join(sorted(ENTRY_KEYS))})")
     name, owner = entry.get("name"), entry.get("owner")
-    if not isinstance(name, str) or not NAME.match(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name):
         bad.append("name: 1-40 of a-z 0-9 . _ -, starting and ending with a letter or digit")
     elif RESERVED.match(name):
         bad.append(f"name: {q(name)} is reserved (house generations, built-in bots and device names)")
     if not isinstance(owner, str) or not OWNER.match(owner):
-        bad.append("owner: your GitHub username (the name in github.com/USERNAME)")
+        bad.append("owner: your GitHub or Hugging Face username (the name in your profile's address)")
     elif author is not None and owner.casefold() != author.casefold():
-        bad.append(f"owner: {q(owner)} isn't this issue's author ({q(author)}); a bot is entered by its owner")
+        bad.append(f"owner: {q(owner)} isn't the submitter ({q(author)}); a bot is entered by its owner")
     sha = entry.get("bundle_sha256")
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
         bad.append("bundle_sha256: the bundle zip's sha256, 64 hex digits")
@@ -151,7 +157,7 @@ def unpack(bundle: Path, into: Path) -> tuple[Path | None, list[str]]:
         tops = {n.split("/", 1)[0] for n in names}
         top = next(iter(tops)) if len(tops) == 1 else None
         allowed = {f"{top}/", f"{top}/bundle.json", f"{top}/value.npz", f"{top}/policy.npz"}
-        if top is None or not NAME.match(top) or set(names) - allowed or f"{top}/bundle.json" not in names:
+        if top is None or not NAME.fullmatch(top) or set(names) - allowed or f"{top}/bundle.json" not in names:
             return None, [f"bundle: unexpected entries {', '.join(q(n, 40) for n in sorted(set(names) - allowed)[:5])}"
                           if top else "bundle: a bundle holds exactly one NAME/ folder"]
         if any(i.flag_bits & 0x1 for i in infos):
@@ -174,7 +180,7 @@ def unpack(bundle: Path, into: Path) -> tuple[Path | None, list[str]]:
     return d, []
 
 
-def check_net_file(path: Path) -> list[str]:
+def check_net_file(path: Path, max_arrays: int = MAX_ARRAYS, max_bytes: int = MAX_NET) -> list[str]:
     """Bounds on one .npz before numpy loads it: array count, dtypes and unpacked size from the array headers."""
     import numpy as np
     from numpy.lib import format as npf
@@ -187,24 +193,44 @@ def check_net_file(path: Path) -> list[str]:
     with z:
         infos = z.infolist()
         names = [i.filename for i in infos]
-        if len(infos) > MAX_ARRAYS or len(set(names)) != len(names) or not all(n.endswith(".npy") for n in names):
-            return [f"{name}: at most {MAX_ARRAYS} uniquely named arrays, nothing else"]
+        if len(infos) > max_arrays or len(set(names)) != len(names) or not all(n.endswith(".npy") for n in names):
+            return [f"{name}: at most {max_arrays} uniquely named arrays, nothing else"]
         total = 0
         for i in infos:
+            if i.file_size > max_bytes:
+                return [f"{name}: more than {max_bytes >> 20} MB of arrays"]
             try:
                 with z.open(i) as f:
                     version = npf.read_magic(f)
                     shape, _, dtype = (npf.read_array_header_1_0(f) if version == (1, 0)
                                        else npf.read_array_header_2_0(f))
+                    hdr_bytes = f.tell()
             except Exception:
                 return [f"{name}: {q(i.filename, 40)} isn't a numpy array"]
             if dtype.hasobject or dtype.kind not in "fiubU":
                 return [f"{name}: {q(i.filename, 40)} has dtype {dtype}; nets hold numbers only"]
             size = int(np.prod(shape, dtype=np.int64)) * dtype.itemsize if shape else dtype.itemsize
-            total += size
-            if total > MAX_NET:
-                return [f"{name}: more than {MAX_NET >> 20} MB of arrays"]
+            total += max(size, i.file_size)
+            if total > max_bytes:
+                return [f"{name}: more than {max_bytes >> 20} MB of arrays"]
+            if i.file_size != hdr_bytes + size:
+                return [f"{name}: {q(i.filename, 40)} size doesn't match its numpy header"]
     return []
+
+
+def _scrub_paths(text: object, *roots: Path) -> str:
+    """Remove local directory prefixes from an exception message so checker temp paths never appear in PR replies."""
+    s = str(text)
+    for r in roots:
+        if r is None:
+            continue
+        for p in {r, r.resolve()}:
+            sp = str(p)
+            escaped = sp.replace("\\", "\\\\")
+            for prefix in (escaped + "\\\\", sp + "\\", sp + "/", p.as_posix() + "/", escaped, sp, p.as_posix()):
+                if prefix in s:
+                    s = s.replace(prefix, "")
+    return s
 
 
 def check_value_net(path: Path) -> list[str]:
@@ -222,7 +248,7 @@ def check_value_net(path: Path) -> list[str]:
         cats = np.zeros((1, len(enc.CATEGORY_OF_SLOT)), np.int64)
         out = forward(net.p, nums, cats, enc.CATEGORY_OF_SLOT)
     except Exception as e:  # missing tensors, mismatched shapes, bad metadata
-        return [f"value.npz: the net can't score a position ({type(e).__name__}: {q(e, 120)})"]
+        return [f"value.npz: the net can't score a position ({type(e).__name__}: {q(_scrub_paths(e, path.parent), 120)})"]
     if out.shape != (1,) or not np.isfinite(out).all():
         return ["value.npz: the net's output isn't one finite value per position"]
     return []
@@ -258,18 +284,19 @@ def check_policy_net(path: Path) -> list[str]:
     try:
         net = PolicyNet.load(path)
     except Exception as e:
-        return [f"policy.npz: doesn't load ({type(e).__name__}: {q(e, 120)})"]
+        return [f"policy.npz: doesn't load ({type(e).__name__}: {q(_scrub_paths(e, path.parent), 120)})"]
     if any(a.dtype.kind == "f" and not np.isfinite(a).all() for a in net.p.values()):
         return ["policy.npz: a weight is NaN or infinite"]
     return []
 
 
-def validate(entry: object, bundle: Path, author: str | None = None,
-             house: set[str] | None = None) -> tuple[list[str], dict | None]:
-    """(problems, the bundle's manifest when it checked out)."""
+def validate(entry: object, bundle: Path, author: str | None = None, house: set[str] | None = None,
+             entered: list | None = None, need_policy: bool = False) -> tuple[list[str], dict | None]:
+    """(problems, the bundle's manifest when it checked out). `entered`: the bots already in (default
+    arena/bots.json); `need_policy`: refuse a bundle without a policy net."""
     from yomibench.ladder import LadderError, _verify_dir
 
-    bad = check_entry(entry, author, _json(BOTS) or [])
+    bad = check_entry(entry, author, _json(BOTS) or [] if entered is None else entered)
     if not bundle.is_file():
         return bad + ["no bundle file"], None
     size = bundle.stat().st_size
@@ -288,9 +315,11 @@ def validate(entry: object, bundle: Path, author: str | None = None,
         try:
             manifest = _verify_dir(d)
         except (LadderError, ValueError, KeyError, TypeError) as e:
-            return bad + [f"bundle: {q(e, 160)}"], None
+            return bad + [f"bundle: {q(_scrub_paths(e, d, tmp), 160)}"], None
         if "value.npz" not in manifest["files"]:
             return bad + ["the Arena's search needs a value net (value.npz) in the bundle"], manifest
+        if need_policy and "policy.npz" not in manifest["files"]:
+            return bad + ["the Arena's search needs a policy net (policy.npz) too"], manifest
         bad += check_value_net(d / "value.npz")
         for f in ("value.npz", "policy.npz"):  # HustleBot's own nets, published or not, can't be entered
             if house and (d / f).exists() and array_hash(d / f) in house:
@@ -313,6 +342,87 @@ def validate(entry: object, bundle: Path, author: str | None = None,
             if k in NEEDS and NEEDS[k] not in manifest["files"]:
                 bad.append(f"settings.{k} needs {NEEDS[k]} in the bundle")
     return bad, manifest
+
+
+def _net_kind(path: Path) -> str | None:
+    """"policy" or "value" from a bounded .npz's metadata (a policy net records its policy_features), None when the
+    metadata can't be read."""
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            meta = json.loads(str(z["meta"]))
+    except Exception:
+        return None
+    return None if not isinstance(meta, dict) else "policy" if "policy_features" in meta else "value"
+
+
+def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: object = "",
+                  house: set[str] | None = None, entered: list | None = None) -> tuple[list[str], dict | None]:
+    """The Submit page's route: two net files and a name. The nets are bounded before anything loads them, packed into
+    a bundle owned by `owner` (the submitter's account), and the bundle gets every check; both nets are required."""
+    from yomibench.ladder import LadderError, pack
+
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        return check_entry({"name": name, "owner": owner, "bundle_sha256": "0" * 64,
+                            "candidate_set": (arena_spec() or {}).get("candidate_set")}, entered=entered or []), None
+    if not isinstance(notes, str) or len(notes) > 500:
+        return ["notes: text, at most 500 characters"], None
+    bad = []
+    for path, kind in ((value, "value net"), (policy, "policy net")):
+        if not path.is_file():
+            bad.append(f"no {kind} file")
+        elif path.stat().st_size > MAX_BUNDLE:
+            bad.append(f"the {kind} is {path.stat().st_size >> 20} MB; the limit is {MAX_BUNDLE >> 20} MB")
+        else:
+            bad += [p.replace(f"{path.name}:", f"{kind}:", 1) for p in check_net_file(path)]
+    if bad:
+        return bad, None
+    kinds = [_net_kind(value), _net_kind(policy)]
+    if kinds == ["policy", "value"]:
+        return ["the two files look swapped: the value net is a policy net and the policy net a value net"], None
+    for (kind, path), got in zip((("value", value), ("policy", policy)), kinds):
+        if got != kind:
+            bad.append(f"the {kind} net file isn't a {kind} net" + (f" (it's a {got} net)" if got else
+                                                                     " (no readable metadata)"))
+    if bad:
+        return bad, None
+    tmp = Path(tempfile.mkdtemp(prefix="yomibench-nets-"))
+    try:
+        zip_ = tmp / f"{name}.zip"
+        try:
+            pack(name, owner, value, policy, zip_, notes)
+        except (LadderError, ValueError, KeyError, TypeError) as e:
+            return [q(_scrub_paths(e, tmp, value.parent, policy.parent), 200)], None
+        entry = {"name": name, "owner": owner, "bundle_sha256": _sha256(zip_),
+                 "candidate_set": (arena_spec() or {}).get("candidate_set"), "notes": notes}
+        return validate(entry, zip_, owner, house, entered if entered is not None else None, need_policy=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house: set[str] | None = None,
+                 entered: list | None = None) -> tuple[list[str], dict | None]:
+    """The Submit page's route: one bot file (yomibench.botfile) and a name. The file is bounded before anything loads
+    it (two nets' worth of arrays), split into its nets as they are, and those go through validate_nets."""
+    from yomibench import botfile
+
+    if not bot.is_file():
+        return ["no bot file"], None
+    if bot.stat().st_size > MAX_BUNDLE:
+        return [f"the bot file is {bot.stat().st_size >> 20} MB; the limit is {MAX_BUNDLE >> 20} MB"], None
+    bad = check_net_file(bot, 2 * MAX_ARRAYS + 1, 2 * MAX_NET)
+    if bad:
+        return bad, None
+    tmp = Path(tempfile.mkdtemp(prefix="yomibench-bot-"))
+    try:
+        try:
+            nets = botfile.split(bot, tmp)
+        except (ValueError, OSError, zipfile.BadZipFile) as e:
+            return [f"bot file: {_scrub_paths(e, tmp, bot.parent)[:200]} (pack your nets with: python -m yomibench.botfile pack)"], None
+        return validate_nets(name, owner, nets["value"], nets["policy"], notes, house, entered)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def entry_from_issue(body: str) -> object:
@@ -364,7 +474,18 @@ def main(argv=None) -> int:
     ap.add_argument("--bundle-url", action="store_true", help="with --issue-body: print the bundle's link and stop")
     ap.add_argument("--render-comment", type=Path, metavar="RESULT.json", help="print the issue comment for a result")
     ap.add_argument("--house-hashes", type=Path, help="the house models' array hashes (house-hashes.json)")
+    ap.add_argument("--bot", type=Path, metavar="BOT.npz",
+                    help="check a bot file the way the site's Submit page does (with --name)")
+    ap.add_argument("--name", help="with --bot: your bot's name")
+    ap.add_argument("--owner", default="you", help="with --bot: your Hugging Face username")
     a = ap.parse_args(argv)
+    if a.bot:
+        bad, manifest = validate_bot(a.name or "", a.owner, a.bot, house=load_house_hashes(a.house_hashes))
+        out = {"valid": not bad, "problems": bad,
+               "bundle": {k: manifest.get(k) for k in ("name", "digest")} if manifest else None}
+        print(json.dumps(out, indent=1) if a.json else
+              "valid" if not bad else "not valid:\n" + "\n".join(f"- {b}" for b in bad))
+        return 0 if not bad else 1
     if a.render_comment:
         print(render_comment(json.loads(a.render_comment.read_text(encoding="utf-8"))), end="")
         return 0

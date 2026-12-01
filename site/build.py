@@ -897,8 +897,375 @@ def record_book(rels, vids, point) -> dict[str, list[dict]]:
 
 
 # --- the build -------------------------------------------------------------------------------------------------
+def _json_or(path: Path | None) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path is not None and path.exists() else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+SUBMIT_RULES = """
+<h2>What the Arena plays</h2>
+<p>Every bot plays HustleBot's own search with its own two nets: the same thinking budget per move for everyone, ranked
+settings, all five characters, and seat-swapped pairs. Ratings are a Bradley&ndash;Terry fit over every rated game, house
+generations included.</p>
+<h2>What you send</h2>
+<p>One bot file, a <code>.npz</code> holding your bot's two nets:</p>
+<ul>
+<li><b>A value net:</b> scores a position: who is winning, from one side's view.</li>
+<li><b>A policy net:</b> ranks each side's moves, so the search spends its budget on the likely ones.</li>
+</ul>
+<p>If you have them as two files (<code>value.npz</code> and <code>policy.npz</code>), drop both and the page packs
+them into one, or pack them yourself with <code>python -m yomibench.botfile pack --value value.npz --policy policy.npz
+--out my-bot-1.npz</code>. Both nets are arrays only, in yomibench's own format, trained on candidate set {cset} with net features {feats}. The
+harness trains both: its training loop writes the value net (see <a href="@@L:/lab/training/@@">Training</a>), and
+<code>python -m yomibench.train_policy</code> trains a policy net from the same games. A net from another trainer must
+match that format exactly. Nothing you send is ever run as code.</p>
+<h2>Check them first</h2>
+<p>The page checks the files as you add them. The full checks run after you submit, and you can run the same ones
+yourself:</p>
+<div class="codebox"><pre><code>python tools/validate_submission.py --bot my-bot-1.npz --name my-bot-1</code></pre></div>
+<h2>Good to know</h2>
+<ul>
+<li>An entry is a pull request (your bot file) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
+your Hugging Face account, so your nets are public once you submit. The checker replies on it, and merges it when the
+bot passes.</li>
+<li>A name is taken once a bot enters with it. A new version needs a new name (<code>my-bot-2</code>).</li>
+<li>Submit nets you trained or have the right to enter. No game files, and no data from other players' replays. Bots
+never play online: the Arena runs on our machines.</li>
+</ul>
+"""
+
+
+def submit_page(cfg: dict, aspec: dict) -> str:
+    """The Submit page: sign in with Hugging Face, add the bot file (or its two nets), name the bot. Everything happens in the browser
+    (SUBMIT_JS); the entry is a pull request under the player's account, checked by tools/hf_submissions.py."""
+    ds = str(cfg.get("dataset", ""))
+    feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
+    attrs = {"client-id": cfg.get("hf_client_id", ""), "dataset": ds,
+             "scopes": cfg.get("scopes", "openid profile write-discussions"), "features": json.dumps(feats),
+             "max": str(25 * 1024 * 1024)}
+    data = " ".join(f'data-{k}="{esc(str(v))}"' for k, v in attrs.items())
+    rules = SUBMIT_RULES.replace("{ds}", esc(ds)).replace("{cset}", esc(str(aspec.get("candidate_set", "?")))) \
+        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?"))
+    step = lambda n, title, body: (f'<li class="step"><div class="stephead"><span class="num">{n}</span><h2>{title}</h2>'
+                                   f'</div><div class="stepbody">{body}</div></li>')
+    return (
+        '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Enter a bot</h1><p class="lead">Sign in with '
+        'Hugging Face, drop in your bot file and give it a name. The checks take a few minutes, and a bot that '
+        'passes joins the rated games.</p></header>'
+        f'<section id="hfsubmit" class="submitform" {data}><ol class="steps">'
+        + step(1, "Sign in",
+               '<button type="button" class="btn primary" data-act="signin">Sign in with Hugging Face</button>'
+               '<p class="who" hidden><img alt="" width="28" height="28" data-avatar><span>Signed in as '
+               '<b data-who></b></span><button type="button" class="linkbtn" data-act="signout">Sign out</button></p>'
+               '<p class="hint" data-signin-hint>A free account is enough. The page asks only to open pull requests '
+               'under your name: that\'s how an entry is filed.</p>')
+        + step(2, "Add your bot",
+               '<label class="drop" data-drop><input type="file" accept=".npz" multiple data-files>'
+               '<b>Drop your bot file here</b><span>one .npz with both nets, or its two nets (value.npz and '
+               'policy.npz) in either order; click to choose</span></label>'
+               '<ul class="slots"><li data-slot="value"><b>Value net</b><span>scores a position</span>'
+               '<em data-state>not added</em></li><li data-slot="policy"><b>Policy net</b><span>picks which moves to '
+               'search</span><em data-state>not added</em></li></ul>')
+        + step(3, "Name it",
+               '<label class="field"><span>Bot name</span><input type="text" data-name maxlength="40" autocomplete="off"'
+               ' spellcheck="false" autocapitalize="off" placeholder="my-bot-1"></label>'
+               '<p class="hint" data-name-msg>1&ndash;40 of a&ndash;z 0&ndash;9 . _ -, starting and ending with a letter '
+               'or digit.</p><label class="field"><span>Notes <i class="dim">optional, shown on your bot\'s page</i>'
+               '</span><textarea data-notes maxlength="500" rows="3" placeholder="trained 2 days on one PC"></textarea>'
+               '</label>')
+        + step(4, "Submit",
+               '<button type="button" class="btn primary" data-act="submit" disabled>Submit</button>'
+               '<p class="status" data-status role="status" aria-live="polite">Sign in to submit.</p>')
+        + '</ol><section class="entries" data-entries-box hidden><h2>Your entries</h2><ul data-entries></ul></section>'
+        '<noscript><p class="callout">This page needs JavaScript to sign in and upload.</p></noscript></section>'
+        f'<article class="doc submitrules">{rules}</article>' + SUBMIT_JS)
+
+
+# The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
+# sign-in (PKCE, no secret): it reads the two files' metadata in the browser (a .npz is a zip of .npy arrays), then
+# uploads them as a pull request on the dataset, and lists the player's entries with the checker's replies.
+SUBMIT_JS = r"""<script type="module">
+import { oauthLoginUrl, oauthHandleRedirectIfPresent, uploadFiles } from "https://cdn.jsdelivr.net/npm/@huggingface/hub@2.17.10/+esm";
+const root = document.getElementById("hfsubmit");
+if (root && !root.dataset.ready) {
+  root.dataset.ready = "1";
+  const HUB = "https://huggingface.co", cfg = root.dataset, ds = cfg.dataset, MAX = +cfg.max;
+  const FEATURES = JSON.parse(cfg.features || "[]"), KEY = "yomi-hf-signin";
+  const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
+  const RESERVED = /^(?:g|gen)[-_.]?\d+$|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/;
+  const $ = (s) => root.querySelector(s);
+  const nets = { value: null, policy: null };
+  let auth = null, taken = new Set(), poll = null, busy = false;
+  const here = () => location.origin + location.pathname;
+  const mb = (n) => n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const store = { get() { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (_) { return null; } },
+                  set(v) { try { v ? sessionStorage.setItem(KEY, JSON.stringify(v)) : sessionStorage.removeItem(KEY); } catch (_) {} } };
+  const hub = async (path, opts = {}) => {
+    const r = await fetch(HUB + path, { ...opts, headers: { ...(opts.headers || {}), ...(auth ? { Authorization: "Bearer " + auth.token } : {}) } });
+    if (!r.ok) throw Object.assign(new Error("Hugging Face said " + r.status), { status: r.status });
+    return r.json();
+  };
+
+  // --- .npz files in the browser: a .npz is a zip of .npy arrays; `meta` is a 0-d unicode array holding JSON ---
+  async function readZip(file) {
+    if (file.size > MAX) throw new Error("is " + mb(file.size) + "; the limit is " + mb(MAX));
+    const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+    const bad = () => new Error("isn't a .npz file");
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw bad();
+    let count = dv.getUint16(eocd + 10, true), cd = dv.getUint32(eocd + 16, true);
+    if ((cd === 0xffffffff || count === 0xffff) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+      const z = Number(dv.getBigUint64(eocd - 12, true));
+      if (dv.getUint32(z, true) !== 0x06064b50) throw bad();
+      count = Number(dv.getBigUint64(z + 32, true)); cd = Number(dv.getBigUint64(z + 48, true));
+    }
+    if (count > 513) throw new Error("holds more than 513 arrays");
+    const entries = {};
+    for (let n = 0, p = cd; n < count; n++) {
+      if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw bad();
+      let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true), off = dv.getUint32(p + 42, true);
+      const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen));
+      for (let e = p + 46 + nlen; e + 4 <= p + 46 + nlen + elen; e += 4 + dv.getUint16(e + 2, true)) {
+        if (dv.getUint16(e, true) !== 1) continue;
+        let q = e + 4;
+        if (usize === 0xffffffff) { usize = Number(dv.getBigUint64(q, true)); q += 8; }
+        if (csize === 0xffffffff) { csize = Number(dv.getBigUint64(q, true)); q += 8; }
+        if (off === 0xffffffff) off = Number(dv.getBigUint64(q, true));
+      }
+      if (!name.endsWith(".npy") || name.includes("/")) throw bad();
+      entries[name] = { method: dv.getUint16(p + 10, true), csize, usize, off };
+      p += 46 + nlen + elen + clen;
+    }
+    return { buf, dv, entries };
+  }
+  async function bytesOf(z, name) {
+    const m = z.entries[name], dv = z.dv;
+    if (dv.getUint32(m.off, true) !== 0x04034b50) throw new Error("isn't a .npz file");
+    const start = m.off + 30 + dv.getUint16(m.off + 26, true) + dv.getUint16(m.off + 28, true);
+    const raw = z.buf.subarray(start, start + m.csize);
+    if (m.method === 0) return raw;
+    if (m.method === 8) return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    throw new Error("uses a compression this page can't read");
+  }
+  async function metaOf(z, name) {
+    if (!z.entries[name]) return null;
+    if (z.entries[name].usize > 1 << 24) throw new Error("has metadata over 16 MB");
+    const b = await bytesOf(z, name);
+    if (b[0] !== 0x93 || String.fromCharCode(...b.subarray(1, 6)) !== "NUMPY") throw new Error("isn't a .npz file");
+    const bv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const hs = b[6] === 1 ? 10 : 12, hl = b[6] === 1 ? bv.getUint16(8, true) : bv.getUint32(8, true);
+    const u = String.fromCharCode(...b.subarray(hs, hs + hl)).match(/'descr':\s*'<U(\d+)'/);
+    if (!u) throw new Error("has metadata that isn't text");
+    let s = "";
+    for (let i = 0, o = hs + hl; i < +u[1] && o + 4 <= b.length; i++, o += 4) { const c = bv.getUint32(o, true); if (!c) break; s += String.fromCodePoint(c); }
+    let meta;
+    try { meta = JSON.parse(s); } catch (_) { throw new Error("has metadata that isn't JSON"); }
+    if (!meta || typeof meta !== "object") throw new Error("has metadata that isn't JSON");
+    return meta;
+  }
+  // What a file is: a bot file (both nets, yomibench.botfile) or one net, with each net's metadata.
+  async function classify(file) {
+    const z = await readZip(file), top = await metaOf(z, "meta.npy");
+    if (top && top.format === "yomibench-bot") {
+      const v = await metaOf(z, "value.meta.npy"), p = await metaOf(z, "policy.meta.npy");
+      if (!v || !p) throw new Error("is a bot file without both nets");
+      return { kind: "bot", z, nets: { value: v, policy: p } };
+    }
+    if (!top) throw new Error("has no metadata: save it with the yomibench harness");
+    const kind = "policy_features" in top ? "policy" : "value";
+    return { kind, z, nets: { [kind]: top } };
+  }
+  const featureProblem = (meta) => FEATURES.length && !FEATURES.includes(meta.features)
+    ? "features version " + meta.features + "; the Arena plays " + FEATURES.join(" or ") : "";
+
+  // Two separate nets become one bot file here, as yomibench.botfile packs them: each net's arrays copied as they are
+  // under "value." / "policy.", plus a `meta` that says what the file holds. A stored (uncompressed) zip.
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  function npyText(text) {
+    let head = "{'descr': '<U" + text.length + "', 'fortran_order': False, 'shape': (), }";
+    head += " ".repeat(63 - ((10 + head.length) % 64)) + "\n";
+    const out = new Uint8Array(10 + head.length + 4 * text.length), dv = new DataView(out.buffer);
+    out.set([0x93, 78, 85, 77, 80, 89, 1, 0]); dv.setUint16(8, head.length, true);
+    for (let i = 0; i < head.length; i++) out[10 + i] = head.charCodeAt(i);
+    for (let i = 0; i < text.length; i++) dv.setUint32(10 + head.length + 4 * i, text.charCodeAt(i), true);
+    return out;
+  }
+  function zipStored(files) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let off = 0;
+    for (const [name, data] of files) {
+      const n = enc.encode(name), crc = crc32(data), h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(12, 33, true); h.setUint32(14, crc, true);
+      h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, n.length, true);
+      parts.push(new Uint8Array(h.buffer), n, data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 33, true);
+      c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+      c.setUint16(28, n.length, true); c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), n);
+      off += 30 + n.length + data.length;
+    }
+    const size = central.reduce((s, x) => s + x.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, size, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: "application/octet-stream" });
+  }
+  async function packBot() {
+    const files = [["meta.npy", npyText(JSON.stringify({ format: "yomibench-bot", version: 1, nets: ["value", "policy"] }))]];
+    for (const k of ["value", "policy"]) {
+      const z = nets[k].z;
+      for (const name of Object.keys(z.entries)) files.push([k + "." + name, await bytesOf(z, name)]);
+    }
+    return zipStored(files);
+  }
+
+  async function addFiles(list) {
+    for (const f of list) {
+      try {
+        const r = await classify(f);
+        if (r.kind !== "bot") for (const k of ["value", "policy"]) if (nets[k] && nets[k].bot) nets[k] = null;  // a net replaces a bot file
+        for (const [k, meta] of Object.entries(r.nets)) {
+          const fp = featureProblem(meta);
+          nets[k] = { z: r.z, bot: r.kind === "bot" ? f : null, ok: !fp,
+                      msg: f.name + (fp ? ": " + fp : r.kind === "bot" ? " · bot file · " + mb(f.size) : " · " + mb(f.size)) };
+        }
+      } catch (e) {
+        const which = /polic/i.test(f.name) ? "policy" : "value";
+        nets[which] = { ok: false, msg: f.name + " " + e.message };
+      }
+    }
+    render();
+  }
+
+  function nameProblem(n) {
+    if (!n) return "";
+    if (!NAME.test(n)) return "Use 1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
+    if (RESERVED.test(n)) return "That name is reserved for house generations and built-in bots.";
+    if (taken.has(n)) return "A bot already entered with that name. Try " + n + "-2.";
+    return "";
+  }
+
+  function render() {
+    const signed = !!auth;
+    $("[data-act=signin]").hidden = signed; $(".who").hidden = !signed; $("[data-signin-hint]").hidden = signed;
+    if (signed) { $("[data-who]").textContent = auth.user; const a = $("[data-avatar]"); if (auth.avatar) a.src = auth.avatar; else a.hidden = true; }
+    for (const k of ["value", "policy"]) {
+      const li = root.querySelector(`[data-slot=${k}]`), s = nets[k];
+      li.classList.toggle("ok", !!(s && s.ok)); li.classList.toggle("bad", !!(s && !s.ok));
+      li.querySelector("[data-state]").textContent = s ? (s.ok ? "✓ " : "✗ ") + s.msg : "not added";
+    }
+    const n = $("[data-name]").value.trim(), np = nameProblem(n), nm = $("[data-name-msg]");
+    nm.classList.toggle("err", !!np);
+    nm.textContent = np || "1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
+    const missing = !signed ? "Sign in to submit." : !(nets.value && nets.value.ok && nets.policy && nets.policy.ok)
+      ? "Add both nets." : !n || np ? "Pick a name." : "";
+    $("[data-act=submit]").disabled = !!missing || busy;
+    if (!busy) setStatus(missing || "Ready: this opens a pull request with your bot file under your account.");
+  }
+  const setStatus = (t, cls = "") => { const s = $("[data-status]"); s.textContent = t; s.className = "status " + cls; };
+
+  async function loadTaken() {
+    try { taken = new Set((await hub(`/api/datasets/${ds}/tree/main/bots`)).filter((e) => e.type === "directory").map((e) => e.path.split("/")[1])); }
+    catch (_) { taken = new Set(); }
+    render();
+  }
+
+  async function loadEntries() {
+    if (!auth) return;
+    let list;
+    try { list = (await hub(`/api/datasets/${ds}/discussions?author=${encodeURIComponent(auth.user)}&type=pull_request`)).discussions || []; }
+    catch (e) { if (e.status === 401) signOut("Your sign-in ran out. Sign in again."); return; }
+    const box = $("[data-entries-box]"), ul = $("[data-entries]");
+    box.hidden = !list.length; ul.replaceChildren();
+    for (const d of list.slice(0, 20)) {
+      const li = document.createElement("li"), head = document.createElement("div"), tag = document.createElement("span");
+      const a = document.createElement("a");
+      a.href = `${HUB}/datasets/${ds}/discussions/${d.num}`; a.textContent = d.title.replace(/^Entry: /, ""); a.target = "_blank"; a.rel = "noopener";
+      const st = { open: ["Checking…", "wait"], merged: ["Entered", "win"], closed: ["Checks failed", "loss"], draft: ["Draft", "wait"] }[d.status] || [d.status, ""];
+      tag.className = "tag " + st[1]; tag.textContent = st[0];
+      head.append(a, tag); li.append(head);
+      if (d.status === "closed" || d.status === "merged") {
+        try {
+          const full = await hub(`/api/datasets/${ds}/discussions/${d.num}`);
+          const c = (full.events || []).filter((e) => e.type === "comment" && e.author && e.author.name !== auth.user).pop();
+          if (c && d.status === "closed") {
+            const pre = document.createElement("pre");
+            pre.textContent = c.data.latest.raw.replace(/<sub>.*?<\/sub>/s, "").replace(/\*\*/g, "").replace(/```(text)?/g, "").trim();
+            li.append(pre);
+          }
+        } catch (_) {}
+      }
+      ul.append(li);
+    }
+    clearTimeout(poll);
+    if (list.some((d) => d.status === "open")) poll = setTimeout(() => { loadEntries(); loadTaken(); }, 15000);
+  }
+
+  function signOut(msg) { auth = null; store.set(null); clearTimeout(poll); $("[data-entries-box]").hidden = true; render(); if (msg) setStatus(msg, "err"); }
+
+  async function submit() {
+    const name = $("[data-name]").value.trim(), notes = $("[data-notes]").value.trim();
+    busy = true; render(); setStatus("Uploading your nets…");
+    const bot = nets.value.bot && nets.value.bot === nets.policy.bot ? nets.value.bot : await packBot();
+    const files = [{ path: `bots/${name}/bot.npz`, content: bot }];
+    if (notes) files.push({ path: `bots/${name}/entry.json`, content: new Blob([JSON.stringify({ notes })], { type: "application/json" }) });
+    try {
+      await uploadFiles({ repo: { type: "dataset", name: ds }, accessToken: auth.token, isPullRequest: true,
+                          commitTitle: "Entry: " + name, commitDescription: "Submitted from the yomibench site.", files });
+      busy = false; nets.value = nets.policy = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
+      setStatus("Submitted. The checks usually take a few minutes; this page shows the result.", "okmsg");
+      loadEntries();
+    } catch (e) {
+      busy = false; render();
+      const s = e.statusCode || e.status;
+      if (s === 401) signOut("Your sign-in ran out. Sign in again, then submit.");
+      else setStatus("The upload didn't go through (" + (e.message || e) + "). Try again in a minute.", "err");
+    }
+  }
+
+  root.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    if (b.dataset.act === "signin") {
+      b.disabled = true;
+      try { location.href = await oauthLoginUrl({ clientId: cfg.clientId, scopes: cfg.scopes, redirectUrl: here() }); }
+      catch (err) { b.disabled = false; setStatus("Couldn't reach Hugging Face to sign in. Try again.", "err"); }
+    } else if (b.dataset.act === "signout") signOut();
+    else if (b.dataset.act === "submit" && !b.disabled) submit();
+  });
+  const drop = $("[data-drop]");
+  $("[data-files]").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); });
+  root.addEventListener("input", (e) => { if (e.target.matches("[data-name]")) render(); });
+
+  (async () => {
+    try {
+      const r = await oauthHandleRedirectIfPresent();
+      if (r) {
+        store.set({ token: r.accessToken, expires: +new Date(r.accessTokenExpiresAt), user: r.userInfo.preferred_username, avatar: r.userInfo.picture });
+        history.replaceState(null, "", here());
+      }
+    } catch (e) { setStatus("Sign-in didn't finish (" + (e.message || e) + "). Try again.", "err"); history.replaceState(null, "", here()); }
+    const s = store.get();
+    auth = s && s.expires > Date.now() + 60000 ? s : null;
+    if (!auth) store.set(null);
+    render(); loadTaken(); loadEntries();
+  })();
+}
+</script>"""
+
+
 def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = None, site_url: str = "",
-          spa: Path | None = None, spa_title: str = "yomibench", spa_head: str = "") -> dict[str, tuple[str, str, str]]:
+          spa: Path | None = None, spa_title: str = "yomibench", spa_head: str = "",
+          submit_open: bool | None = None) -> dict[str, tuple[str, str, str]]:
     """Writes the site to `out` (pretty URLs) and/or the one-file preview to `spa`; returns the routes."""
     rels = sorted((json.loads(p.read_text(encoding="utf-8")) for p in releases.glob("gen-*.json")),
                   key=lambda r: r["generation"])
@@ -1514,14 +1881,18 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         sub = subnav(LAB_NAV, path, "Lab") if sections[path] == "lab" else ""
         copy_key = {"/play/": "play"}.get(path, "")  # the pages people copy commands from
         routes[path] = (title, sections[path], f'{sub}{top}<article class="doc">{doc_html(text, copy_key)}</article>')
-    # Submissions are paused while the Arena is redesigned: /submit/ is only this note (docs/SUBMIT.md stays in the
-    # repository, marked paused, and isn't built), so old links land somewhere; nothing on the site links here.
-    routes["/submit/"] = ("Submissions paused", "arena",
-                          '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Submissions are paused</h1>'
-                          '</header><div class="callout"><div><b>The Arena is being redesigned.</b><span>Two divisions '
-                          'are coming: Model alone (submit a model file, rated with no search) and Full bot (your own '
-                          'bot and search, run in a sealed container with the same time per move for everyone). '
-                          'Submissions are paused until then.</span></div></div>')
+    # /submit/ is the Hugging Face entry form once arena/submit.json says the Arena is open (or --submit-open previews
+    # it); until then it's only the paused note, so old links land somewhere, and nothing on the site links here.
+    sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
+    if submit_open if submit_open is not None else sub_cfg.get("open"):
+        routes["/submit/"] = ("Enter a bot", "arena", submit_page(sub_cfg, aspec or {}))
+    else:
+        routes["/submit/"] = ("Submissions paused", "arena",
+                              '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Submissions are paused</h1>'
+                              '</header><div class="callout"><div><b>The Arena is being redesigned.</b><span>Two '
+                              'divisions are coming: Model alone (submit a model file, rated with no search) and Full '
+                              'bot (your own bot and search, run in a sealed container with the same time per move for '
+                              'everyone). Submissions are paused until then.</span></div></div>')
     for w in writeups:
         routes[f"/lab/writeups/{w.stem.lower()}/"] = (
             w.stem.replace("-", " ").title(), "lab",
@@ -1766,9 +2137,10 @@ def main(argv=None) -> int:
     ap.add_argument("--spa", type=Path, help="also write the one-file preview with hash routes")
     ap.add_argument("--spa-title", default="yomibench", help="the preview's title")
     ap.add_argument("--spa-head", default="", help="extra head markup the preview host needs")
+    ap.add_argument("--submit-open", action="store_true", help="build /submit/ as the entry form (a preview)")
     a = ap.parse_args(argv)
     out = a.out if a.out or a.spa else HERE.parent / "_site"
-    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head)
+    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head, a.submit_open or None)
     return 0
 
 
