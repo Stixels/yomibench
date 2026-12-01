@@ -68,7 +68,8 @@ converted after the fact.
 - **The policy net:** scores each of a seat's candidate moves in a position (`src/yomibench/policy.py`, `PolicyNet`).
   In Era 2 (`candidate set 7` with `switch_sets` enabled, rules hash `d1bd8211465b`, `top-12` search), the policy net
   picks the bot's own 12 best moves (Continue is always kept), which the double-oracle search weighs against every
-  reply. Play your bot file the same way at home with the bot spec `top-12:BOT.npz` ([Training](TRAINING.md)).
+  reply. Play your bot file under the Arena's exact settings at home with
+  `tools/arena_match.py --bot my-bot-2.npz --vs my-bot-1.npz` ([Training](TRAINING.md)).
 - **Characters (uniform 5-character play):** the Arena plays all five characters (`Cowboy`, `Ninja`, `Wizard`, `Mutant`,
   `Robot`) with **equal pairs per pairing** across all 25 character matchups (seat-swapped) for a uniform comparison. A
   character a net never saw still loads and plays, as an unknown fighter whose own fields read as neutral, but it will
