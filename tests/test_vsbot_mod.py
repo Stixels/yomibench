@@ -287,3 +287,21 @@ def test_match_start_payload_and_host_crash_diagnostics():
     vlaunch = _func(vsbot, "func launch():")
     assert "_active_mod_names()" in vlaunch and "VisualServer.get_video_adapter_name()" in vlaunch
     assert "func _active_mod_names():" in vsbot
+
+
+def test_locked_settings_hide_the_choice_and_play_the_servers_preset_and_clock():
+    """The friends' build (the server's settings_locked): no Settings row, no Turn timer switch, every match on the
+    server's preset and clock, and an older build's saved standard / timer-off choices don't apply."""
+    human = HUMAN.read_text()
+    hello = _func(human, "func _on_hello(r):")
+    assert 'settings_locked = bool(r.get("settings_locked", false))' in hello
+    assert "settings_row.visible = not settings_locked" in hello and "timer_box.visible = not settings_locked" in hello
+    assert hello.index("settings_locked = bool(") < hello.index("_apply_prefs()")  # prefs see the lock
+    start = _func(human, "func _start_match(p1, p2, seed_):")
+    locked = start.split("if settings_locked:", 1)[1].split("var think =", 1)[0]
+    assert 'preset = str(server.get("options", {}).get("settings"' in locked and "timer_on = _timer_default(preset)" in locked
+    assert start.index("if settings_locked:") < start.index('"settings": _match_settings(preset, timer_on)')
+    prefs = _func(human, "func _apply_prefs():")
+    assert 'p.has("settings") and not settings_locked' in prefs
+    assert 'typeof(p.get("turn_timer")) == TYPE_BOOL and not settings_locked' in prefs
+    assert "settings_row = row3" in _func(human, "func _make_overlay():")

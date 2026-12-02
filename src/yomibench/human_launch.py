@@ -156,7 +156,8 @@ def turn_timer_arg(args) -> bool | None:
 def session_kwargs(args, bot) -> dict:
     """Session keyword arguments from a launcher's play flags (human_play.add_play_args) and its bot."""
     return dict(label=bot.label, model=bot.model, pick=args.pick, show_estimate=args.show_estimate,
-                settings=args.settings, think_until_lockin=args.think_until_lockin,
+                settings=args.settings, lock_settings=getattr(args, "lock_settings", False),
+                think_until_lockin=args.think_until_lockin,
                 cpu=getattr(args, "cpu", "light"),
                 think_cap=getattr(args, "think_cap", THINK_CAP_S),
                 lock_cap=getattr(args, "lock_cap", LOCK_CAP_S),
