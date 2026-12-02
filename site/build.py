@@ -694,13 +694,22 @@ CHAR_TILE_GAMES = 10  # a bot page shows its rating as a character from this man
 THIN = 20  # cells with fewer games than this are hatched: too few to read much into
 
 
+def grid_opponent(rel: dict) -> int:
+    """The generation a release's character grid was played against: the directed grid's own
+    `opponent_generation` when it names one (a uniform match against a pinned anchor, e.g. g23's grid vs g21),
+    else the promotion test's opponent."""
+    dm = rel["gate"].get("directed_matchups") or {}
+    og = dm.get("opponent_generation") if dm.get("matchups") else None
+    return int(og) if isinstance(og, int) and not isinstance(og, bool) else rel["opponent_generation"]
+
+
 def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
     """Plain-English caption for `heatmap(rel)`, matching whether a uniform 5x5 directed match or the promotion gate
     is shown."""
     me = short(house(rel["generation"]))
-    opp_h = house(rel["opponent_generation"])
-    opp = label(opp_h) if full_opp else short(opp_h)
     dm = (rel["gate"].get("directed_matchups") or {})
+    opp_h = house(grid_opponent(rel))
+    opp = label(opp_h) if full_opp else short(opp_h)
     if dm.get("matchups"):
         if dm.get("source") == "uniform":
             n = dm.get("games") or sum(int(m.get("games") or 0) for m in dm["matchups"].values())
@@ -731,7 +740,7 @@ def heatmap(rel: dict, name: str) -> str:
     cow = (not directed) and cowboy_gate(rel)
     firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
     seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
-    me, opp = short(house(rel["generation"])), short(house(rel["opponent_generation"]))
+    me, opp = short(house(rel["generation"])), short(house(grid_opponent(rel)))
     thin_below = 8 if (directed and dm.get("source") == "uniform") else THIN
     any_thin = False
     head = "".join(f'<th scope="col">{"vs " if cow else ""}{esc(c)}</th>' for c in seconds)
@@ -1686,7 +1695,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             tags.append(f'<span class="tag champ">{CROWN}Current best</span>')
         if r:
             tags.append(f'<span class="tag">{esc(era_short(r["era"]))}</span>')
-        hm = heatmap(r, f"{short(b)} against g{r['opponent_generation']} by character pairing") \
+        hm = heatmap(r, f"{short(b)} against g{grid_opponent(r)} by character pairing") \
             if r and r.get("opponent_generation") is not None else ""
         crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'

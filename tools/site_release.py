@@ -62,6 +62,9 @@ def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
             "games": dm_card.get("games"),
             "matchups": {k.replace("-", " vs "): block(b) for k, b in dm_card["matchups"].items()},
         }
+        og = dm_card.get("opponent_generation")  # a uniform match against a pinned anchor, not the previous generation
+        if isinstance(og, int) and not isinstance(og, bool):
+            dm_rel["opponent_generation"] = og
     gate_obj = {
         "pooled": block(vo.get("pooled") or {}),
         "matchups": {k.replace("-", " vs "): block(b) for k, b in (vo.get("pairings") or {}).items()},
