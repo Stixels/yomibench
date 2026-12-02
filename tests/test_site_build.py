@@ -318,3 +318,35 @@ def test_the_play_page_stays_hidden_until_a_current_mod_ships(tmp_path):
     for page in out.rglob("*.html"):
         if page.parent.name != "play":
             assert not re.search(r'href="[^"]*play/"', page.read_text(encoding="utf-8")), page
+
+
+def test_directed_grid_names_its_own_opponent_when_pinned(tmp_path):
+    """A uniform grid played against a pinned anchor (g23's against g21, not its promotion opponent g22) is labelled
+    with the grid's own opponent; the promotion test still names g22."""
+    r = rel(23, 22, 0.59, 320)
+    dm = {f"{a} vs {b}": {"score": 0.6, "games": 16} for a in sb.CHARACTERS for b in sb.CHARACTERS}
+    r["gate"]["directed_matchups"] = {"source": "uniform", "games": 400, "opponent_generation": 21, "matchups": dm}
+    assert sb.grid_opponent(r) == 21
+    hm = sb.heatmap(r, "g23 vs g21")
+    assert "g23 ↓ · g21 →" in hm and "g23 as Cowboy vs g21 as Ninja" in hm and "g22" not in hm
+    cap = sb.heatmap_caption(r, full_opp=False)
+    assert "uniform 400-game match against g21" in cap and "g21's across the top" in cap and "g22" not in cap
+    # Without the field (g22's release), the grid's opponent is the promotion opponent
+    del r["gate"]["directed_matchups"]["opponent_generation"]
+    assert sb.grid_opponent(r) == 22 and "g23 ↓ · g22 →" in sb.heatmap(r, "x")
+
+
+def test_site_release_passes_the_grid_opponent_through():
+    spec = importlib.util.spec_from_file_location("site_release", Path(__file__).resolve().parents[1] / "tools" / "site_release.py")
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    card = {"checkpoint": "r3-g23", "opponent": "generation 22 (r3-g22)", "model": "x/abc.npz",
+            "vs_opponent": {"pooled": {"score": 0.59, "games": 320}},
+            "directed_matchups": {"source": "uniform", "games": 400, "opponent_generation": 21,
+                                  "matchups": {"Cowboy-Ninja": {"score": 0.6, "games": 16}}}}
+    rel_, _ = sr.release(card)
+    assert rel_["opponent_generation"] == 22
+    assert rel_["gate"]["directed_matchups"]["opponent_generation"] == 21
+    assert rel_["gate"]["directed_matchups"]["matchups"] == {"Cowboy vs Ninja": {"score": 0.6, "ci95": None, "games": 16}}
+    card["directed_matchups"].pop("opponent_generation")
+    assert "opponent_generation" not in sr.release(card)[0]["gate"]["directed_matchups"]
