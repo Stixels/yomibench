@@ -502,7 +502,7 @@ class Session:
                  schedule: list[tuple[str, str, int]] | None = None, mode: str = "human", scene: str | None = None,
                  model: dict[str, Any] | None = None, pick: str = "mixed", show_estimate: bool = False,
                  settings: str = "standard", think_until_lockin: bool = True, turn_timer: bool | None = None,
-                 cpu: str = "light",
+                 cpu: str = "light", lock_settings: bool = False,
                  think_cap: float = anytime.THINK_CAP_S, lock_cap: float = anytime.LOCK_CAP_S,
                  bank_reserve: float = anytime.BANK_RESERVE_S,
                  bank_deep_turns: float = anytime.BANK_DEEP_TURNS,
@@ -518,7 +518,10 @@ class Session:
         yomibench.quick_policy.QuickPolicy, `load_quick_policy`; default None: off, and off changes nothing) is
         the stoppable search's policy net (yomibench.anytime's module doc). `floor` (FLOORS) is yomibench.anytime's
         quick-menu floor: auto runs it while the bot's measured preview rate is below anytime.FLOOR_RATE (a slow PC)
-        or not yet measured, on always, off never."""
+        or not yet measured, on always, off never. `lock_settings`: every match plays the `settings` preset with its
+        own clock (its timer on: ranked's chess clock); the hello says so (`settings_locked`), the panel then offers
+        no settings choice and no turn timer switch, and a match on any other settings or clock is refused (the
+        friends' build: the bot only trained on ranked)."""
         from yomibench.bots import make_bot
 
         self.bot_spec, self.candidate_set = bot_spec, candidate_set
@@ -586,6 +589,10 @@ class Session:
             raise ValueError(f"settings preset must be one of {', '.join(SETTINGS_PRESETS)}, not {settings!r}")
         if settings in self.presets_refused:
             raise ValueError(f"this sim can't play the {settings} settings: {self.presets_refused[settings]}")
+        self.settings_locked = bool(lock_settings)
+        if self.settings_locked:  # the one preset, on its own clock (a preset without a timer: none)
+            self.presets = {settings: self.presets[settings]}
+            turn_timer = str(self.presets[settings].get("timer_mode", "none")) != "none"
         self.options = self._options({"pick": pick, "show_estimate": show_estimate, "settings": settings,
                                       "think_until_lockin": think_until_lockin, "cpu": cpu,
                                       # the panel's "Turn timer" default; unset: on for a preset with a timer (ranked)
@@ -628,7 +635,8 @@ class Session:
         return {"type": "hello", "protocol": PROTOCOL, "bot": self.label, "candidate_set": self.candidate_set,
                 "characters": list(self.characters), "mode": self.mode, "options": dict(self.options),
                 "pick_styles": list(PICK_STYLES), "settings_presets": self.presets, "lock_cap_s": self.lock_cap,
-                "settings_refused": self.presets_refused, "model": self.hello_model(), "next": self._next()}
+                "settings_refused": self.presets_refused, "settings_locked": self.settings_locked,
+                "model": self.hello_model(), "next": self._next()}
 
     def hello_model(self) -> dict[str, Any] | None:
         """The net the bot plays, for the mod's status bar: its generation, a short sha256 (the hub's record of the
@@ -701,7 +709,21 @@ class Session:
             else:
                 raise ValueError(f"unknown option {k!r}")
             out[k] = v
+        if self.settings_locked and base is not None and any(out.get(k) != base.get(k) for k in ("settings", "turn_timer")):
+            raise ValueError(f"this bot plays the {base['settings']} settings only, turn timer "
+                             f"{'on' if base.get('turn_timer') else 'off'}")
         return out
+
+    def _check_locked(self, overrides: dict[str, Any], timer: dict[str, Any]) -> None:
+        """Locked settings (`lock_settings`): the real match must be the one preset, with its clock (or none)."""
+        name, over = next(iter(self.presets.items()))
+        # the clock keys the preset names (ranked: a chess clock, 15-minute bank, 15 s floor), or no clock at all
+        clock = {k: v for k, v in over.items() if k in TIMER_KEYS} if self.options.get("turn_timer") else {}
+        want = self.settings_like(clock or {"timer_mode": "none"})
+        got = {k: timer.get(k) for k in want}
+        if overrides != self._overrides(over)[0] or got != want:
+            raise ValueError(f"this bot plays the {name} settings only ({self._overrides(over)[0]}, clock {want}); "
+                             f"this match has {overrides or 'standard'}, clock {got}")
 
     def _next(self) -> dict[str, Any] | None:
         """Autoplay: the next game the mod should start (None: no more; the mod then quits)."""
@@ -728,6 +750,8 @@ class Session:
         # compared as overrides of standard, so a preset naming a standard value (has_ceiling true) still matches.
         # The label names the simulated settings: the turn timer is the panel's own switch ("timer" in the header).
         preset = next((n for n, o in self.presets.items() if self._overrides(o)[0] == overrides), None)
+        if self.settings_locked:
+            self._check_locked(overrides, timer)
         gid = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{self.label}-{p1}-{p2}-{seed}"
         gid = "".join(ch if ch.isalnum() or ch in "-_.@" else "_" for ch in gid)
         if not getattr(self.engine, "reusable", False):
@@ -1338,6 +1362,9 @@ def add_play_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--settings", choices=tuple(SETTINGS_PRESETS), default="ranked",
                     help="match settings preset: ranked (default: stage 600, length 3000, 1.5 bars of meter, ceiling 500, "
                          "the settings production trains on) or standard (the online lobby default) (changeable on the panel)")
+    ap.add_argument("--lock-settings", action="store_true",
+                    help="every match plays the --settings preset with its own clock (ranked: the chess clock); the "
+                         "panel then offers no settings choice and no turn timer switch")
     ap.add_argument("--show-estimate", action="store_true",
                     help="show the bot's win estimate in the bottom bar after each turn (changeable on the panel)")
     ap.add_argument("--cpu", choices=CPU_USES, default="light",
@@ -1444,7 +1471,8 @@ def main(argv: list[str] | None = None) -> int:
     session = Session(bot.spec, bot.candidate_set, args.out, label=bot.label, scene=args.scene, schedule=schedule,
                       mode="autoplay" if schedule else "human", model=bot.model,
                       pick=args.pick, show_estimate=args.show_estimate,
-                      settings=args.settings, think_until_lockin=args.think_until_lockin, think_cap=args.think_cap,
+                      settings=args.settings, lock_settings=args.lock_settings,
+                      think_until_lockin=args.think_until_lockin, think_cap=args.think_cap,
                       lock_cap=args.lock_cap, turn_timer=None if args.turn_timer is None else args.turn_timer == "on",
                       deadline_margin=args.deadline_margin, deadline_fraction=args.deadline_fraction,
                       bank_reserve=args.bank_reserve, bank_deep_turns=args.bank_deep_turns, bank_deep_cap=args.bank_deep_cap,

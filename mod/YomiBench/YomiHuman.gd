@@ -41,6 +41,10 @@ extends Node
 #   With the timer on, "Bot uses your thinking time" defaults on too: the bot uses its clock, deepening its
 #   search until you lock in or its deadline (whichever is first), then locks in.
 #   Off: timer_mode "none" (the standard settings' clock).
+# - Locked settings (the hello's `settings_locked`; the friends' build plays ranked only, the settings the bot trained
+#   on): the server offers one preset and its clock. The panel hides "Settings:" and "Turn timer", every match
+#   (Start and Rematch) plays that preset with the server's turn timer, and saved choices from an older build (e.g.
+#   standard, or the timer off) don't apply to them.
 #
 # Options: --yomi-human=PORT (required), --yomi-human-host=ADDR (default 127.0.0.1; tests in Docker),
 # --yomi-human-p1=CHAR / --yomi-human-p2=CHAR (the panel's defaults), --yomi-human-autoplay (headless
@@ -59,7 +63,7 @@ extends Node
 # `link` is the node that carries messages between the two (VsBot.gd / MpClient.gd).
 
 const PROTOCOL = 1
-const VERSION = "12"  # 2: characters from the server's hello (all five), pick style, win estimate; 3: settings presets; 4: think until lock-in; 5: deadline in every mode; 6: multiplayer sides; 7: turn timer toggle, the game's timer in single; 8: the bot-crashed message; 9: locked_in in every match (the untimed after-lock cap), the bot's status, forfeit results, the result card; 10: the net's short sha256 in the bottom bar; 11: the bot's clock in each decision (the ranked bank); 12: "Bot CPU use" (option cpu)
+const VERSION = "13"  # 2: characters from the server's hello (all five), pick style, win estimate; 3: settings presets; 4: think until lock-in; 5: deadline in every mode; 6: multiplayer sides; 7: turn timer toggle, the game's timer in single; 8: the bot-crashed message; 9: locked_in in every match (the untimed after-lock cap), the bot's status, forfeit results, the result card; 10: the net's short sha256 in the bottom bar; 11: the bot's clock in each decision (the ranked bank); 12: "Bot CPU use" (option cpu); 13: locked settings (settings_locked: no settings choice, no timer switch)
 # The characters the panel offers until the server's hello names the ones its sim plays.
 var characters = ["Ninja", "Cowboy", "Wizard", "Mutant", "Robot"]
 
@@ -111,6 +115,8 @@ var pick_opt = null
 var settings_opt = null
 var presets = {"standard": {}}  # the server's settings presets (name -> overrides of the standard settings)
 var preset_names = ["standard"]
+var settings_row = null  # "Settings:" and its choice (hidden with locked settings)
+var settings_locked = false  # the hello's settings_locked: one preset, its clock; no choice on the panel
 var estimate_box = null
 var start_btn = null
 const PREFS = "user://yomibench_prefs.json"
@@ -436,6 +442,9 @@ func _on_hello(r):
 		think_box.pressed = bool(opts.get("think_until_lockin", false)) or timer_box.pressed
 		cpu_row.visible = opts.has("cpu")  # an older server has no CPU choice
 		cpu_opt.select(max(0, cpu_uses.find(str(opts.get("cpu", "light")))))
+	settings_locked = bool(r.get("settings_locked", false))
+	settings_row.visible = not settings_locked
+	timer_box.visible = not settings_locked
 	if not autoplay:
 		_apply_prefs()
 	_update_timer_label()
@@ -534,6 +543,12 @@ func _start_match(p1, p2, seed_):
 			"settings": preset, "think_until_lockin": think_box.pressed, "turn_timer": timer_on}
 		if server.get("options", {}).has("cpu"):
 			options["cpu"] = cpu_uses[max(0, cpu_opt.selected)]
+	if settings_locked:  # the server's one preset and its clock, whatever the (hidden) controls hold
+		preset = str(server.get("options", {}).get("settings", preset_names[0]))
+		timer_on = _timer_default(preset)
+		if not autoplay:
+			options["settings"] = preset
+			options["turn_timer"] = timer_on
 	var think = think_box.pressed if not autoplay else bool(server.get("options", {}).get("think_until_lockin", false)) or timer_on
 	if autoplay:  # the launcher's choices, with thinking on the clock as the panel's default
 		options = {"think_until_lockin": think, "turn_timer": timer_on}
@@ -1536,6 +1551,7 @@ func _make_overlay():
 	row.add_child(p2_opt)
 	_fill_characters(characters)
 	var row3 = HBoxContainer.new()
+	settings_row = row3
 	box.add_child(row3)
 	var l4 = Label.new()
 	l4.text = "Settings:"
@@ -1848,7 +1864,7 @@ func _apply_prefs():
 		_select_char_label(p1_opt, str(p.p1))
 	if _option("human-p2", "") == "" and p.has("p2"):
 		_select_char_label(p2_opt, str(p.p2))
-	if p.has("settings"):
+	if p.has("settings") and not settings_locked:  # locked: an older build's "standard" plays ranked
 		var idx = preset_names.find(str(p.settings))
 		if idx >= 0:
 			settings_opt.select(idx)
@@ -1858,9 +1874,13 @@ func _apply_prefs():
 			pick_opt.select(pidx)
 	if typeof(p.get("show_estimate")) == TYPE_BOOL:
 		estimate_box.pressed = p.show_estimate
-	if typeof(p.get("turn_timer")) == TYPE_BOOL:
+	if typeof(p.get("turn_timer")) == TYPE_BOOL and not settings_locked:
 		timer_box.pressed = p.turn_timer
-	if typeof(p.get("think_until_lockin")) == TYPE_BOOL:
+	# Locked: a thinking choice saved under other settings or with the timer off (an older build's Standard unticked
+	# it) gives way to the locked default (on with the clock); one saved under the lock's own settings still applies.
+	var saved_elsewhere = settings_locked and (str(p.get("settings", "")) != str(server.get("options", {}).get("settings", "")) or
+		p.get("turn_timer") != timer_box.pressed)
+	if typeof(p.get("think_until_lockin")) == TYPE_BOOL and not saved_elsewhere:
 		think_box.pressed = p.think_until_lockin
 	if p.has("cpu"):
 		var cidx = cpu_uses.find(str(p.cpu))
