@@ -1876,7 +1876,11 @@ func _apply_prefs():
 		estimate_box.pressed = p.show_estimate
 	if typeof(p.get("turn_timer")) == TYPE_BOOL and not settings_locked:
 		timer_box.pressed = p.turn_timer
-	if typeof(p.get("think_until_lockin")) == TYPE_BOOL:
+	# Locked: a thinking choice saved under other settings or with the timer off (an older build's Standard unticked
+	# it) gives way to the locked default (on with the clock); one saved under the lock's own settings still applies.
+	var saved_elsewhere = settings_locked and (str(p.get("settings", "")) != str(server.get("options", {}).get("settings", "")) or
+		p.get("turn_timer") != timer_box.pressed)
+	if typeof(p.get("think_until_lockin")) == TYPE_BOOL and not saved_elsewhere:
 		think_box.pressed = p.think_until_lockin
 	if p.has("cpu"):
 		var cidx = cpu_uses.find(str(p.cpu))

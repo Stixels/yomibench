@@ -304,4 +304,8 @@ def test_locked_settings_hide_the_choice_and_play_the_servers_preset_and_clock()
     prefs = _func(human, "func _apply_prefs():")
     assert 'p.has("settings") and not settings_locked' in prefs
     assert 'typeof(p.get("turn_timer")) == TYPE_BOOL and not settings_locked' in prefs
+    # thinking time saved under other settings (an older build's Standard unticked it) gives way to the locked default
+    elsewhere = prefs.split("var saved_elsewhere =", 1)[1].split("\n\tif ", 1)[0]
+    assert "settings_locked and" in elsewhere and 'p.get("settings"' in elsewhere and 'p.get("turn_timer")' in elsewhere
+    assert 'typeof(p.get("think_until_lockin")) == TYPE_BOOL and not saved_elsewhere' in prefs
     assert "settings_row = row3" in _func(human, "func _make_overlay():")
