@@ -346,13 +346,41 @@ def clock(s):
     return "" if not s else f"{int(s) // 60}:{int(s) % 60:02d}"
 
 
-SLOTS = {"longest win": "Longest win", "biggest win": "Biggest win", "comeback": "Best comeback", "worst loss": "Worst loss"}
+# The featured games' first slot is "closest win" for newer generations; older generations' releases keep "longest win".
+SLOTS = {"closest win": "Closest win", "longest win": "Longest win", "biggest win": "Biggest win",
+         "comeback": "Best comeback", "worst loss": "Worst loss"}
+
+
+def lead_slot(vs) -> str:
+    """The featured set's first slot, as copy, from the slots these videos actually use (both on a mixed list)."""
+    used = {v.get("slot") for v in vs}
+    return " or ".join(k for k in ("closest win", "longest win") if k in used) or "closest win"
 
 
 def sides(v) -> tuple[str, str]:
     """(the new generation's character, its opponent's), from the matchup (P1 first) and the side it played."""
     a, _, b = (v.get("matchup") or "").partition(" vs ")
     return (b, a) if (v.get("new_side") or "").startswith("right") else (a, b)
+
+
+def cast_title(cast) -> str:
+    """The cast games' heading: older generations played Cowboy against each character; newer ones play each
+    character (against any) themselves."""
+    return "Cowboy vs the cast" if all(sides(v)[0] == "Cowboy" for v in cast) else "Playing the cast"
+
+
+def cast_copy(vids) -> str:
+    """What the cast games are, for the Replays lead: Cowboy against each character from g10 on, and each character
+    played by the new generation from the first release that has those."""
+    cast = [v for v in vids if v.get("group") == "cast"]
+    own = sorted({v["gen"] for v in cast if sides(v)[0] != "Cowboy"})
+    old = any(sides(v)[0] == "Cowboy" for v in cast)
+    if own and old:
+        return (f"from g10 on, Cowboy against the rest of the cast, and from g{own[0]} on, the new generation playing "
+                f"each of the other characters (against any)")
+    if own:
+        return "the new generation playing each of the other characters (against any)"
+    return "from g10 on, Cowboy against the rest of the cast"
 
 
 def by_seat(v) -> list[tuple[str, str, str]]:
@@ -1704,10 +1732,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 f'<div class="tagrow">{"".join(tags)}</div><p class="small">{esc(" · ".join(facts))}{links}</p>{notes}'
                 f'</div></header><div class="tiles">{tiles}</div>'
                 + (f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
-                   f'Cowboy mirror games from the test that promoted it: its longest win, biggest win, best comeback '
-                   f'and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
+                   f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
+                   f'comeback and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
                    if feat else "")
-                + (f'<details class="panel"><summary>Cowboy vs the cast · {len(cast)} games</summary>'
+                + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
                 + (f'<section><div class="sechead"><h2>'
@@ -1882,8 +1910,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                f'<output class="count" aria-live="polite">{len(vids)} replays</output></form>')
     body = (f'<header class="pagehead"><p class="eyebrow">Replays</p><h1>Every published game</h1><p class="lead">'
             f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
-            f'longest win, biggest win, best comeback and worst loss in the Cowboy mirror, and from g10 on, Cowboy '
-            f'against the rest of the cast. Each card says which side the new generation played.</p></header>'
+            f'{lead_slot(vids)}, biggest win, best comeback and worst loss in the Cowboy mirror, and {cast_copy(vids)}. '
+            f'Each card says which side the new generation played.</p></header>'
             f'{filters}{replay_grid(ordered)}<p class="small empty nores" hidden>No replays match those filters.</p>')
     routes["/replays/"] = ("Replays", "replays", body)
     if cur:

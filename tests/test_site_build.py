@@ -240,6 +240,42 @@ def test_history_records_and_replays(tmp_path):
     assert 'class="hm"' in bot and "Cowboy vs the cast" in bot and "played P2, right" in bot
 
 
+def test_closest_win_slot_renders_beside_older_longest_win_releases(tmp_path):
+    """Newer generations lead their featured games with the closest win; older releases keep "longest win". Both
+    render with their own label, the Replays filter offers both, and each page's copy names the slot it shows."""
+    new = {**vid(3, 2, "close", 210), "slot": "closest win", "why": "Cowboy mirror, closest win: won by 12 hp (210 turns)"}
+    rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.55, 800, videos=[new])]
+    out = site(tmp_path, rels)
+    bot = read(out, "/bots/g3/")
+    assert '<span class="slot">Closest win</span>' in bot and "Won by 12 hp (210 turns)" in bot
+    assert "its closest win, biggest win" in bot and "longest win" not in bot.lower()
+    old = read(out, "/bots/g2/")
+    assert '<span class="slot">Longest win</span>' in old and "its longest win, biggest win" in old
+    replays = read(out, "/replays/")
+    assert 'data-slot="closest win"' in replays and 'data-slot="longest win"' in replays
+    assert 'value="closest win"' in replays and 'value="longest win"' in replays
+    assert "closest win or longest win, biggest win" in replays
+    assert "Longest game" in read(out, "/hustlebot/records/")  # the record book's own record is unchanged
+
+
+def test_playing_the_cast_renders_beside_older_cowboy_vs_the_cast_releases(tmp_path):
+    """Newer releases' cast games show the new generation playing each character against any; older ones (g10-g23)
+    show it playing Cowboy against each character. Each bot page names its own kind; Replays describes both."""
+    old = {**vid(3, 2, "oldcast", 80), "group": "cast", "matchup": "Wizard vs Cowboy", "new_side": "right, P2",
+           "slot": "biggest win", "why": "Cowboy vs Wizard, biggest win: +500 hp"}
+    new = {**vid(4, 3, "newcast", 90), "group": "cast", "matchup": "Robot vs Ninja", "new_side": "right, P2",
+           "slot": "worst loss", "why": "Ninja vs Robot, worst loss: lost by 300 hp", "result": "loss"}
+    rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 400, videos=[vid(3, 2, "a"), old]),
+            rel(4, 3, 0.55, 800, videos=[vid(4, 3, "a"), new])]
+    out = site(tmp_path, rels)
+    g3, g4 = read(out, "/bots/g3/"), read(out, "/bots/g4/")
+    assert "<summary>Cowboy vs the cast · 1 games</summary>" in g3 and "Playing the cast" not in g3
+    assert "<summary>Playing the cast · 1 games</summary>" in g4 and "Lost by 300 hp" in g4
+    assert 'data-mu="Ninja vs Robot"' in g4  # the new generation's own character first
+    replays = read(out, "/replays/")
+    assert "from g10 on, Cowboy against the rest of the cast, and from g4 on, the new generation playing" in replays
+
+
 def test_replay_labels_follow_the_seats_not_the_generations(tmp_path):
     """User, 11/25: each side's label is in its seat's in-game colour, P1 (left) first, so a seat-swapped game reads
     the way it plays. g3 played P2 (Cowboy) against g2's Wizard on P1: g2 Wizard is the P1 label, g3 Cowboy the P2."""
