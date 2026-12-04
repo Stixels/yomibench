@@ -398,8 +398,38 @@ def burst_mass(strategy: list[float], actions: list[str] | None) -> float:
     return sum(p for p, a in zip(strategy, actions) if p > 0 and a in BURST_ACTIONS)
 
 
+MIXED_ACTION_FLOOR = 0.02  # minimum base-action mass in "mixed" play (drops unprotected solver dust)
+
+
+def floor_mixed_strategy(strategy: list[float], actions: list[str] | None,
+                         floor: float = MIXED_ACTION_FLOOR) -> list[float]:
+    """For "mixed" play: sum weight by base action name, drop groups below `floor` (unprotected solver
+    dust), always keeping the largest group and exempting defensive Burst (BURST_ACTIONS), then
+    renormalize the kept entries while preserving relative weights across each action's variants."""
+    if not actions or floor <= 0 or not strategy:
+        return strategy
+    groups: dict[str, float] = {}
+    first_idx: dict[str, int] = {}
+    for k, (p, a) in enumerate(zip(strategy, actions)):
+        if p > 0:
+            groups[a] = groups.get(a, 0.0) + p
+            first_idx.setdefault(a, k)
+    if not groups:
+        return strategy
+    top = max(groups, key=lambda a: (groups[a], -first_idx[a]))
+    keep = {a for a, w in groups.items() if w >= floor or a == top or a in BURST_ACTIONS}
+    if len(keep) == len(groups):
+        return strategy
+    kept = [p if (p > 0 and a in keep) else 0.0 for p, a in zip(strategy, actions)]
+    total = sum(kept)
+    if total <= 0:
+        return strategy
+    return [p / total for p in kept]
+
+
 def pick_index(strategy: list[float], style: str, rng: random.Random, actions: list[str] | None = None) -> int:
-    """The move a strategy plays: sampled ("mixed") or its most likely one ("strongest"; the first of equals).
+    """The move a strategy plays: sampled ("mixed", with MIXED_ACTION_FLOOR dropping base-action dust
+    when `actions` is given) or its most likely one ("strongest"; the first of equals).
 
     "strongest" with weight on a defensive Burst (`actions`, the candidates' action names): Burst against the rest is
     drawn from the equilibrium, Burst with probability = its total weight, then the most likely move within the side
@@ -414,7 +444,8 @@ def pick_index(strategy: list[float], style: str, rng: random.Random, actions: l
                 return _argmax(strategy, bursts)
             return _argmax(strategy, rest)
         return _argmax(strategy, list(range(len(strategy))))
-    (i,) = rng.choices(range(len(strategy)), weights=strategy)
+    weights = floor_mixed_strategy(strategy, actions) if style == "mixed" else strategy
+    (i,) = rng.choices(range(len(strategy)), weights=weights)
     return i
 
 
@@ -428,11 +459,13 @@ def _matrix_info(strategy: list[float], value: float, lst: list[Any], n_base: in
     """A matrix bot's answer as the turn log keeps it: its support over its candidate list `lst`,
     its value, and the pick drawn from `rng` in `style`."""
     actions = [c.action for c in lst]
+    floored = floor_mixed_strategy(strategy, actions) if style == "mixed" else strategy
     i = pick_index(strategy, style, rng, actions)
     support = [{"i": k, "p": _round(p), **lst[k].record()} for k, p in enumerate(strategy) if p > 0]
     info: dict[str, Any] = {"n_candidates": len(lst), "n_base": n_base, "strategy": support,
                             "value": _round(value), "pick": lst[i].record(), "pick_index": i,
-                            "pick_style": style}
+                            "pick_style": style, "pick_p_raw": _round(strategy[i]),
+                            "pick_p": _round(floored[i])}
     if style == "strongest" and burst_mass(strategy, actions) > 0:
         info["pick_rule"] = "burst-mixed"  # Burst against the rest drawn from the equilibrium (pick_index)
     if oracle is not None:
@@ -851,17 +884,18 @@ class Session:
             if g.timer.mode == "chess":
                 bank = max(bank, g.timer.turn_min)
             g.timer.bank = bank
-        plan = budget = deep = None
+        plan = budget = deep = floor_s = None
         if bank is not None and g.timer.mode == "chess" and g.turn_s is not None:
+            floor_s = anytime.answer_within(min(bank, g.turn_s), self.deadline_margin, self.deadline_fraction)
             plan, budget = anytime.bank_budget(bank, g.turn_s, self.bank_reserve, self.deadline_margin,
                                                self.deadline_fraction)
         if plan == "bank" and clock.hard_at is None:
             # The bank's room: the production search may use all of it (the hard stop), then the after-lock cap; never
             # past the reserve. The optional deeper stages get this turn's share of the room (bank_deep_s), counted
-            # from when the production search finishes (Clock.deep_after), and only on a contested turn: _decide
-            # zeroes it on a routine one once it has the position (anytime.bank_deep_after). The game charges the
-            # bot's clock while it waits on the human, so thinking until every lock-in drained the bank to the floor
-            # in every g16 audit game; a share of what is left never does.
+            # from when the production search finishes (Clock.deep_after), and only on a contested turn while above the
+            # floor: once the deep taper drops to or below the per-turn floor (floor_s, e.g. 12.75 s), bank mode never
+            # gives less than floor mode (the game tops a low bank up to turn_s every turn anyway), and production
+            # refinement never stops below floor_s.
             available = budget
             deep = anytime.bank_deep_s(bank, self.bank_reserve, self.bank_deep_turns, self.bank_deep_cap)
             clock.hard_at = clock.t0 + budget
@@ -869,10 +903,13 @@ class Session:
             clock.lock_cap = self.lock_cap
             clock.cap_at = clock.t0 + min(budget, self.think_cap)
             clock.deep_after = deep
+            if floor_s is not None and deep <= floor_s:
+                clock.deep_min_at = clock.t0 + floor_s
             if self.bank_refine_turns > 0:
-                # The production search's refinement stops at this turn's share too (bank_refine_s), playing its
-                # latest converged answer; its base double oracle keeps the whole budget.
-                clock.refine_at = clock.t0 + anytime.bank_refine_s(bank, self.bank_reserve, self.bank_refine_turns)
+                refine_s = anytime.bank_refine_s(bank, self.bank_reserve, self.bank_refine_turns)
+                if floor_s is not None:
+                    refine_s = max(refine_s, floor_s)
+                clock.refine_at = clock.t0 + min(budget, refine_s)
         else:
             # The time this answer has: one turn of the match's turn timer, or less if a bank has less left.
             available = min((t for t in (bank, g.turn_s) if t is not None), default=None)

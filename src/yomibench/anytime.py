@@ -159,6 +159,12 @@ BURST_ACTIONS = frozenset({"Burst", "DefensiveBurst"})
 # makes a turn answer unsolved. On a slow PC refinement alone took most of each turn and long games bled the bank to the
 # floor (g17 audit: 9-17 floor deadlines in each 100+ turn game); a share of what is left shrinks as the bank does.
 BANK_REFINE_TURNS = 40.0
+# Stage 2 (`widen`) bounds: cap off-support margin exploration per seat per round and bound Stage 2's own time
+# (at most WIDEN_CAP_S or WIDEN_SHARE of the remaining deep window); expiry continues to Stage 3 instead of
+# ending the ladder.
+WIDEN_MARGIN_K = 16
+WIDEN_CAP_S = 3.0
+WIDEN_SHARE = 0.25
 PATHS = ("full", "partial-full", "floor", "quick", "continue")  # what produced a timed answer (logged per turn)
 # Human play runs the quick-menu floor (module doc) while the bot's measured preview rate (previews per second of
 # search, value net included) is below this, and until it has a measurement: tens per second on a slow PC whose full
@@ -221,6 +227,9 @@ class Clock:
         # finishes: `run` then moves `cap_at` to at most that moment + deep_after (0: answer at once, a routine
         # turn). None (untimed, per-turn timed, floor turns): `cap_at` as set, unchanged.
         self.deep_after: float | None = None
+        # Optional monotonic floor for `start_deep()` (chess bank mode: never give less than the turn floor once
+        # the deep taper falls to or under it).
+        self.deep_min_at: float | None = None
         self.deep_from: float | None = None  # when that allowance started (monotonic): the production search's end
         self.deep_kind: str | None = None  # bank_deep_after's kind ("contested" | "routine"), for the log
         self.t0 = time.monotonic()
@@ -287,13 +296,30 @@ class Clock:
                 and time.monotonic() + self.step_s >= self.refine_at)
 
     def start_deep(self) -> None:
-        """The production search has finished: a bank turn's deeper stages may run `deep_after` more seconds from now,
-        never past `cap_at` as already set (the think cap, the budget). No-op without `deep_after`."""
+        """The production search has finished: a bank turn's deeper stages may run `deep_after` more seconds from now
+        (at least until `deep_min_at` when set), never past `cap_at` as already set (the think cap, the budget).
+        No-op without `deep_after`."""
         if self.deep_after is None or self.deep_from is not None:
             return
         self.deep_from = time.monotonic()
         at = self.deep_from + max(0.0, self.deep_after)
+        if self.deep_min_at is not None:
+            at = max(at, self.deep_min_at)
         self.cap_at = at if self.cap_at is None else min(self.cap_at, at)
+
+    def soft_remaining(self) -> float | None:
+        """Seconds left until the earliest active soft/hard time stop, or None when unbounded."""
+        bounds = [t for t in (self.cap_at, self.hard_at, self.lock_hard_at(), self.lock_converged_at())
+                  if t is not None]
+        if not bounds:
+            return None
+        return max(0.0, min(bounds) - time.monotonic())
+
+    def soft_reason(self) -> str:
+        """The stop label matching the tightest active time bound (for budget-skipped stages)."""
+        if self.hard_at is not None and (self.cap_at is None or self.hard_at <= self.cap_at):
+            return "deadline"
+        return "think-cap"
 
     def emergency(self) -> float | None:
         """When a production search that has solved nothing yet gives way to the quick search: the turn
@@ -598,15 +624,15 @@ def widened(bot: MatrixBot) -> MatrixBot:
     b = copy.copy(bot)
     b.refine_rounds = max(4, bot.refine_rounds)
     b.di_refine_moves = None
-    b.explore = FactorExplore(margin=0.02, random_k=0, all_prob=0.0)
+    b.explore = FactorExplore(margin=0.02, random_k=0, all_prob=0.0, margin_k=WIDEN_MARGIN_K)
     return b
 
 
 class Deepener:
     """The stages for one decision of `bot` (the production MatrixBot) as `seat` on `engine`."""
 
-    TWO_DECISION = ((3, 4, 2), (3, 8, 2), (4, 16, 3))  # (stage, K, re-solve rounds)
-    TWO_DECISION_POLICY = ((5, 32, 3),)  # wider depth-2 when quick_policy is on
+    TWO_DECISION = ((3, 4, 2), (3, 8, 2), (4, 12, 2), (4, 16, 3))  # (stage, K, re-solve rounds)
+    TWO_DECISION_POLICY = ((5, 24, 3), (5, 32, 3))  # wider depth-2 when quick_policy is on
     THREE_DECISION_POLICY = ((6, 4, 4, 2), (6, 8, 4, 2))  # (stage, root_k, child_k, rounds) when quick_policy is on
 
     def __init__(self, bot: MatrixBot, obs: Observation, seat: int, engine: Engine, clock: Clock,
@@ -622,6 +648,10 @@ class Deepener:
         self.unbranchable: set[tuple[int, int]] = set()
         self.unbranchable3: set[tuple[int, int]] = set()
         self.child_previews = 0
+        self._d2_s = 0.0  # measured wall seconds per completed depth-2 branch (for budget-skip prediction)
+        self._d2_n = 0
+        self._d3_s = 0.0  # measured wall seconds per completed depth-3 branch
+        self._d3_n = 0
         # The production search's best-so-far: its latest solved double-oracle round (MatrixBot.progress).
         self.partial: Answer | None = None
         self.partial_rounds = 0
@@ -757,7 +787,18 @@ class Deepener:
     def widen(self, _best: Answer | None) -> Answer | None:
         if self.bot.mode != "oracle":
             return None  # a full-table bot has nothing to refine
-        return self._search(widened(self.bot), 2, "widen", self.clock.check_soft, VALUE_CHUNK)
+        rem = self.clock.soft_remaining()
+        budget = WIDEN_CAP_S if rem is None else min(WIDEN_CAP_S, rem * WIDEN_SHARE)
+        if budget <= 0:
+            raise Stopped("widen-cap")
+        widen_at = time.monotonic() + budget
+
+        def check() -> None:
+            self.clock.check_soft()
+            if time.monotonic() >= widen_at:
+                raise Stopped("widen-cap")
+
+        return self._search(widened(self.bot), 2, "widen", check, VALUE_CHUNK)
 
     # --- stages 3 and 4: two-decision search on the stored answer ----------------------------
 
@@ -816,6 +857,14 @@ class Deepener:
             if handles:
                 self.engine.release(handles)
 
+    def _predict_skip(self, todo_count: int, avg_pair_s: float | None) -> None:
+        """Skip starting a deeper rung whose first round's predicted time exceeds the remaining allowance."""
+        if todo_count <= 0 or avg_pair_s is None or avg_pair_s <= 0:
+            return
+        rem = self.clock.soft_remaining()
+        if rem is not None and todo_count * avg_pair_s > rem:
+            raise Stopped("budget-skip")
+
     def two_decision(self, base: Answer | None, stage: int, k: int, rounds: int) -> Answer | None:
         if base is None:
             return None
@@ -831,10 +880,15 @@ class Deepener:
                             key=lambda t: (-t[0], t[1], t[2]))[:k]
             todo = [(lists[0][i].id, lists[1][j].id) for _, i, j in ranked]
             todo = [ids for ids in todo if ids not in self.depth2 and ids not in self.unbranchable]
+            if rnd == 0 and self._d2_n > 0:
+                self._predict_skip(len(todo), self._d2_s / self._d2_n)
             if not todo and result is not None:
                 break
             for ids in todo:
+                t0 = time.monotonic()
                 v = self.branch(ids, value, eng)
+                self._d2_s += time.monotonic() - t0
+                self._d2_n += 1
                 if v is None:
                     self.unbranchable.add(ids)
                     refused += 1
@@ -941,15 +995,22 @@ class Deepener:
         evaluate = self._leaf_values(base, value, eng)
         n0, n1 = len(lists[0]), len(lists[1])
         result, refused = None, 0
-        for _ in range(rounds):
+        for rnd in range(rounds):
             ranked = sorted(((row[i] * col[j], i, j) for i in range(n0) if row[i] > 0 for j in range(n1) if col[j] > 0),
                             key=lambda t: (-t[0], t[1], t[2]))[:k]
             todo = [(lists[0][i].id, lists[1][j].id) for _, i, j in ranked]
             todo = [ids for ids in todo if ids not in self.depth3 and ids not in self.unbranchable3]
+            if rnd == 0:
+                est = (self._d3_s / self._d3_n if self._d3_n > 0
+                       else (self._d2_s / self._d2_n) * (1 + child_k) if self._d2_n > 0 else None)
+                self._predict_skip(len(todo), est)
             if not todo and result is not None:
                 break
             for ids in todo:
+                t0 = time.monotonic()
                 v = self.branch_depth3(ids, child_k, value, eng)
+                self._d3_s += time.monotonic() - t0
+                self._d3_n += 1
                 if v is None:
                     self.unbranchable3.add(ids)
                     refused += 1
@@ -997,8 +1058,16 @@ def run(stages: list[Stage], clock: Clock) -> Outcome:
         try:
             ans = stage(best)
         except Stopped as e:  # how far the stage got before the stop: its work so far
-            trace.append({"stage": n, "ms": round((time.perf_counter() - t) * 1000, 1), "stopped": e.why,
-                          "work": dict(clock.work)})
+            ms = round((time.perf_counter() - t) * 1000, 1)
+            if e.why == "widen-cap":
+                # Stage 2 hit its own mini-budget: discard it and continue to Stage 3 (two-decision).
+                trace.append({"stage": n, "ms": ms, "stopped": e.why, "work": dict(clock.work)})
+                continue
+            if e.why == "budget-skip":
+                trace.append({"stage": n, "ms": ms, "skipped": "budget", "work": dict(clock.work)})
+                stopped = clock.soft_reason()
+                break
+            trace.append({"stage": n, "ms": ms, "stopped": e.why, "work": dict(clock.work)})
             stopped = e.why
             break
         ms = round((time.perf_counter() - t) * 1000, 1)
