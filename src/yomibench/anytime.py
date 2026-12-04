@@ -46,9 +46,11 @@ at its share of the bank (`bank_refine_s`, "refine-share"); neither rule ever cu
 stages' allowance is counted from when the production search FINISHES, not from the decision's open, so a long stage 1
 never eats it. A contested turn (both seats actionable, or a Burst on either seat's menu: `contested`) gets
 min(BANK_DEEP_CAP_S, (bank - reserve) / BANK_DEEP_TURNS) after stage 1 (840 s of room: 25 s; 240 s: 12 s; tapering
-linearly to 0 at the reserve). A routine turn (one-sided or DI-only, no Burst) gets 0: it answers as soon as stage 1
-is done, keeping the bank for contested turns. The bank budget's hard stop, the after-lock cap, the think cap and a
-lock-in still stop the deeper stages first.
+linearly to 0 at the reserve). Above the per-turn floor (`bank_deep_s > floor_s`), a routine turn (one-sided or
+DI-only, no Burst) gets 0 and answers as soon as stage 1 is done, keeping the bank for contested turns; once the taper
+falls to or under `floor_s`, `Clock.deep_min_at` holds the window at `t0 + floor_s` so bank mode never gives less than
+floor mode. The bank budget's hard stop, the after-lock cap, the think cap and a lock-in still stop the deeper stages
+first.
 
 **Think until I lock in** (on by default since private build v4: the bot uses the human's thinking time): the
 bot answers a decision with the deepest search it finished before it had to stop, at the latest THINK_CAP_S
@@ -62,15 +64,19 @@ in order; each one's answer replaces the stored one only when it completes and i
    being superseded) can cut it short; a lock-in never does, so the answer is never weaker than
    the plain bot's.
 2. `widen`: the same search with more factor refinement: DI neighbours for every support move (no
-   3-move cap), near-optimal off-support moves expanded too (within 0.02 of the value), 4
-   refinement rounds instead of 2. Its own candidate view; previews are shared with stage 1.
+   3-move cap), up to `WIDEN_MARGIN_K` (16) near-optimal off-support moves per seat per round
+   expanded too (within 0.02 of the value), 4 refinement rounds instead of 2, bounded by its own
+   mini-budget (`min(WIDEN_CAP_S, WIDEN_SHARE * remaining)`). Hitting `widen-cap` discards stage 2
+   and continues straight to stage 3. Its own candidate view; previews are shared with stage 1.
 3. `two-decision` on the top K support pairs of the stored answer by
    r[i]*c[j] (K = 4, then 8): each pair's previewed state is a live branch (the preview's handle),
    its next decision is solved by double oracle with the evaluator at the leaves (base candidate
    lists, no expand), and that subgame's value replaces the pair's payoff; then the first decision
    is re-solved, and pairs that newly join the top K are branched (at most 2 rounds). Exact: a
    child is the handle's `continue` with that pair, the same clone-and-step a preview is.
-4. `two-decision` with K = 16 and up to 3 re-solve rounds.
+4. `two-decision` with K = 12 (2 rounds), then K = 16 (3 rounds); with `quick_policy`, stage 5 adds
+   K = 24 and K = 32, and stage 6 runs `three-decision`. When measured per-pair time predicts a rung's
+   first round won't fit in the remaining window, `budget-skip` stops cleanly without burning the clock.
 
 The plan proposed the Batch's spare slots for the branches. Human play's sim is a Handler (it must
 follow the human's off-grid inputs with `step_raw`, which the Batch doesn't have), and the
@@ -183,8 +189,8 @@ TIMER_KEYS = ("timer_mode", "turn_time", "turn_min_length", "increment_starting_
 
 
 class Stopped(Exception):
-    """A stop check fired; `why` is "lock-in", "deadline", "lock-cap", "lock-converged", "refine-share", "superseded"
-    or "emergency"."""
+    """A stop check fired; `why` is "lock-in", "deadline", "lock-cap", "lock-converged", "refine-share",
+    "widen-cap", "budget-skip", "superseded" or "emergency"."""
 
     def __init__(self, why: str):
         super().__init__(why)
@@ -315,12 +321,6 @@ class Clock:
             return None
         return max(0.0, min(bounds) - time.monotonic())
 
-    def soft_reason(self) -> str:
-        """The stop label matching the tightest active time bound (for budget-skipped stages)."""
-        if self.hard_at is not None and (self.cap_at is None or self.hard_at <= self.cap_at):
-            return "deadline"
-        return "think-cap"
-
     def emergency(self) -> float | None:
         """When a production search that has solved nothing yet gives way to the quick search: the turn
         deadline's emergency point, else the after-lock cap's (its LOCK_CAP_S less the emergency margin)."""
@@ -419,8 +419,10 @@ def contested(obs: Observation) -> bool:
 
 def bank_deep_after(obs: Observation, bank_left: float, reserve_s: float = BANK_RESERVE_S,
                     turns: float = BANK_DEEP_TURNS, cap_s: float = BANK_DEEP_CAP_S) -> tuple[str, float]:
-    """A chess bank turn's deeper-stage plan as (kind, seconds after the production search finishes): ("contested",
-    bank_deep_s(...)) or ("routine", 0.0), which answers as soon as stage 1 is done (`contested`)."""
+    """A chess bank turn's raw deeper-stage taper as (kind, seconds after the production search finishes):
+    ("contested", bank_deep_s(...)) or ("routine", 0.0). Above the per-turn floor, a routine turn answers as soon
+    as stage 1 is done (`contested`); at or below the floor, `Session._on_decision` sets `Clock.deep_min_at` so
+    bank mode never gives less than floor mode."""
     if contested(obs):
         return "contested", bank_deep_s(bank_left, reserve_s, turns, cap_s)
     return "routine", 0.0
@@ -1034,7 +1036,7 @@ Stage = tuple[int, Callable[[Answer | None], "Answer | None"], bool]  # (number,
 @dataclass
 class Outcome:
     best: Answer | None              # the answer to play (None: nothing finished: P2 holds with Continue)
-    stopped: str                     # a Stopped `why`, "think-cap" or "done"
+    stopped: str                     # a Stopped `why` (including "budget-skip"), "think-cap" or "done"
     trace: list[dict[str, Any]]      # per stage tried: stage, name, ms, and how it ended
     production: Answer | None        # the production search's answer, if it finished
     path: str = "full"               # one of PATHS: what produced `best`
@@ -1065,7 +1067,7 @@ def run(stages: list[Stage], clock: Clock) -> Outcome:
                 continue
             if e.why == "budget-skip":
                 trace.append({"stage": n, "ms": ms, "skipped": "budget", "work": dict(clock.work)})
-                stopped = clock.soft_reason()
+                stopped = "budget-skip"
                 break
             trace.append({"stage": n, "ms": ms, "stopped": e.why, "work": dict(clock.work)})
             stopped = e.why

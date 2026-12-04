@@ -398,29 +398,48 @@ def burst_mass(strategy: list[float], actions: list[str] | None) -> float:
     return sum(p for p, a in zip(strategy, actions) if p > 0 and a in BURST_ACTIONS)
 
 
-MIXED_ACTION_FLOOR = 0.02  # minimum base-action mass in "mixed" play (drops unprotected solver dust)
+MIXED_ACTION_FLOOR = 0.02  # minimum base-action share in "mixed" play (drops unprotected solver dust)
+MIXED_MAX_DROP = 0.10      # cap total mass dropped by MIXED_ACTION_FLOOR (drops smallest dust groups first)
 
 
 def floor_mixed_strategy(strategy: list[float], actions: list[str] | None,
-                         floor: float = MIXED_ACTION_FLOOR) -> list[float]:
-    """For "mixed" play: sum weight by base action name, drop groups below `floor` (unprotected solver
-    dust), always keeping the largest group and exempting defensive Burst (BURST_ACTIONS), then
-    renormalize the kept entries while preserving relative weights across each action's variants."""
+                         floor: float = MIXED_ACTION_FLOOR,
+                         max_drop: float = MIXED_MAX_DROP) -> list[float]:
+    """For "mixed" play: sum positive weight by base action name, drop groups below `floor` of the total
+    (unprotected solver dust) up to `max_drop` total share (smallest groups first), always keeping the
+    largest group and exempting defensive Burst (BURST_ACTIONS), then renormalize the kept entries while
+    preserving relative weights across each action's variants. Returns `strategy` unchanged when nothing
+    is dropped."""
     if not actions or floor <= 0 or not strategy:
         return strategy
     groups: dict[str, float] = {}
     first_idx: dict[str, int] = {}
+    total_all = 0.0
     for k, (p, a) in enumerate(zip(strategy, actions)):
         if p > 0:
             groups[a] = groups.get(a, 0.0) + p
             first_idx.setdefault(a, k)
-    if not groups:
+            total_all += p
+    if not groups or total_all <= 0:
         return strategy
     top = max(groups, key=lambda a: (groups[a], -first_idx[a]))
-    keep = {a for a, w in groups.items() if w >= floor or a == top or a in BURST_ACTIONS}
-    if len(keep) == len(groups):
+    thresh = floor * total_all - 1e-12
+    droppable = sorted(
+        ((w, -first_idx[a], a) for a, w in groups.items()
+         if w < thresh and a != top and a not in BURST_ACTIONS),
+    )
+    if not droppable:
         return strategy
-    kept = [p if (p > 0 and a in keep) else 0.0 for p, a in zip(strategy, actions)]
+    drop: set[str] = set()
+    dropped = 0.0
+    drop_cap = max_drop * total_all + 1e-12
+    for w, _, a in droppable:
+        if dropped + w <= drop_cap:
+            drop.add(a)
+            dropped += w
+    if not drop:
+        return strategy
+    kept = [p if (p > 0 and a not in drop) else 0.0 for p, a in zip(strategy, actions)]
     total = sum(kept)
     if total <= 0:
         return strategy
@@ -466,6 +485,10 @@ def _matrix_info(strategy: list[float], value: float, lst: list[Any], n_base: in
                             "value": _round(value), "pick": lst[i].record(), "pick_index": i,
                             "pick_style": style, "pick_p_raw": _round(strategy[i]),
                             "pick_p": _round(floored[i])}
+    if floored is not strategy:
+        dropped = sum(p for p, fp in zip(strategy, floored) if p > 0 and fp == 0)
+        if dropped > 0:
+            info["pick_dropped_mass"] = _round(dropped)
     if style == "strongest" and burst_mass(strategy, actions) > 0:
         info["pick_rule"] = "burst-mixed"  # Burst against the rest drawn from the equilibrium (pick_index)
     if oracle is not None:
@@ -940,6 +963,8 @@ class Session:
                                 "bank_left_s": None if plan is None else round(bank, 3),
                                 "budget_s": None if budget is None else round(budget, 3), "mode": plan,
                                 "deep_s": None if clock.deep_after is None else round(clock.deep_after, 3),
+                                "deep_min_s": None if clock.deep_min_at is None
+                                else round(clock.deep_min_at - clock.t0, 3),
                                 "deep_kind": clock.deep_kind,
                                 "deep_from_s": None if clock.deep_from is None
                                 else round(clock.deep_from - clock.t0, 3)}
