@@ -3,6 +3,9 @@
 Play an offline singleplayer match against **HustleBot** inside your own Steam copy of *Your Only Move Is HUSTLE*
 (version 1.10.0) on **Windows** or **Linux / Steam Deck**.
 
+> **Coming to Steam Workshop.** The mod's MIT-licensed GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/);
+> the complete packaged mod (with its bundled offline engine) will be published on the Steam Workshop.
+
 ## How to play
 
 1. **Install the HustleBot mod** from the Steam Workshop (or place the packaged `HustleBot.zip` in the game's `mods/`

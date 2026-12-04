@@ -32,7 +32,7 @@ const RANKED = {
 }
 const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
-const ENGINE_DEV = false  # packager --dev sets this true in dev test builds only; never in releases
+const ENGINE_DEV = false  # dev test builds only; never true in releases
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 const BOT_STYLE = preload("res://HustleBot/BotStyle.gd")
@@ -240,6 +240,7 @@ func _menu_frame(main):
 			ENGINE_HOST_SCRIPT.STATE_FAILED:
 				if can_play:
 					et = "Restarting HustleBot's engine..."
+					engine_host.ensure_started()
 				else:
 					et = "Engine unavailable: " + engine_host.public_reason()
 			ENGINE_HOST_SCRIPT.STATE_OFF:

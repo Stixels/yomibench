@@ -33,9 +33,8 @@ stay installed: HustleBot still plays a base-character match. It won't play as o
 (a mod that may change the base characters). Your move: HustleBot only learns THAT you locked in; your move itself is
 used only after the turn plays out, never for its own choice.
 
-It plays only through the game's own action panel, with the same moves a person could pick. If it has no answer
-after 30 s it plays Continue; if the engine stops with an error it gives its seat back to you. No script of the game
-is replaced or extended.
+It plays only through the game's own action panel, with the same moves a person could pick. If the engine stops
+responding or hits an error, HustleBot hands its seat back to you. No script of the game is replaced or extended.
 
 Its engine (Windows and Linux / Steam Deck): HustleBot thinks with a compiled engine bundled in the Workshop package
 (engine/, see NOTICE-engine.txt). It starts in the background when you open HustleBot's panel, in about 0.2 s, with no
@@ -54,5 +53,5 @@ A fan mod. Not made or endorsed by Ivy Sly. Your Only Move Is HUSTLE and all of 
 of them are in this mod.
 
 Made by Stixels for the YomiBench project (https://stixels.github.io/yomibench/). HustleBot's GDScript front-end is
-MIT licensed: see LICENSE-HustleBot.txt. The compiled engine (engine/) is not: see NOTICE-engine.txt; the third-party
-components inside it are listed with their licences in THIRD-PARTY-LICENSES.txt.
+MIT licensed: see LICENSE-HustleBot.txt. The compiled engine (engine/) is not: see NOTICE-engine.txt; in the packaged
+mod, the third-party components inside it are listed with their licences in THIRD-PARTY-LICENSES.txt.

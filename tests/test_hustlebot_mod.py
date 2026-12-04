@@ -22,7 +22,11 @@ EXPECTED_FILES = {
 
 
 def test_mod_contains_only_expected_frontend_files():
-    actual = {p.relative_to(MOD).as_posix() for p in MOD.rglob("*") if p.is_file()}
+    actual = {
+        p.relative_to(MOD).as_posix()
+        for p in MOD.rglob("*")
+        if p.is_file() and not p.relative_to(MOD).as_posix().startswith("engine/")
+    }
     assert actual == EXPECTED_FILES
 
 

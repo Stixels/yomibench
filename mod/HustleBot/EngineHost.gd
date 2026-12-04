@@ -109,7 +109,7 @@ func is_ready():
 func can_start():
 	if state != STATE_FAILED:
 		return true
-	return fail_code == FAIL_CRASHED and restarts_left > 0
+	return fail_code == FAIL_CRASHED and restarts_left > 0 and retire_ok
 
 
 func _platform():
@@ -192,6 +192,10 @@ func _start_prep(spawn):
 	if prep_thread.start(self, "_prepare", _entry()) != OK:
 		prep_thread = null
 		_fail("couldn't start the setup thread", FAIL_SETUP)
+
+
+func reset_after_timeout(why):
+	_fail(why, FAIL_CRASHED)
 
 
 func _fail(why, code = FAIL_CRASHED):

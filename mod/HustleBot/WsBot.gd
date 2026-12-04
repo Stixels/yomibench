@@ -579,6 +579,12 @@ func _engine_frame():
 	if not engine_mode:
 		return
 	if engine == null or engine.state == "failed":
+		if engine != null and engine.can_start() and engine_match == EMATCH_NONE:
+			engine.ensure_started()
+			var open_wait_s = (OS.get_ticks_usec() - decision_usec) / 1e6
+			if decision_tick == game.current_tick and open_wait_s > ENGINE_START_WAIT_S:
+				_engine_lost("it took too long to restart")
+			return
 		_engine_lost(engine.reason if engine != null and engine.reason != "" else "the engine stopped")
 		return
 	if engine.state == "off":
@@ -594,7 +600,7 @@ func _engine_frame():
 	var open_s = (OS.get_ticks_usec() - decision_usec) / 1e6
 	if not engine.is_ready():
 		if owe and decision_tick == game.current_tick and open_s > ENGINE_START_WAIT_S:
-			_engine_lost("it took too long to start")
+			_engine_lost("it took too long to start", true)
 		return
 	if engine_match == EMATCH_NONE:
 		var md = game.match_data
@@ -620,11 +626,11 @@ func _engine_frame():
 		return
 	if engine_match != EMATCH_OK:
 		if (OS.get_ticks_usec() - engine_match_usec) / 1e6 > ENGINE_MATCH_S:
-			_engine_lost("no answer to the match start")
+			_engine_lost("no answer to the match start", true)
 		return
 	if engine_wait:
 		if (OS.get_ticks_usec() - engine_sent_usec) / 1e6 > engine_cap_s + ENGINE_GRACE_S:
-			_engine_lost("it didn't answer in time")
+			_engine_lost("it didn't answer in time", true)
 		return
 	if not owe or decision_tick != game.current_tick or engine_sent_tick == decision_tick:
 		return
@@ -660,6 +666,9 @@ func _engine_frame():
 
 func _on_engine_match(r):
 	if not engine_mode or phase != PHASE_PLAYING or engine_match != EMATCH_SENT:
+		return
+	if r.get("type") == "error":
+		_engine_lost("error: %s" % str(r.get("message", "")))
 		return
 	if r.get("type") == "match_started" and typeof(r.get("ok")) == TYPE_BOOL and not r.ok:
 		_engine_lost("it refused the match: %s" % str(r.get("message", r.get("refused", ""))))
@@ -745,7 +754,7 @@ func _on_engine_ignored(_r):
 
 
 # On any engine error, timeout, or desync: restore panels, stop the bot's clock, and hand the seat back.
-func _engine_lost(why):
+func _engine_lost(why, retire_engine = false):
 	if not engine_mode or not is_inside_tree() or get_tree() == null:
 		return
 	engine_stats.fallback_turn = turn
@@ -754,6 +763,8 @@ func _engine_lost(why):
 	# Keep engine_mode true until _end() runs so _end() sends an abort if the engine is still connected.
 	_end("engine stopped: " + why)
 	engine_mode = false
+	if retire_engine and engine != null and engine.state != "failed":
+		engine.reset_after_timeout(why)
 
 
 func _integral(v):
@@ -880,6 +891,8 @@ func _on_clock_timeout(id):
 		_timed_out(id)
 		return
 	_timed_out(id)
+	if not single_clock:
+		return
 	t.wait_time = ui.MIN_TURN_TIME
 	t.start()
 	t.paused = true
