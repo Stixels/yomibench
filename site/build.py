@@ -195,7 +195,7 @@ WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behin
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
     "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
-    "04061baae07d": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (repinned to full search, value net only, before its first rated game)
+    "04061baae07d": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (full search, before its first rated game)
 }
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
@@ -1044,8 +1044,8 @@ def era_format(aspec: dict, house_names: list[str]) -> str:
     start = ERA_STARTS.get(spec_hash(aspec))
     why = (f'<p class="keynote"><b>Train the policy net as carefully as the value net.</b> A move it leaves out of the '
            f'top {k} is never played.</p>') if k else \
-          '<p class="keynote"><b>One value net, full search.</b> Every bot runs the same full search; your rating ' \
-          'measures how well your value net judges positions.</p>'
+          '<p class="keynote"><b>Every bot runs the same full search.</b> Your rating measures how well your value ' \
+          'net judges positions.</p>'
     bot_line = (f'one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
                 f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3.'
                 if k else
@@ -1129,8 +1129,7 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
                'under your name: that\'s how an entry is filed.</p>')
         + step(2, "Add your value net",
                '<label class="drop" data-drop><input type="file" accept=".npz" data-files>'
-               '<b>Drop your value net here</b><span>one value.npz file (or a packed bot.npz &mdash; its value net '
-               'will be extracted); click to choose</span></label>'
+               '<b>Drop your value net here</b><span>one value.npz file; click to choose</span></label>'
                '<ul class="slots"><li data-slot="value"><b>Value net</b><span>scores a position</span>'
                '<em data-state>not added</em></li></ul>')
         + step(3, "Name it",

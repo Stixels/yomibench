@@ -37,9 +37,8 @@ little exploration keeps rare moves in the data.
 
 ## 5. Training
 
-The value net trains on those records to predict the final result from each position — that value net is all an Arena
-entry needs. A held-out slice of games, fixed once, measures it honestly. Averaging the weights of the last few
-checkpoints gives a steadier net.
+The value net trains on those records to predict the final result from each position. A held-out slice of games, fixed
+once, measures it honestly. Averaging the weights of the last few checkpoints gives a steadier net.
 
 ## 6. Gating
 

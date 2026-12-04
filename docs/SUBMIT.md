@@ -12,8 +12,7 @@ per move, so a rating measures how well your net judges positions.
 1. Open the site's **Submit** page and **sign in with Hugging Face** (a free account is enough). The page asks only to
    open pull requests under your name.
 2. **Drop in your value net (`value.npz`).** The page reads the metadata in your browser and says right away if
-   something is off (a file that isn't a value net, an old features version). If you already packed a two-net `bot.npz`
-   from an earlier spec, dropping it extracts its value net automatically.
+   something is off (a file that isn't a value net, an old features version).
 3. **Name your bot** and add notes if you like (shown on its page, up to 500 characters).
 4. **Submit.** The page opens a pull request with your value net on the
    [yomibench/arena-submissions](https://huggingface.co/datasets/yomibench/arena-submissions) dataset under your account.
@@ -58,9 +57,8 @@ another trainer must match it exactly, and can't be converted after the fact.
   position from both seats' views and takes half the difference, so train for "who wins from this seat's view", in
   [-1, 1].
 - **Search (`full`):** in Era 2 (`candidate set 7` with `switch_sets` enabled, rules hash `d1bd8211465b`, `full`
-  search), every entry plays the full double-oracle search with factor refinement, top-2 fine DI, the L1 toggle
-  verification pass and coarse-to-fine XY aim refinement — no policy shortlist and no policy net needed. Play your
-  value net under the Arena's exact settings at home with
+  search), every entry plays the full double-oracle search with factor refinement, fine DI, toggle verification and aim
+  refinement, scored by its value net. Play your value net under the Arena's exact settings at home with
   `tools/arena_match.py --bot value-2.npz --vs value-1.npz` ([Training](TRAINING.md)).
 - **Characters (uniform 5-character play):** the Arena plays all five characters (`Cowboy`, `Ninja`, `Wizard`, `Mutant`,
   `Robot`) with **equal pairs per pairing** across all 25 character matchups (seat-swapped) for a uniform comparison. A

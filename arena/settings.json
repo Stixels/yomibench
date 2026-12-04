@@ -1,7 +1,7 @@
 {
  "format": 1,
  "division": "ranked",
- "status": "Era 2 submissions open (candidate set 7, full search, value net only, uniform 5-character play).",
+ "status": "Era 2 submissions open (candidate set 7, full search, uniform 5-character play).",
  "match_settings": "ranked",
  "candidate_set": 7,
  "candidate_rules": "d1bd8211465b (candidate set 7 with switch_sets enabled)",

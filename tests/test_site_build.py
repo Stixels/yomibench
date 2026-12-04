@@ -321,7 +321,7 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     assert "bots/${name}/value.npz" in page and "Full search" in page
     assert "@@" not in page and 'href="../enter/training/"' in page
     enter = read(out, "/enter/")
-    assert "Full search" in enter and "One value net, full search." in enter and "Train a policy net" not in enter
+    assert "Full search" in enter and "Every bot runs the same full search." in enter and "Train a policy net" not in enter
 
 
 def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):

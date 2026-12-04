@@ -1,7 +1,7 @@
 {
  "format": 1,
  "evaluation": "2.1.0",
- "notes": "The Arena's Era 2 rating spec, evaluation 2.1.0 (git tag arena-2.1.0; candidate set 7, full search, value net only, uniform 5-character play). arena_run.py refuses to play on any mismatch; a change starts a new rating era.",
+ "notes": "The Arena's Era 2 rating spec, evaluation 2.1.0 (git tag arena-2.1.0; candidate set 7, full search, uniform 5-character play). arena_run.py refuses to play on any mismatch; a change starts a new rating era.",
  "game": {
   "version": "1.10.0",
   "steam_build_id": "23959498",
