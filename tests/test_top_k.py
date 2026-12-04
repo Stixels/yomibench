@@ -26,12 +26,8 @@ def toy_bot(tmp_path_factory):
     return botfile.pack(value, policy, root / "toy-bot.npz"), value, policy
 
 
-def test_the_arena_spec_names_a_search_make_bot_builds(toy_bot):
-    import json
-    from pathlib import Path
-
-    spec = json.loads((Path(__file__).resolve().parents[1] / "arena" / "spec.json").read_text(encoding="utf-8"))
-    bot = make_bot(f"{spec['search']}:{toy_bot[0]}")  # exactly how the Arena's runner builds an entry
+def test_top_12_builds_a_matrix_do_bot(toy_bot):
+    bot = make_bot(f"top-12:{toy_bot[0]}")
     assert isinstance(bot, MatrixBot) and bot.mode == "oracle"
 
 

@@ -578,7 +578,16 @@ def _ask(obs: Observation, engine: Engine, specs: list[tuple[tuple, dict[str, An
     return answers
 
 
-def _resolve(obs: Observation, engine: Engine, key: tuple, have: dict[str, list[int]]) -> Candidate | None:
+def _holds(listed: list[Candidate], c: Candidate) -> bool:
+    """Whether `listed` already holds candidate `c` itself: the same id and the same record (action,
+    data, extra, base, values, factors). A set-5 repeat built for another view (`_built`) shares the
+    listed repeat's id and content but not its base and values, so it is not the same candidate."""
+    rec = c.record()
+    return any(x is c or (x.id == c.id and x.record() == rec) for x in listed)
+
+
+def _resolve(obs: Observation, engine: Engine, key: tuple, have: dict[str, list[int]],
+             listed: list[Candidate] | None = None) -> Candidate | None:
     """What spec `key` adds to a view whose list for its seat holds `have` (content -> ids): as the
     engine would answer a bot alone with that list. That is the candidate the spec builds, unless
     it can't be built, or it is one the engine refuses as a repeat and the view already holds the
@@ -605,6 +614,8 @@ def _resolve(obs: Observation, engine: Engine, key: tuple, have: dict[str, list[
     repeats = have.get(_content(c))
     if not repeats:
         return c
+    if listed is not None and c.id in repeats and _holds(listed, c):
+        return None  # this very candidate is already listed (another view built it): never append it twice
     if dedupes.get(key) is None:
         if min(repeats) < c.id:  # the engine built it while the repeat was listed: never refused
             dedupes[key] = False
@@ -850,6 +861,22 @@ def preview_states(obs: Observation, engine: Engine, pairs: list[tuple[int, int]
     return [previewed[p] for p in pairs]
 
 
+def preview_values(
+    obs: Observation,
+    engine: Engine,
+    pairs: list[tuple[int, int]],
+    value: Any,
+    seat: int = 0,
+    view: Any = None,
+) -> list[float]:
+    """Score `(i, j)` candidate-index pairs for `seat` with `value`."""
+    if not pairs:
+        return []
+    states = preview_states(obs, engine, pairs, view)
+    batch = getattr(value, "batch", None)
+    return list(map(float, batch(states, seat))) if batch else [value(st, seat) for st in states]
+
+
 def _payoff_matrix(
     obs: Observation,
     seat: int,
@@ -865,7 +892,40 @@ def _payoff_matrix(
     return [[vals[i * n1 + j] for i in range(n0)] for j in range(n1)]
 
 
-TOP_K = re.compile(r"top-(\d+)")  # the Arena's search (arena/spec.json "search": "top-12"), see _top_k_bot
+TOP_K = re.compile(r"top-(\d+)")  # policy-shortlist search (`top-12:BOT.npz`), see _top_k_bot
+
+# The Arena's fixed full search (`full:VALUE.npz`): double oracle + factor refinement + top-2 fine DI +
+# the L1 toggle reach pass + coarse-to-fine XY aim refinement, with deterministic preview caps.
+FULL_DI_FINE_MOVES = 2
+FULL_TOGGLE_PASS: dict[str, Any] = {
+    "k": 20, "margin": 0.008, "support_children": False,
+    "rank_toggled": True, "support_roots": True, "recheck": True,
+    "best_root": True, "cut_turns": True, "hitstun_di": True,
+    "partial_fallback": True, "max_previews": 1500,
+    "xy_refine": {
+        "k": 4, "beam": 2, "steps": 3, "margin": 0.008,
+        "max_previews": 600, "distinct_moves": True,
+        "reuse_known": True, "resolve_budget": 4500,
+    },
+}
+
+
+def _full_bot(path: str) -> "MatrixBot":
+    """`full:VALUE.npz`: the Arena's fixed full search over a single value net. Double-oracle search with factor
+    refinement, top-2 fine DI, the L1 toggle verification pass and coarse-to-fine XY aim refinement, all with fixed
+    deterministic preview budgets."""
+    from pathlib import Path
+
+    from yomibench import toggle_pass
+    from yomibench.valuenet import ValueNet
+
+    net = ValueNet.load(path)
+    bot = MatrixBot(value=net, search="oracle")
+    bot.di_fine_moves = FULL_DI_FINE_MOVES
+    cfg = toggle_pass.make(toggle_pass.parse_settings(FULL_TOGGLE_PASS))
+    out = toggle_pass.ToggleMatrixBot.wrap(bot, cfg)
+    out.name = f"full:{net.meta.get('name', Path(path).stem)}"
+    return out
 
 
 def _top_k_bot(k: int, path: str) -> "MatrixBot":
@@ -910,8 +970,9 @@ def make_bot(spec: str) -> Bot:
     A `@di_fine_moves=K` suffix (matrix bots) asks candidate set 7's `di_fine_all` children only for each seat's K
     most likely support candidates (`MatrixBot.di_fine_moves`; default: every support candidate).
     `policy:POLICY.npz` is the no-search bot (`PolicyBot`), sampling the policy net's softmax;
-    `@temp=T` sets its temperature, and `@N` works as above. `top-K:BOT.npz` is the Arena's search over a bot file
-    (`_top_k_bot`); it takes `@N` too."""
+    `@temp=T` sets its temperature, and `@N` works as above. `full:VALUE.npz` is the Arena's fixed
+    full search over a value net (`_full_bot`), and `top-K:BOT.npz` is policy-shortlist search over a
+    bot file (`_top_k_bot`); both take `@N` too."""
     if spec.startswith("policy:"):
         return _policy_bot(spec[len("policy:"):])
     spec, sep, rest = spec.partition("@")
@@ -950,9 +1011,13 @@ def make_bot(spec: str) -> Bot:
             cset = opt
     name, _, model = spec.partition(":")
     top = TOP_K.fullmatch(name)
-    if top and (cheap or prune or forward or fine_di is not None):
+    if (top or name == "full") and (cheap or prune or forward or fine_di is not None):
         raise ValueError(f"{name} is the Arena's fixed search; it takes no search options: {spec!r}")
-    if top:
+    if name == "full":
+        if not model:
+            raise ValueError("full needs a value net: full:VALUE.npz")
+        bot = _full_bot(model)
+    elif top:
         if not model:
             raise ValueError(f"{name} needs a bot file: {name}:BOT.npz")
         bot = _top_k_bot(int(top.group(1)), model)

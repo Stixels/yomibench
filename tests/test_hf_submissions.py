@@ -7,7 +7,7 @@ spec = importlib.util.spec_from_file_location("hf_submissions",
 hs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hs)
 
-BASE = {".gitattributes": ("a", 10), "bots/old-bot/bot.npz": ("b", 100), "bots/old-bot/bundle.json": ("c", 100)}
+BASE = {".gitattributes": ("a", 10), "bots/old-bot/value.npz": ("b", 100), "bots/old-bot/bundle.json": ("c", 100)}
 
 
 def entry(*files, sizes=None):
@@ -17,24 +17,24 @@ def entry(*files, sizes=None):
     return hs.entry_folder(*hs.changes(BASE, head), entered={"old-bot"})
 
 
-def test_an_entry_only_adds_one_bot_folder_with_both_nets():
-    assert entry("bots/my-bot/bot.npz") == ("my-bot", [])
-    assert entry("bots/my-bot/bot.npz", "bots/my-bot/entry.json") == ("my-bot", [])
-    assert entry("bots/my-bot/entry.json")[1] == ["the submission needs bot.npz"]
-    assert entry("bots/my-bot/bot.npz", "README.md")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
-    assert entry("bots/my-bot/bot.npz", "bots/README")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
-    assert entry("bots/a/bot.npz", "bots/b/bot.npz")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
-    assert any("may hold only" in b for b in entry("bots/my-bot/bot.npz", "bots/my-bot/value.npz")[1])
+def test_an_entry_only_adds_one_bot_folder_with_value_net():
+    assert entry("bots/my-bot/value.npz") == ("my-bot", [])
+    assert entry("bots/my-bot/value.npz", "bots/my-bot/entry.json") == ("my-bot", [])
+    assert entry("bots/my-bot/entry.json")[1] == ["the submission needs value.npz"]
+    assert entry("bots/my-bot/value.npz", "README.md")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
+    assert entry("bots/my-bot/value.npz", "bots/README")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
+    assert entry("bots/a/value.npz", "bots/b/value.npz")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
+    assert any("may hold only" in b for b in entry("bots/my-bot/value.npz", "bots/my-bot/policy.npz")[1])
     assert any("already entered" in b for b in entry("bots/old-bot/entry.json")[1])
-    assert any("name:" in b for b in entry("bots/My_Bot!/bot.npz")[1])
-    assert any("name:" in b for b in entry("bots/my-bot\n/bot.npz")[1])
-    assert any("reserved" in b for b in entry("bots/nul/bot.npz")[1])
-    big = entry("bots/my-bot/bot.npz", sizes={"bots/my-bot/bot.npz": 30 << 20})[1]
+    assert any("name:" in b for b in entry("bots/My_Bot!/value.npz")[1])
+    assert any("name:" in b for b in entry("bots/my-bot\n/value.npz")[1])
+    assert any("reserved" in b for b in entry("bots/nul/value.npz")[1])
+    big = entry("bots/my-bot/value.npz", sizes={"bots/my-bot/value.npz": 30 << 20})[1]
     assert any("the limit is" in b for b in big)
 
 
 def test_an_entry_never_changes_or_deletes_what_is_there():
-    head = {**BASE, "bots/old-bot/bot.npz": ("changed", 100), "bots/new/bot.npz": ("x", 1)}
+    head = {**BASE, "bots/old-bot/value.npz": ("changed", 100), "bots/new/value.npz": ("x", 1)}
     name, bad = hs.entry_folder(*hs.changes(BASE, head), entered={"old-bot"})
     assert name is None and "changes or deletes" in bad[0]
     head = {k: v for k, v in BASE.items() if k != ".gitattributes"}
@@ -128,7 +128,7 @@ def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tm
             if revision == "base0" or (revision == "main" and not self.merged):
                 return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10)]
             return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10),
-                    SimpleNamespace(path="bots/my-bot/bot.npz", blob_id="b1", size=100)]
+                    SimpleNamespace(path="bots/my-bot/value.npz", blob_id="b1", size=100)]
 
         def merge_pull_request(self, repo, num, repo_type):
             self.merged = True
@@ -142,14 +142,14 @@ def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tm
 
     import sys
 
-    dummy_bot = tmp_path / "bot.npz"
-    dummy_bot.write_bytes(b"x")
+    dummy_val = tmp_path / "value.npz"
+    dummy_val.write_bytes(b"x")
     fake_hf = SimpleNamespace(
         CommitOperationAdd=lambda path, data: (path, data),
-        hf_hub_download=lambda *a, **kw: str(dummy_bot),
+        hf_hub_download=lambda *a, **kw: str(dummy_val),
     )
     monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
-    monkeypatch.setattr(hs.vs, "validate_bot", lambda *a, **kw: ([], {"name": "my-bot", "digest": "a" * 64}))
+    monkeypatch.setattr(hs.vs, "validate_value", lambda *a, **kw: ([], {"name": "my-bot", "digest": "a" * 64}))
 
     # Moving head aborts without merging or commenting.
     res = hs.check_one(FakeApi(moving=True), "r", 1, "me", {"0" * 64})
@@ -167,7 +167,7 @@ def test_check_one_aborts_if_head_moves_and_comments_after_merge(monkeypatch, tm
         def list_repo_tree(self, repo, repo_type, revision, recursive=True):
             if revision == "main" and self.merged:
                 return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10),
-                        SimpleNamespace(path="bots/my-bot/bot.npz", blob_id="SWAPPED", size=100)]
+                        SimpleNamespace(path="bots/my-bot/value.npz", blob_id="SWAPPED", size=100)]
             return super().list_repo_tree(repo, repo_type, revision, recursive)
 
     events.clear()

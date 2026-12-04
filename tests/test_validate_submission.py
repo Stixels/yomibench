@@ -75,10 +75,12 @@ def test_a_real_bundle_validates_and_mismatches_are_refused(nets, tmp_path):  # 
     assert any("isn't the bundle's" in b for b in bad)
     bad, _ = vs.validate({**entry, "bundle_sha256": "1" * 64}, zip_)
     assert any("doesn't match" in b for b in bad)
-    # the Arena's search needs both nets
+    # under full search, a value-only bundle passes; need_policy=True still requires policy.npz
     vonly = tmp_path / "v.zip"
     ladder.pack("ours-v1", "Someone", value, None, vonly)
     bad, _ = vs.validate({**entry, "bundle_sha256": sha(vonly)}, vonly)
+    assert bad == []
+    bad, _ = vs.validate({**entry, "bundle_sha256": sha(vonly)}, vonly, need_policy=True)
     assert bad == ["the Arena's search needs a policy net (policy.npz) too"]
     ponly = tmp_path / "p.zip"
     ladder.pack("ours-v1", "Someone", None, policy, ponly)
@@ -171,6 +173,27 @@ def test_the_submit_pages_two_nets_are_packed_owned_by_the_submitter_and_need_bo
     assert any("HustleBot's weights" in b and "policy.npz" in b for b in bad)
 
 
+def test_the_submit_pages_value_net_is_checked_and_owned_by_the_submitter(nets, tmp_path):  # noqa: F811
+    from yomibench import botfile
+
+    value, policy = nets
+    bad, manifest = vs.validate_value("ours-v1", "some_hf.user", value, "notes")
+    assert bad == [] and manifest["name"] == "ours-v1" and manifest["owner"] == "some_hf.user"
+    assert set(manifest["files"]) == {"value.npz"}
+    assert vs.main(["--value", str(value), "--name", "ours-v1"]) == 0
+    assert vs.validate_value("ours-v1", "x", policy)[0] == ["the value net file isn't a value net (it's a policy net)"]
+    packed = botfile.pack(value, policy, tmp_path / "packed.npz")
+    assert any("two-net bot file" in b for b in vs.validate_value("ours-v1", "x", packed)[0])
+    assert any("reserved" in b for b in vs.validate_value("gen-20", "x", value)[0])
+    assert any("already entered" in b for b in vs.validate_value("ours-v1", "x", value,
+                                                                 entered=[{"name": "ours-v1"}])[0])
+    assert vs.validate_value("ours-v1", "x", value, "n" * 501)[0] == ["notes: text, at most 500 characters"]
+    house = tmp_path / "house-hashes.json"
+    house.write_text(json.dumps({"hashes": [vs.array_hash(value)]}))
+    bad, _ = vs.validate_value("ours-v1", "x", value, house=vs.load_house_hashes(house))
+    assert any("HustleBot's weights" in b and "value.npz" in b for b in bad)
+
+
 def test_a_bot_file_holds_both_nets_and_splits_back_to_the_same_arrays(nets, tmp_path):  # noqa: F811
     import numpy as np
 
@@ -183,10 +206,12 @@ def test_a_bot_file_holds_both_nets_and_splits_back_to_the_same_arrays(nets, tmp
     for k, src in (("value", value), ("policy", policy)):
         with np.load(parts[k], allow_pickle=False) as a, np.load(src, allow_pickle=False) as b:
             assert sorted(a.files) == sorted(b.files) and all(np.array_equal(a[x], b[x]) for x in b.files)
+    # under full search, --bot accepts both a standalone value.npz and a packed bot.npz (extracting its value net)
     bad, manifest = vs.validate_bot("ours-v1", "someone", bot, "notes")
-    assert bad == [] and manifest["owner"] == "someone" and set(manifest["files"]) == {"value.npz", "policy.npz"}
+    assert bad == [] and manifest["owner"] == "someone" and set(manifest["files"]) == {"value.npz"}
     assert vs.main(["--bot", str(bot), "--name", "ours-v1"]) == 0
-    assert vs.validate_bot("ours-v1", "x", value)[0][0].startswith("bot file: not a bot file")
+    bad_v, manifest_v = vs.validate_bot("ours-v1", "someone", value, "notes")
+    assert bad_v == [] and manifest_v["owner"] == "someone" and set(manifest_v["files"]) == {"value.npz"}
     junk = tmp_path / "junk.npz"
     junk.write_bytes(b"not a zip")
     assert vs.validate_bot("ours-v1", "x", junk)[0] == ["junk.npz: not a numpy .npz file"]

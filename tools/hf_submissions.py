@@ -3,13 +3,13 @@
     HF_TOKEN=... python tools/hf_submissions.py [--repo yomibench/arena-submissions] [--house-hashes FILE] [--watch 60]
 
 The Submit page signs a player in with Hugging Face and opens a pull request on the submissions dataset under their own
-account, adding exactly `bots/NAME/bot.npz` (yomibench.botfile: the value net and the policy net in one file) and
-optionally `bots/NAME/entry.json` ({"notes": "..."}). For every open pull request whose newest commit hasn't been checked, this:
+account, adding exactly `bots/NAME/value.npz` (the value net) and optionally `bots/NAME/entry.json` ({"notes": "..."}).
+For every open pull request whose newest commit hasn't been checked, this:
 
 - refuses any other change: files outside one `bots/NAME/` folder, changes to files already there, deletions, or a NAME
   that's already entered;
 - reads every file's size from the Hub before downloading anything, and downloads only those paths at that commit;
-- runs tools/validate_submission.py's `validate_bot` (bounded loading, arrays only, a forward pass, the house check)
+- runs tools/validate_submission.py's `validate_value` (bounded loading, arrays only, a forward pass, the house check)
   with the pull request's author as the owner;
 - replies on the pull request; then merges it and adds `bots/NAME/bundle.json` (the manifest, the owner and the commit)
   when the entry passed, or closes it when it didn't (the player fixes it and submits again).
@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "yomibench/arena-submissions"
 KIND = "dataset"
-NETS = ("bot.npz",)
+NETS = ("value.npz",)
 ENTRY = "entry.json"
 MAX_ENTRY = 4096
 MARK = "yomibench check"  # the footer of every reply, with the commit it checked
@@ -72,7 +72,7 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
     files = {p.split("/", 2)[2] for p in added}
     bad = []
     if files - {*NETS, ENTRY}:
-        bad.append(f"bots/{vs.q(name, 40)}/ may hold only bot.npz and entry.json")
+        bad.append(f"bots/{vs.q(name, 40)}/ may hold only value.npz and entry.json")
     for f in NETS:
         if f not in files:
             bad.append(f"the submission needs {f}")
@@ -163,8 +163,8 @@ def check_one(api, repo: str, num: int, me: str, house: set[str], dry: bool = Fa
                 got[f] = Path(hf_hub_download(repo, p, repo_type=KIND, revision=head, local_dir=tmp / "dl"))
             notes, bad = read_notes(got.get(ENTRY))
             if not bad:
-                bad, manifest = vs.validate_bot(name, d.author, got["bot.npz"], notes, house=house,
-                                                entered=[{"name": n} for n in entered])
+                bad, manifest = vs.validate_value(name, d.author, got["value.npz"], notes, house=house,
+                                                  entered=[{"name": n} for n in entered])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     valid = not bad

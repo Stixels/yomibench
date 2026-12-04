@@ -1,14 +1,15 @@
-"""Check an Arena submission (phase 1: data only, no code): a model bundle plus an entry.
+"""Check an Arena submission (phase 1: data only, no code): a value net (or model bundle) plus an entry.
 
-    python tools/validate_submission.py --bot BOT.npz --name NAME [--json]   # what the site's Submit page sends
+    python tools/validate_submission.py --value VALUE.npz --name NAME [--json]   # what the site's Submit page sends
     python tools/validate_submission.py ENTRY.json BUNDLE.zip [--json]
     python tools/validate_submission.py --issue-body BODY.md --bundle BUNDLE.zip --issue-author LOGIN [--json]
     python tools/validate_submission.py --issue-body BODY.md --bundle-url      # print the bundle's link
     python tools/validate_submission.py --render-comment RESULT.json            # the issue comment, made safe
 
-A submission is a bundle (`yomibench bundle pack`: NAME/bundle.json plus value.npz and policy.npz, arrays only) and
-an entry: who it is and the candidate set its nets were trained on. The Arena fixes the search, the match settings and
-the per-move thinking budget for every bot (arena/spec.json); an entry brings only its two nets.
+A submission is a value net (`value.npz`, arrays only) or a bundle (`yomibench bundle pack`: NAME/bundle.json plus
+value.npz and optionally policy.npz, arrays only) and an entry: who it is and the candidate set its net was trained on.
+The Arena fixes the search, the match settings and the per-move thinking budget for every bot (arena/spec.json); an
+entry brings only its value net.
 
 Checks, in order, each bounded before anything is allocated:
 - the zip: at most 25 MB, exactly NAME/bundle.json plus value.npz and/or policy.npz, no duplicate or other entries,
@@ -18,16 +19,16 @@ Checks, in order, each bounded before anything is allocated:
 - the bundle's manifest, file hashes and loading (yomibench.ladder), with allow_pickle=False;
 - every weight finite, and one forward pass of the value net on a zero position of the right width, so a net that
   is missing a tensor or has mismatched shapes can't pass;
-- the nets' features version and the entry's candidate set are the ones arena/spec.json pins;
+- the net's features version and the entry's candidate set are the ones arena/spec.json pins;
 - no net is one of HustleBot's own (its arrays' hash isn't in the house list, published or not);
 - the entry's schema (allowed keys only, types and ranges); its name isn't reserved (house generations and their
   page names, built-in bots, device names) or already entered with other files (arena/bots.json); on an issue, the
   owner is the issue's author.
 
-The site's Submit page sends one bot file (yomibench.botfile: the value net and the policy net in one .npz) and a
-name (tools/hf_submissions.py checks them): `--bot` bounds the file, splits it into its two nets, packs them into a
-bundle owned by the submitter's account and runs every check above on it, with both nets required, since the Arena's
-search uses both.
+The site's Submit page sends one value net file (`value.npz`) and a name (tools/hf_submissions.py checks them):
+`--value` bounds the file, packs it into a bundle owned by the submitter's account and runs every check above on it.
+`--bot` is accepted as an alias (and extracts the value net from a two-net `yomibench.botfile` when the Arena needs
+only a value net).
 
 Exit 0 when the submission is valid, 1 with the reasons when it isn't. Nothing in a submission is ever run: a net is
 arrays, and an entry takes no search settings. Messages quote submitted text only in a bounded,
@@ -59,7 +60,7 @@ ENTRY_KEYS = {"name", "owner", "bundle_sha256", "candidate_set", "settings", "no
 SPEC = ROOT / "arena" / "spec.json"  # the Arena's pinned versions: candidate set, net features
 BOTS = ROOT / "arena" / "bots.json"  # bots already entered
 # Search settings an entry may set: none. Every entry plays the Arena's one search (arena/spec.json "search") with its
-# own two nets, so `settings`, when present, must be empty.
+# own value net, so `settings`, when present, must be empty.
 SETTINGS: dict[str, tuple] = {}
 
 
@@ -88,6 +89,12 @@ def arena_spec() -> dict | None:
     return _json(SPEC)
 
 
+def arena_needs_policy(spec: dict | None = None) -> bool:
+    """True only when the Arena's search uses a policy shortlist (`top-K` / `smart-K`)."""
+    s = arena_spec() if spec is None else spec
+    return bool(re.fullmatch(r"(?:top|smart)-\d+", str((s or {}).get("search") or "")))
+
+
 def check_entry(entry: object, author: str | None = None, entered: list | None = None) -> list[str]:
     """Schema problems in an entry (empty when it's well formed)."""
     if not isinstance(entry, dict):
@@ -112,7 +119,7 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
     spec = arena_spec()
     cset = entry.get("candidate_set")
     if type(cset) is not int:
-        bad.append("candidate_set: the candidate set your nets were trained on (a whole number)")
+        bad.append("candidate_set: the candidate set your value net was trained on (a whole number)")
     elif spec and cset != spec["candidate_set"]:
         bad.append(f"candidate_set: the Arena plays candidate set {spec['candidate_set']}; nets trained on set {cset} "
                    f"aren't compatible")
@@ -125,7 +132,7 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
     for k in settings:
         if k not in SETTINGS:
             bad.append(f"settings: {q(k, 30)} isn't a setting; every entry plays the Arena's one search with its own "
-                       f"nets, so an entry takes no search settings")
+                       f"value net, so an entry takes no search settings")
     for e in entered or []:
         if isinstance(name, str) and e.get("name") == name:
             bad.append(f"name: {q(name)} is already entered; a new version needs a new name (like {name}-2)")
@@ -280,10 +287,13 @@ def check_policy_net(path: Path) -> list[str]:
 
 
 def validate(entry: object, bundle: Path, author: str | None = None, house: set[str] | None = None,
-             entered: list | None = None, need_policy: bool = True) -> tuple[list[str], dict | None]:
+             entered: list | None = None, need_policy: bool | None = None) -> tuple[list[str], dict | None]:
     """(problems, the bundle's manifest when it checked out). `entered`: the bots already in (default
-    arena/bots.json); `need_policy` (the default; the Arena's search uses both nets): refuse a bundle without a policy net."""
+    arena/bots.json); `need_policy` (default from arena/spec.json): refuse a bundle without a policy net."""
     from yomibench.ladder import LadderError, _verify_dir
+
+    if need_policy is None:
+        need_policy = arena_needs_policy()
 
     bad = check_entry(entry, author, _json(BOTS) or [] if entered is None else entered)
     if not bundle.is_file():
@@ -343,6 +353,45 @@ def _net_kind(path: Path) -> str | None:
     return None if not isinstance(meta, dict) else "policy" if "policy_features" in meta else "value"
 
 
+def validate_value(name: object, owner: str, value: Path, notes: object = "",
+                   house: set[str] | None = None, entered: list | None = None) -> tuple[list[str], dict | None]:
+    """The Submit page's route: one value net file (`value.npz`) and a name. The net is bounded before anything loads
+    it, packed into a bundle owned by `owner` (the submitter's account), and the bundle gets every check."""
+    from yomibench import botfile
+    from yomibench.ladder import LadderError, pack
+
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        return check_entry({"name": name, "owner": owner, "bundle_sha256": "0" * 64,
+                            "candidate_set": (arena_spec() or {}).get("candidate_set")}, entered=entered or []), None
+    if not isinstance(notes, str) or len(notes) > 500:
+        return ["notes: text, at most 500 characters"], None
+    if not value.is_file():
+        return ["no value net file"], None
+    if value.stat().st_size > MAX_BUNDLE:
+        return [f"the value net is {value.stat().st_size >> 20} MB; the limit is {MAX_BUNDLE >> 20} MB"], None
+    bad = [p.replace(f"{value.name}:", "value net:", 1) for p in check_net_file(value)]
+    if bad:
+        return bad, None
+    if botfile.read_header(value) is not None:
+        return ["value.npz is a two-net bot file; submit the value net alone (or split it with: python -m yomibench.botfile split)"], None
+    got = _net_kind(value)
+    if got != "value":
+        return ["the value net file isn't a value net" + (f" (it's a {got} net)" if got else
+                                                          " (no readable metadata)")], None
+    tmp = Path(tempfile.mkdtemp(prefix="yomibench-value-"))
+    try:
+        zip_ = tmp / f"{name}.zip"
+        try:
+            pack(name, owner, value, None, zip_, notes)
+        except (LadderError, ValueError, KeyError, TypeError) as e:
+            return [q(_scrub_paths(e, tmp, value.parent), 200)], None
+        entry = {"name": name, "owner": owner, "bundle_sha256": _sha256(zip_),
+                 "candidate_set": (arena_spec() or {}).get("candidate_set"), "notes": notes}
+        return validate(entry, zip_, owner, house, entered if entered is not None else None, need_policy=False)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: object = "",
                   house: set[str] | None = None, entered: list | None = None) -> tuple[list[str], dict | None]:
     """The Submit page's route: two net files and a name. The nets are bounded before anything loads them, packed into
@@ -389,23 +438,28 @@ def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: ob
 
 def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house: set[str] | None = None,
                  entered: list | None = None) -> tuple[list[str], dict | None]:
-    """The Submit page's route: one bot file (yomibench.botfile) and a name. The file is bounded before anything loads
-    it (two nets' worth of arrays), split into its nets as they are, and those go through validate_nets."""
+    """Validate one bot file: either a standalone value net (when the Arena needs only a value net) or a two-net
+    yomibench.botfile. Bounded before anything loads it, then checked via validate_value / validate_nets."""
     from yomibench import botfile
 
     if not bot.is_file():
         return ["no bot file"], None
     if bot.stat().st_size > MAX_BUNDLE:
         return [f"the bot file is {bot.stat().st_size >> 20} MB; the limit is {MAX_BUNDLE >> 20} MB"], None
+    need_policy = arena_needs_policy()
     bad = check_net_file(bot, 2 * MAX_ARRAYS + 1, 2 * MAX_NET)
     if bad:
         return bad, None
+    if not need_policy and botfile.read_header(bot) is None:
+        return validate_value(name, owner, bot, notes, house, entered)
     tmp = Path(tempfile.mkdtemp(prefix="yomibench-bot-"))
     try:
         try:
             nets = botfile.split(bot, tmp)
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             return [f"bot file: {_scrub_paths(e, tmp, bot.parent)[:200]} (pack your nets with: python -m yomibench.botfile pack)"], None
+        if not need_policy:
+            return validate_value(name, owner, nets["value"], notes, house, entered)
         return validate_nets(name, owner, nets["value"], nets["policy"], notes, house, entered)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -460,13 +514,18 @@ def main(argv=None) -> int:
     ap.add_argument("--bundle-url", action="store_true", help="with --issue-body: print the bundle's link and stop")
     ap.add_argument("--render-comment", type=Path, metavar="RESULT.json", help="print the issue comment for a result")
     ap.add_argument("--house-hashes", type=Path, help="the house models' array hashes (house-hashes.json)")
+    ap.add_argument("--value", type=Path, metavar="VALUE.npz",
+                    help="check a value net file the way the site's Submit page does (with --name)")
     ap.add_argument("--bot", type=Path, metavar="BOT.npz",
-                    help="check a bot file the way the site's Submit page does (with --name)")
-    ap.add_argument("--name", help="with --bot: your bot's name")
-    ap.add_argument("--owner", default="you", help="with --bot: your Hugging Face username")
+                    help="check a value net or packed bot file (with --name)")
+    ap.add_argument("--name", help="with --value / --bot: your bot's name")
+    ap.add_argument("--owner", default="you", help="with --value / --bot: your Hugging Face username")
     a = ap.parse_args(argv)
-    if a.bot:
-        bad, manifest = validate_bot(a.name or "", a.owner, a.bot, house=load_house_hashes(a.house_hashes))
+    if a.value or a.bot:
+        if a.value:
+            bad, manifest = validate_value(a.name or "", a.owner, a.value, house=load_house_hashes(a.house_hashes))
+        else:
+            bad, manifest = validate_bot(a.name or "", a.owner, a.bot, house=load_house_hashes(a.house_hashes))
         out = {"valid": not bad, "problems": bad,
                "bundle": {k: manifest.get(k) for k in ("name", "digest")} if manifest else None}
         print(json.dumps(out, indent=1) if a.json else
