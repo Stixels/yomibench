@@ -12,14 +12,15 @@ the previous best in a test whose rule is fixed before any game, before it's pro
 
 - **Leaderboard and videos:** [stixels.github.io/yomibench](https://stixels.github.io/yomibench/): the Arena, every
   HustleBot generation, its rating, and replays of its games.
-- **Play against it:** an in-game mod that adds **Multiplayer (vs bot)** to the game's menu, on Windows. Step by step:
-  [stixels.github.io/yomibench/play](https://stixels.github.io/yomibench/play/).
+- **Play against it:** the offline **HustleBot** singleplayer mod ([mod/HustleBot/](mod/HustleBot/) and
+  [docs/PLAYING.md](docs/PLAYING.md)), built for Steam Workshop on Windows and Linux / Steam Deck.
 
 ## What's in the box
 
 - **A harness:** an engine protocol, the real game as an engine (headless copies of your own install),
   search bots, self-play, a value-net trainer, staged promotion tests and ratings.
-- **The game mod:** the scripts that turn the game into an engine server, and the vs-bot mod.
+- **The game mods:** the headless engine server (`mod/YomiBench/`) and the public GDScript front-end of the
+  singleplayer HustleBot mod (`mod/HustleBot/`).
 - **A toy engine** to try everything without the game.
 
 ## Quick start
@@ -54,7 +55,8 @@ More: [docs/METHODOLOGY.md](docs/METHODOLOGY.md).
 - **HustleBot's nets** were trained with a private fast simulator that isn't part of this repository. They're
   offered as starter weights, so you can continue from them instead of starting from scratch. Weights are
   published two generations behind the current best: the newest two generations' nets stay private.
-- **Never use bots online.** The mod refuses online sessions and lobbies; it only plays locally against you.
+- **Never use bots online.** The HustleBot mod is strictly offline singleplayer only: it refuses online matches,
+  lobbies, direct connect, spectating, and replays.
 
 ## Docs
 
@@ -72,4 +74,6 @@ More: [docs/METHODOLOGY.md](docs/METHODOLOGY.md).
 *Your Only Move Is HUSTLE* is made by Ivy Sly; all of the game and its files belong to them. This project
 borrows ideas from AlphaZero and KataGo (self-play, playout caps, weight averaging).
 
-MIT, for this code only. See [LICENSE](LICENSE).
+MIT, for the code in this repository (including the GDScript front-end in `mod/HustleBot/`). See [LICENSE](LICENSE).
+The compiled HustleBot Workshop engine binary and HustleBot's trained weights are distributed separately under their own
+terms (`mod/HustleBot/NOTICE-engine.txt`).

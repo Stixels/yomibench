@@ -1,7 +1,7 @@
 """Exhaustive move and parameter coverage for the real-game server (mod/YomiBench).
 
     uv run python tools/move_coverage.py run --processes 16 --minutes 60 --out runs/coverage
-    uv run python tools/move_coverage.py report --out runs/coverage --md docs/testing/move-coverage.md
+    uv run python tools/move_coverage.py report --out runs/coverage --md runs/coverage/report.md
 
 The bot only sees a discretized candidate set. This tool checks that every move and every widget
 value the game's UI can produce is safe and faithful, using the server's debug commands `moves`
@@ -774,7 +774,7 @@ def main() -> None:
     rr.set_defaults(fn=cmd_repro)
     rp = sub.add_parser("report")
     rp.add_argument("--out", default="runs/coverage")
-    rp.add_argument("--md", default="docs/testing/move-coverage.md")
+    rp.add_argument("--md", default="runs/coverage/report.md")
     rp.set_defaults(fn=cmd_report)
     args = p.parse_args()
     args.fn(args)

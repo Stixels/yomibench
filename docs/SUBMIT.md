@@ -87,5 +87,5 @@ build, the mod, the play code, the candidate set and its rules, the net features
 result records the versions it actually ran on, and the leaderboard says which spec it rates. When the spec changes, a
 new rating era starts.
 
-A new features version or candidate set means nets trained on the old one can't enter the new era. Once submissions are
-open, we announce those changes on the site at least 14 days ahead, so you have time to retrain.
+A new features version or candidate set means nets trained on the old one can't enter the new era. We announce era
+changes on the site at least 14 days ahead so entrants have time to retrain.

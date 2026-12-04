@@ -1,8 +1,8 @@
 # This machine's yomibench settings. Copy to yomibench.local.toml (gitignored) or ~/.yomibench/config.toml, or
-# point $YOMIBENCH_CONFIG at a file. Every key is optional; without a file you get these defaults. See docs/CONFIG.md.
+# point $YOMIBENCH_CONFIG at a file. Every key is optional; without a file you get these defaults.
 
 [machine]
-# name = "my-pc"                 # a training fleet's machine id
+# name = "my-pc"                 # optional machine identifier for local ledgers
 
 [paths]
 # data_root = "D:/bench-data"
@@ -12,7 +12,7 @@
 
 [hub]
 # url = "http://hub.example:8765/"
-# best_url = "http://hub.example:8765/best.json"   # human play's current-best (else $YOMIBENCH_BEST, ~/.yomibench/best.json)
+# best_url = "http://hub.example:8765/best.json"   # optional current-best manifest URL (else $YOMIBENCH_BEST, ~/.yomibench/best.json)
 
 [game]
 require_steam_install = true     # false only on rigs that run archived copies of the game

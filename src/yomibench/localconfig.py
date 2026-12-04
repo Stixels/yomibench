@@ -10,7 +10,7 @@ Files, first found wins:
 3. `~/.yomibench/config.toml`.
 
 Environment variables win over the file: `YOMIBENCH_GAME_DIR`, `YOMIBENCH_BEST`, `YB_REPO`,
-`YOMIBENCH_ENGINE_PLUGINS` (added to `plugins.modules`). See `yomibench.local.example.toml` and docs/CONFIG.md.
+`YOMIBENCH_ENGINE_PLUGINS` (added to `plugins.modules`). See `yomibench.local.example.toml`.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ _ENV_OVERRIDES = {"game_dir": "YOMIBENCH_GAME_DIR", "best_url": "YOMIBENCH_BEST"
 
 @dataclass(frozen=True)
 class LocalConfig:
-    machine: str | None = None             # fleet machine id; None for a public user
+    machine: str | None = None             # optional machine id; None by default
     data_root: Path | None = None
     game_dir: Path | None = None           # else Steam discovery (game.find_game_dir)
     scene_dir: Path | None = None

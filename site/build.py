@@ -20,7 +20,7 @@ any base path; --site-url adds canonical links and the 404 page's base):
     /hustlebot/how-it-works/  /hustlebot/writeups/NAME/
     /enter/                   Enter a bot: the steps from a copy of the game to an entry, the era's rules, questions
     /enter/setup/  /enter/training/  /submit/ (the Hugging Face form; a short note while closed)
-    /play/                    the vs-bot mod's page, only with PLAY_PUBLIC (otherwise a redirect to the Arena)
+    /play/                    the HustleBot Workshop mod's page, only with PLAY_PUBLIC (otherwise a redirect to the Arena)
 
 Pages that moved keep their URL as a redirect: /arena/ (the home page), /history/ and /lab/ (HustleBot's journey),
 /history/records/ and /lab/records/, /lab/how-it-works/ and /lab/mod/, /lab/training/, /get-started/ (Enter a bot),
@@ -50,8 +50,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
-# The vs-bot mod's page (PLAYING.md at /play/) and every link to it stay off the site until a current build ships
-# (owner, 12/1/26); /play/ redirects to the Arena meanwhile, and links to PLAYING.md go to GitHub like any other doc.
+# The HustleBot play page (PLAYING.md at /play/) and links to it stay off the site until the Workshop mod ships;
+# /play/ redirects to the Arena meanwhile, and links to PLAYING.md go to GitHub like any other doc.
 PLAY_PUBLIC = False
 # Public docs and where they live on the site.
 DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/",
@@ -137,7 +137,7 @@ def bot_route(bot: str) -> str:
 
 
 def spec_hash(spec: dict) -> str:
-    """The Arena spec's identity (as tools/arena_run.py computes it): sha256 of its canonical JSON without `notes`."""
+    """The Arena spec's identity: sha256 of its canonical JSON without `notes`."""
     body = {k: v for k, v in spec.items() if k != "notes"}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
 
@@ -1629,7 +1629,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     cta_cards = (
         '<section class="cards two cta">'
         + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
-           f'the real game with the vs-bot mod.</span></a>' if has_play else
+           f'the real game with the HustleBot Workshop mod.</span></a>' if has_play else
            f'<a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
            f'games, the quickest knockouts, the narrowest promotions.</span></a>')
         + f'<a class="card" href="{L("/hustlebot/")}">{ICONS["chart"]}<b>HustleBot\'s journey</b><span>Every generation, '

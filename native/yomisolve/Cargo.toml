@@ -2,6 +2,7 @@
 name = "yomisolve"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Regret matching+ for yomibench's matrix solver (same arithmetic as search._alternating)"
 publish = false
 
