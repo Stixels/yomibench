@@ -1,7 +1,7 @@
 {
  "format": 1,
  "division": "ranked",
- "status": "Era 2 submissions open (candidate set 7, top-12 search, uniform 5-character play).",
+ "status": "Era 2 submissions open (candidate set 7, full search, value net only, uniform 5-character play).",
  "match_settings": "ranked",
  "candidate_set": 7,
  "candidate_rules": "d1bd8211465b (candidate set 7 with switch_sets enabled)",
@@ -13,8 +13,8 @@
   "Robot"
  ],
  "matchup_weights": "uniform across all 5 characters: equal pairs per pairing for every character pair (all 25 pairings, seat-swapped)",
- "search": "top-12: on its own turns each bot keeps Continue and its policy net's 12 best other moves, weighs them against every reply, and the double-oracle search solves that game, scored by its value net (make_bot spec top-12:BOT.npz)",
- "budget": "the same per move for every bot: the candidate set and solver settings in arena/spec.json, never seconds",
- "entry_settings": "none: every entry plays the same search with its own two nets",
+ "search": "full: double-oracle search over every move on candidate set 7 with factor refinement, top-2 fine DI, the L1 toggle verification pass and coarse-to-fine XY aim refinement, scored by each bot's value net (make_bot spec full:VALUE.npz)",
+ "budget": "the same per move for every bot: the candidate set, solver and pass preview caps in arena/spec.json, never seconds",
+ "entry_settings": "none: every entry plays the same full search with its own value net",
  "house": "house generations from the current era enter as gen-N, owner house (starting with gen-20 and gen-21)"
 }

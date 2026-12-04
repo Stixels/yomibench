@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yomibench"
-version = "2.0.0"
+version = "2.1.0"
 description = "Bots and a tournament arena for Your Only Move Is HUSTLE"
 requires-python = ">=3.11"
 dependencies = []

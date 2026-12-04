@@ -195,7 +195,7 @@ WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behin
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
     "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
-    "7f5593ede0bd": ("Nov 30, 2026", "d9feb02ae9da"),  # Era 2 (repinned to top-12 before its first rated game)
+    "04061baae07d": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (repinned to full search, value net only, before its first rated game)
 }
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
@@ -497,7 +497,7 @@ Work from the project's own guides; don't guess commands.
 2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two commands joined with &&). Read README.md, docs/SETUP.md, docs/TRAINING.md and docs/SUBMIT.md, and arena/spec.json for the candidate set the Arena plays.
 3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything fails.
 4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until it promotes a first value net of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs copies of the game in the background.
-5. Once there are a few cycles of self-play, train the policy net, pack both nets into one bot file and run the submission checks, as docs/TRAINING.md says. I'll submit it on the site myself.
+5. Once there are a few cycles of self-play and a promoted value net, run the submission checks on your value net, as docs/TRAINING.md says. I'll submit it on the site myself.
 
 Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to GitHub myself."""
 
@@ -997,7 +997,13 @@ def search_parts(search: str) -> tuple[str, str]:
     if k:
         return (f"Top-{k}", f"Your policy net picks your {k} best moves. The search weighs them against every reply, "
                 f"scoring positions with your value net.")
-    return (search or "?", "Every bot plays the same search with its own nets.")
+    if search == "full":
+        return ("Full search", "Every move on the menu, weighed against every reply by double-oracle search with "
+                "toggle and aim refinement, scored by your value net.")
+    if search == "matrix-do":
+        return ("Double oracle", "Every move on the menu, weighed against every reply by double-oracle search, "
+                "scored by your value net.")
+    return (search or "?", "Every bot plays the same search with its own value net.")
 
 
 def era_tag(aspec: dict) -> str:
@@ -1035,11 +1041,17 @@ def era_format(aspec: dict, house_names: list[str]) -> str:
     opp = ", ".join(f"g{gen_of(h)}" if gen_of(h) is not None else h for h in house_names)
     start = ERA_STARTS.get(spec_hash(aspec))
     why = (f'<p class="keynote"><b>Train the policy net as carefully as the value net.</b> A move it leaves out of the '
-           f'top {k} is never played.</p>') if k else ""
+           f'top {k} is never played.</p>') if k else \
+          '<p class="keynote"><b>One value net, full search.</b> Every bot runs the same full search; your rating ' \
+          'measures how well your value net judges positions.</p>'
+    bot_line = (f'one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
+                f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3.'
+                if k else
+                f'one <code>value.npz</code>, 25 MB at most, arrays only: a value net on '
+                f'features v{" or v".join(map(str, feats)) or "?"}.')
     fine = (f'<details class="explain"><summary>The fine print</summary><div><ul>'
             + (f'<li><b>Opponents:</b> {esc(opp)} (the house bot) and every other entry.</li>' if opp else "")
-            + f'<li><b>Bot file:</b> one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
-            f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3. Nothing you send is run as '
+            + f'<li><b>Bot file:</b> {bot_line} Nothing you send is run as '
             f'code.</li><li><b>Ratings:</b> a Bradley&ndash;Terry fit over every rated game of the era, with 95% '
             f'intervals.</li><li><b>Pinned:</b> '
             + (f'evaluation {esc(aspec["evaluation"])}, the code at git tag <a href="{REPO}/tree/{era_tag(aspec)}">'
@@ -1065,25 +1077,19 @@ def era_strip(aspec: dict) -> str:
 
 SUBMIT_RULES = """
 <h2>What you send</h2>
-<p>One bot file, a <code>.npz</code> holding your bot's two nets:</p>
-<ul>
-<li><b>A value net:</b> scores a position: who is winning, from one side's view.</li>
-<li><b>A policy net:</b> ranks your moves; the search tries only your top {topk}.</li>
-</ul>
-<p>If you have them as two files (<code>value.npz</code> and <code>policy.npz</code>), drop both and the page packs
-them into one, or pack them yourself with <code>python -m yomibench.botfile pack --value value.npz --policy policy.npz
---out my-bot-1.npz</code>. Both nets are arrays only, in yomibench's own format, trained on candidate set {cset} with net features {feats}. The
-harness trains both: its training loop writes the value net and <code>python -m yomibench.train_policy</code> trains a
-policy net from the same games (see the <a href="@@L:/enter/training/@@">Training guide</a>). A net from another trainer must
-match that format exactly. Nothing you send is ever run as code.</p>
-<h2>Check them first</h2>
-<p>The page checks the files as you add them. The full checks run after you submit, and you can run the same ones
+<p>One value net file, <code>value.npz</code>: arrays only, in yomibench's own format, trained on candidate set {cset}
+with net features {feats}. It scores positions (who is winning, from one side's view), and the Arena runs the same
+full search for every bot. The harness's training loop writes it directly (see the
+<a href="@@L:/enter/training/@@">Training guide</a>). A net from another trainer must match that format exactly. Nothing
+you send is ever run as code.</p>
+<h2>Check it first</h2>
+<p>The page checks the file as you add it. The full checks run after you submit, and you can run the same ones
 yourself:</p>
-<div class="codebox"><pre><code>python tools/validate_submission.py --bot my-bot-1.npz --name my-bot-1</code></pre></div>
+<div class="codebox"><pre><code>python tools/validate_submission.py --value value.npz --name my-bot-1</code></pre></div>
 <h2>Good to know</h2>
 <ul>
-<li>An entry is a pull request (your bot file) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
-your Hugging Face account, so your nets are public once you submit. The checker replies on it, and merges it when the
+<li>An entry is a pull request (your value net) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
+your Hugging Face account, so your net is public once you submit. The checker replies on it, and merges it when the
 bot passes.</li>
 <li>A name is taken once a bot enters with it. A new version needs a new name (<code>my-bot-2</code>).</li>
 <li>Submit nets you trained or have the right to enter. No game files, and no data from other players' replays. Bots
@@ -1093,7 +1099,7 @@ never play online: the Arena runs on our machines.</li>
 
 
 def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
-    """The Submit page: sign in with Hugging Face, add the bot file (or its two nets), name the bot. Everything happens in the browser
+    """The Submit page: sign in with Hugging Face, add your value net, name the bot. Everything happens in the browser
     (SUBMIT_JS); the entry is a pull request under the player's account, checked by tools/hf_submissions.py."""
     ds = str(cfg.get("dataset", ""))
     feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
@@ -1102,16 +1108,16 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
              "max": str(25 * 1024 * 1024)}
     data = " ".join(f'data-{k}="{esc(str(v))}"' for k, v in attrs.items())
     rules = SUBMIT_RULES.replace("{ds}", esc(ds)).replace("{cset}", esc(str(aspec.get("candidate_set", "?")))) \
-        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?")).replace("{topk}", str(search_k(aspec.get("search", "")) or "few"))
+        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?"))
     step = lambda n, title, body: (f'<li class="step"><div class="stephead"><span class="num">{n}</span><h2>{title}</h2>'
                                    f'</div><div class="stepbody">{body}</div></li>')
     return (
         subnav(ENTER_NAV, "/submit/", "Enter a bot")
         + '<header class="pagehead"><p class="eyebrow">Enter a bot · last step</p><h1>Submit your bot</h1><p class="lead">'
-        'Sign in with Hugging Face, drop in your bot file and give it a name. The checks take a few minutes, and a bot '
+        'Sign in with Hugging Face, drop in your value net and give it a name. The checks take a few minutes, and a bot '
         'that passes joins the rated games.</p></header>'
         + era_strip(aspec)
-        + f'<p class="small">No bot file yet? <a href="{L("/enter/")}">Build one first →</a></p>'
+        + f'<p class="small">No value net yet? <a href="{L("/enter/")}">Build one first →</a></p>'
         f'<section id="hfsubmit" class="submitform" {data}><ol class="steps">'
         + step(1, "Sign in",
                '<button type="button" class="btn primary" data-act="signin">Sign in with Hugging Face</button>'
@@ -1119,13 +1125,12 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
                '<b data-who></b></span><button type="button" class="linkbtn" data-act="signout">Sign out</button></p>'
                '<p class="hint" data-signin-hint>A free account is enough. The page asks only to open pull requests '
                'under your name: that\'s how an entry is filed.</p>')
-        + step(2, "Add your bot",
-               '<label class="drop" data-drop><input type="file" accept=".npz" multiple data-files>'
-               '<b>Drop your bot file here</b><span>one .npz with both nets, or its two nets (value.npz and '
-               'policy.npz) in either order; click to choose</span></label>'
+        + step(2, "Add your value net",
+               '<label class="drop" data-drop><input type="file" accept=".npz" data-files>'
+               '<b>Drop your value net here</b><span>one value.npz file (or a packed bot.npz &mdash; its value net '
+               'will be extracted); click to choose</span></label>'
                '<ul class="slots"><li data-slot="value"><b>Value net</b><span>scores a position</span>'
-               '<em data-state>not added</em></li><li data-slot="policy"><b>Policy net</b><span>picks which moves to '
-               'search</span><em data-state>not added</em></li></ul>')
+               '<em data-state>not added</em></li></ul>')
         + step(3, "Name it",
                '<label class="field"><span>Bot name</span><input type="text" data-name maxlength="40" autocomplete="off"'
                ' spellcheck="false" autocapitalize="off" placeholder="my-bot-1"></label>'
@@ -1143,8 +1148,9 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
 
 
 # The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
-# sign-in (PKCE, no secret): it reads the two files' metadata in the browser (a .npz is a zip of .npy arrays), then
-# uploads them as a pull request on the dataset, and lists the player's entries with the checker's replies.
+# sign-in (PKCE, no secret): it reads the value net's metadata in the browser (a .npz is a zip of .npy arrays),
+# extracts the value net if a packed two-net bot.npz is dropped, then uploads value.npz as a pull request on the
+# dataset, and lists the player's entries with the checker's replies.
 SUBMIT_JS = r"""<script type="module">
 import { oauthLoginUrl, oauthHandleRedirectIfPresent, uploadFiles } from "https://cdn.jsdelivr.net/npm/@huggingface/hub@2.17.10/+esm";
 const root = document.getElementById("hfsubmit");
@@ -1155,7 +1161,7 @@ if (root && !root.dataset.ready) {
   const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
   const RESERVED = /^(?:g|gen)[-_.]?\d+$|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/;
   const $ = (s) => root.querySelector(s);
-  const nets = { value: null, policy: null };
+  let net = null;
   let auth = null, taken = new Set(), poll = null, busy = false;
   const here = () => location.origin + location.pathname;
   const mb = (n) => n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
@@ -1226,34 +1232,8 @@ if (root && !root.dataset.ready) {
     if (!meta || typeof meta !== "object") throw new Error("has metadata that isn't JSON");
     return meta;
   }
-  // What a file is: a bot file (both nets, yomibench.botfile) or one net, with each net's metadata.
-  async function classify(file) {
-    const z = await readZip(file), top = await metaOf(z, "meta.npy");
-    if (top && top.format === "yomibench-bot") {
-      const v = await metaOf(z, "value.meta.npy"), p = await metaOf(z, "policy.meta.npy");
-      if (!v || !p) throw new Error("is a bot file without both nets");
-      return { kind: "bot", z, nets: { value: v, policy: p } };
-    }
-    if (!top) throw new Error("has no metadata: save it with the yomibench harness");
-    const kind = "policy_features" in top ? "policy" : "value";
-    return { kind, z, nets: { [kind]: top } };
-  }
-  const featureProblem = (meta) => FEATURES.length && !FEATURES.includes(meta.features)
-    ? "features version " + meta.features + "; the Arena plays " + FEATURES.join(" or ") : "";
-
-  // Two separate nets become one bot file here, as yomibench.botfile packs them: each net's arrays copied as they are
-  // under "value." / "policy.", plus a `meta` that says what the file holds. A stored (uncompressed) zip.
   const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  function npyText(text) {
-    let head = "{'descr': '<U" + text.length + "', 'fortran_order': False, 'shape': (), }";
-    head += " ".repeat(63 - ((10 + head.length) % 64)) + "\n";
-    const out = new Uint8Array(10 + head.length + 4 * text.length), dv = new DataView(out.buffer);
-    out.set([0x93, 78, 85, 77, 80, 89, 1, 0]); dv.setUint16(8, head.length, true);
-    for (let i = 0; i < head.length; i++) out[10 + i] = head.charCodeAt(i);
-    for (let i = 0; i < text.length; i++) dv.setUint32(10 + head.length + 4 * i, text.charCodeAt(i), true);
-    return out;
-  }
   function zipStored(files) {
     const enc = new TextEncoder(), parts = [], central = [];
     let off = 0;
@@ -1274,29 +1254,35 @@ if (root && !root.dataset.ready) {
     e.setUint32(12, size, true); e.setUint32(16, off, true);
     return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: "application/octet-stream" });
   }
-  async function packBot() {
-    const files = [["meta.npy", npyText(JSON.stringify({ format: "yomibench-bot", version: 1, nets: ["value", "policy"] }))]];
-    for (const k of ["value", "policy"]) {
-      const z = nets[k].z;
-      for (const name of Object.keys(z.entries)) files.push([k + "." + name, await bytesOf(z, name)]);
-    }
+  async function extractValue(z) {
+    const files = [];
+    for (const name of Object.keys(z.entries)) if (name.startsWith("value.")) files.push([name.slice(6), await bytesOf(z, name)]);
     return zipStored(files);
   }
+  // Accept either a value.npz or an older packed two-net bot.npz (whose value.* arrays are extracted).
+  async function classify(file) {
+    const z = await readZip(file), top = await metaOf(z, "meta.npy");
+    if (top && top.format === "yomibench-bot") {
+      const v = await metaOf(z, "value.meta.npy");
+      if (!v) throw new Error("is a bot file without a value net");
+      return { meta: v, blob: await extractValue(z), extracted: true };
+    }
+    if (!top) throw new Error("has no metadata: save it with the yomibench harness");
+    if ("policy_features" in top) throw new Error("is a policy net; the Arena needs a value net (value.npz)");
+    return { meta: top, blob: file, extracted: false };
+  }
+  const featureProblem = (meta) => FEATURES.length && !FEATURES.includes(meta.features)
+    ? "features version " + meta.features + "; the Arena plays " + FEATURES.join(" or ") : "";
 
   async function addFiles(list) {
-    for (const f of list) {
-      try {
-        const r = await classify(f);
-        if (r.kind !== "bot") for (const k of ["value", "policy"]) if (nets[k] && nets[k].bot) nets[k] = null;  // a net replaces a bot file
-        for (const [k, meta] of Object.entries(r.nets)) {
-          const fp = featureProblem(meta);
-          nets[k] = { z: r.z, bot: r.kind === "bot" ? f : null, ok: !fp,
-                      msg: f.name + (fp ? ": " + fp : r.kind === "bot" ? " · bot file · " + mb(f.size) : " · " + mb(f.size)) };
-        }
-      } catch (e) {
-        const which = /polic/i.test(f.name) ? "policy" : "value";
-        nets[which] = { ok: false, msg: f.name + " " + e.message };
-      }
+    const f = list[list.length - 1];
+    if (!f) return;
+    try {
+      const r = await classify(f), fp = featureProblem(r.meta);
+      net = { blob: r.blob, ok: !fp,
+              msg: f.name + (fp ? ": " + fp : (r.extracted ? " · value net extracted · " : " · ") + mb(r.blob.size)) };
+    } catch (e) {
+      net = { ok: false, msg: f.name + " " + e.message };
     }
     render();
   }
@@ -1313,18 +1299,16 @@ if (root && !root.dataset.ready) {
     const signed = !!auth;
     $("[data-act=signin]").hidden = signed; $(".who").hidden = !signed; $("[data-signin-hint]").hidden = signed;
     if (signed) { $("[data-who]").textContent = auth.user; const a = $("[data-avatar]"); if (auth.avatar) a.src = auth.avatar; else a.hidden = true; }
-    for (const k of ["value", "policy"]) {
-      const li = root.querySelector(`[data-slot=${k}]`), s = nets[k];
-      li.classList.toggle("ok", !!(s && s.ok)); li.classList.toggle("bad", !!(s && !s.ok));
-      li.querySelector("[data-state]").textContent = s ? (s.ok ? "✓ " : "✗ ") + s.msg : "not added";
-    }
+    const li = root.querySelector("[data-slot=value]");
+    li.classList.toggle("ok", !!(net && net.ok)); li.classList.toggle("bad", !!(net && !net.ok));
+    li.querySelector("[data-state]").textContent = net ? (net.ok ? "✓ " : "✗ ") + net.msg : "not added";
     const n = $("[data-name]").value.trim(), np = nameProblem(n), nm = $("[data-name-msg]");
     nm.classList.toggle("err", !!np);
     nm.textContent = np || "1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
-    const missing = !signed ? "Sign in to submit." : !(nets.value && nets.value.ok && nets.policy && nets.policy.ok)
-      ? "Add both nets." : !n || np ? "Pick a name." : "";
+    const missing = !signed ? "Sign in to submit." : !(net && net.ok)
+      ? "Add your value net." : !n || np ? "Pick a name." : "";
     $("[data-act=submit]").disabled = !!missing || busy;
-    if (!busy) setStatus(missing || "Ready: this opens a pull request with your bot file under your account.");
+    if (!busy) setStatus(missing || "Ready: this opens a pull request with your value net under your account.");
   }
   const setStatus = (t, cls = "") => { const s = $("[data-status]"); s.textContent = t; s.className = "status " + cls; };
 
@@ -1369,14 +1353,13 @@ if (root && !root.dataset.ready) {
 
   async function submit() {
     const name = $("[data-name]").value.trim(), notes = $("[data-notes]").value.trim();
-    busy = true; render(); setStatus("Uploading your nets…");
-    const bot = nets.value.bot && nets.value.bot === nets.policy.bot ? nets.value.bot : await packBot();
-    const files = [{ path: `bots/${name}/bot.npz`, content: bot }];
+    busy = true; render(); setStatus("Uploading your value net…");
+    const files = [{ path: `bots/${name}/value.npz`, content: net.blob }];
     if (notes) files.push({ path: `bots/${name}/entry.json`, content: new Blob([JSON.stringify({ notes })], { type: "application/json" }) });
     try {
       await uploadFiles({ repo: { type: "dataset", name: ds }, accessToken: auth.token, isPullRequest: true,
                           commitTitle: "Entry: " + name, commitDescription: "Submitted from the yomibench site.", files });
-      busy = false; nets.value = nets.policy = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
+      busy = false; net = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
       setStatus("Submitted. The checks usually take a few minutes; this page shows the result.", "okmsg");
       loadEntries();
     } catch (e) {
@@ -1624,7 +1607,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
          else "Submissions closed") + (f' · {n_entries} entr{"y" if n_entries == 1 else "ies"} · '
                                            f'{n_games:,} rated game{"" if n_games == 1 else "s"}')
     seat = (f'<a class="openseat" href="{L("/enter/")}"><span class="gb ghost" aria-hidden="true">+</span><span><b>Your bot '
-            f'here</b><span class="small">{"Be the first entry." if not n_entries else "Train two nets on your PC and enter."}'
+            f'here</b><span class="small">{"Be the first entry." if not n_entries else "Train a value net on your PC and enter."}'
             f'</span></span><span class="go">Enter a bot →</span></a>'
             if sub_open_now else "")
     arena_ladder = (
@@ -1836,7 +1819,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<a class="more" href="{L("/hustlebot/records/")}">The record book →</a></div>'
             f'<ol class="tl">{"".join(tl_html)}</ol>{tl_more}</section>'
             f'<section class="cards three"><a class="card" href="{L("/hustlebot/how-it-works/")}">{ICONS["gear"]}<b>How it '
-            f'works</b><span>Candidates, the policy shortlist, the solve, the value net, self-play and promotion.</span>'
+            f'works</b><span>Candidates, the solve, the value net, self-play and promotion.</span>'
             f'</a><a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
             f'games, the quickest knockouts, the narrowest promotions.</span></a><a class="card" '
             f'href="{L("/replays/")}">{ICONS["play"]}<b>Replays</b><span>Every published game, replayed in the real '
@@ -1923,7 +1906,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
 
     # Enter a bot: the steps first, then the rules and the questions ------------------------------------------------
     cset = aspec.get("candidate_set", "?") if aspec else "?"
-    k_top = search_k(aspec.get("search", "")) if aspec else None
+    sname = (aspec.get("search") or "") if aspec else ""
     pub = next((r["generation"] for r in reversed(rels) if house(r["generation"]) not in weights_lag), None)
     steps = [
         ("Set up", "Your Steam copy of the game, Python 3.11+ and uv.", "/enter/setup/", "Setup guide",
@@ -1932,13 +1915,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         ("Train a value net", "Self-play, train, test, repeat. Your best net is kept."
          + (f" Tip: start from g{pub}'s public weights." if pub else ""), "/enter/training/", "Training guide",
          f"uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train --candidate-set {cset}"),
-        ("Train a policy net", "It learns which moves your search plays"
-         + (f", and picks the top {k_top} the Arena searches." if k_top else "."), "", "",
-         "uv run python -m yomibench.train_policy \\\n  ~/.yomibench/train/cycle-1/selfplay \\\n"
-         "  --heldout-root ~/.yomibench/train/heldout \\\n  --out policy.npz"),
-        ("Pack and check", "One bot file, and the same checks the Arena runs.", "", "",
-         "uv run python -m yomibench.botfile pack \\\n  --value PATH/TO/value.npz --policy policy.npz \\\n"
-         "  --out my-bot-1.npz\nuv run python tools/validate_submission.py \\\n  --bot my-bot-1.npz --name my-bot-1"),
+        ("Check it", "Run the same checks the Arena runs on your value net.", "", "",
+         "uv run python tools/validate_submission.py \\\n  --value PATH/TO/value.npz --name my-bot-1"),
     ]
     funnel = "".join(
         f'<li><div class="ftext"><div class="fhead"><span class="fnum">{i}</span><h3>{esc(t)}</h3></div><p>{esc(d)}</p>'
@@ -1947,7 +1925,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         f'{copy_button(f"step-{i}", "Copy commands", one_line(c), small=True)}<code>{esc(c)}</code></pre></li>'
         for i, (t, d, h, lk, c) in enumerate(steps, 1))
     funnel += (f'<li class="last"><div class="ftext"><div class="fhead"><span class="fnum">{len(steps) + 1}</span>'
-               f'<h3>Submit</h3></div><p>Sign in with Hugging Face and drop in the file.</p></div><div class="fgo">'
+               f'<h3>Submit</h3></div><p>Sign in with Hugging Face and drop in your value net.</p></div><div class="fgo">'
                + (f'<a class="btn primary" href="{L("/submit/")}">Submit a bot →</a>' if sub_open_now else
                   '<span class="pill closed">Submissions are closed; entries open with the next era</span>')
                + '</div></li>')
@@ -1955,14 +1933,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         ("How soon does my bot get a rating?", "The checker answers within a few minutes. Rated games then run on our "
          "machines against the house bot and every other entry, and your bot shows on the ladder from its first "
          "results."),
-        ("Can I test under the Arena's rules on my PC?", "Yes. tools/arena_match.py plays two bot files under "
+        ("Can I test under the Arena's rules on my PC?", "Yes. tools/arena_match.py plays two value nets under "
          "everything the Arena pins: the search"
-         + (f" (top-{k_top}:BOT.npz)" if k_top else "") + ", the moves, the match settings and the characters. "
+         + (f" ({sname}:VALUE.npz)" if sname else "") + ", the moves, the match settings and the characters. "
          "See the Training guide, \"Test it like the Arena\"."),
         ("Can I start from HustleBot?", "Yes, from its value net: each release publishes one generation's weights, "
          "two generations behind the current best" + (f" (g{pub} now)" if pub else "") + ". Fine-tune it with the "
-         "training loop's --start-from. Its policy net isn't published: train your own from your self-play (step 3). "
-         "HustleBot's own nets, unchanged, are refused as entries."),
+         "training loop's --start-from. HustleBot's own nets, unchanged, are refused as entries."),
         ("Is what I submit public?", "Yes. An entry is a pull request on a public Hugging Face dataset, under your "
          "account. Only the arrays are stored; nothing is run as code."),
         ("Can I update my bot?", "Enter the new version under a new name (my-bot-2). Names are first come, first "
@@ -1975,8 +1952,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
              else "Submissions are closed")
     body = (subnav(ENTER_NAV, "/enter/", "Enter a bot")
             + f'<header class="pagehead"><div class="headrow"><div class="headtext"><p class="eyebrow">Enter a bot</p>'
-            f'<h1>Build a bot for the Arena</h1><p class="lead">Train two small nets on your PC, check them, submit '
-            f'them. They play HustleBot and every other entry.</p><span class="pill{"" if sub_open_now else " closed"}">'
+            f'<h1>Build a bot for the Arena</h1><p class="lead">Train a small value net on your PC, check it, submit '
+            f'it. It plays HustleBot and every other entry.</p><span class="pill{"" if sub_open_now else " closed"}">'
             f'{state}</span></div></div></header>'
             + f'<section><div class="sechead"><div><p class="eyebrow">Step by step</p><h2>From your PC to the ladder'
             f'</h2></div></div><ol class="funnel">{funnel}</ol>'

@@ -1,13 +1,7 @@
 # Training a bot on one PC
 
-An Arena entry is one bot file holding two nets, both trained on the Arena's candidate set (set 7 in Era 2):
-
-- a **value net**, which scores a position: who is winning, from one side's view;
-- a **policy net**, which ranks your moves. In the Arena it picks the 12 your search tries on each of your turns, so a
-  good move it leaves out is never played.
-
-The harness trains both from the same self-play games: the training loop below writes the value net, then
-`yomibench.train_policy` fits the policy net to the moves your search played.
+An Arena entry is a single **value net** (`value.npz`) trained on the Arena's candidate set (set 7 in Era 2). It scores
+positions — who is winning, from one side's view — and the Arena runs the same full search for every bot.
 
 ## 1. The value net: the training loop
 
@@ -41,37 +35,24 @@ uv run python tools/train_loop.py --out ~/.yomibench/train --candidate-set 7 --s
 
 Entering HustleBot's own nets unchanged is refused: the checks compare an entry's arrays with the house models.
 
-## 2. The policy net
-
-Once you have a few cycles of self-play, train a policy net on their records (needs `uv sync --extra train`):
+## 2. Check your value net
 
 ```
-uv run python -m yomibench.train_policy ~/.yomibench/train/cycle-1/selfplay ~/.yomibench/train/cycle-2/selfplay --heldout-root ~/.yomibench/train/heldout --out policy.npz --report policy-report.md
-```
-
-List every cycle's `selfplay` folder you want to train on. The held-out games the training loop set aside stay
-held out here too, and the report says how often the policy's top moves cover the moves the search played (its
-recall at each shortlist size, against picking at random). Retrain it as your self-play grows.
-
-## 3. Pack and check
-
-```
-uv run python -m yomibench.botfile pack --value PATH/TO/value.npz --policy policy.npz --out my-bot-1.npz
-uv run python tools/validate_submission.py --bot my-bot-1.npz --name my-bot-1
+uv run python tools/validate_submission.py --value PATH/TO/value.npz --name my-bot-1
 ```
 
 `PATH/TO/value.npz` is your best value net: the model `OUT/best.json` names. The checks are the ones the Arena runs
-on an entry (see [SUBMIT.md](SUBMIT.md)). When they pass, submit the bot file from the site's Submit page.
+on an entry (see [SUBMIT.md](SUBMIT.md)). When they pass, submit `value.npz` from the site's Submit page.
 
-## 4. Test it like the Arena
+## 3. Test it like the Arena
 
-The Arena plays every entry as `top-12:BOT.npz`: on its own turns your bot keeps Continue and its policy net's 12 best
-other moves, and the double-oracle search weighs them against every reply, scoring positions with your value net.
-`tools/arena_match.py` plays two bot files under everything `arena/spec.json` pins (the search, candidate set, match
-settings, turn cap and characters), here your bot against your previous version:
+The Arena plays every entry as `full:VALUE.npz`: double-oracle search over every move on candidate set 7 with factor
+refinement, top-2 fine DI, the L1 toggle verification pass and coarse-to-fine XY aim refinement, scored by your value
+net. `tools/arena_match.py` plays two value nets under everything `arena/spec.json` pins (the search, candidate set,
+match settings, turn cap and characters), here your bot against your previous version:
 
 ```
-uv run python tools/arena_match.py --bot my-bot-2.npz --vs my-bot-1.npz --pairs 2 --procs 4
+uv run python tools/arena_match.py --bot value-2.npz --vs value-1.npz --pairs 2 --procs 4
 ```
 
 That is every character pairing, two seat-swapped pairs each (100 games). Raise `--pairs` for a clearer answer.

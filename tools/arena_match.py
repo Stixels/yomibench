@@ -1,7 +1,7 @@
-"""Play two bot files the way the Arena rates them: the search, candidate set, set-5 switches, match settings, turn
+"""Play two value nets the way the Arena rates them: the search, candidate set, set-5 switches, match settings, turn
 cap and characters come from arena/spec.json, passed to tools/pool_eval.py as the Arena's runner passes them.
 
-    uv run python tools/arena_match.py --bot my-bot-2.npz --vs my-bot-1.npz [--pairs 2] [--procs 4]
+    uv run python tools/arena_match.py --bot value-2.npz --vs value-1.npz [--pairs 2] [--procs 4]
 
 Every ordered character pairing is played, --pairs seat-swapped pairs each (5 characters, 2 pairs: 100 games). The
 summary is pool_eval's: --bot's score against --vs with a 95% interval. Your own copy of the game plays the games
@@ -36,8 +36,8 @@ def pool_eval_args(spec: dict, bot: str, vs: str, pairs: int, engine: str, procs
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--bot", required=True, help="your bot file (python -m yomibench.botfile pack)")
-    ap.add_argument("--vs", required=True, help="the opponent's bot file")
+    ap.add_argument("--bot", required=True, help="your value net (.npz)")
+    ap.add_argument("--vs", required=True, help="the opponent's value net (.npz)")
     ap.add_argument("--pairs", type=int, default=2, help="seat-swapped pairs per character pairing (default 2)")
     ap.add_argument("--engine", default="game-pool:auto")
     ap.add_argument("--procs", type=int, default=1)

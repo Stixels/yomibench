@@ -19,9 +19,9 @@ payoff table. The bot solves it with regret matching for a mixed strategy, the e
 then samples its move from that mix. On big turns it refines the table around the best answers instead of
 previewing every pair (double oracle).
 
-In the Arena, each bot's policy net first picks its own most promising moves (its top 12, plus Continue, in Era 2's
-`top-12` search), and the solve weighs them against every reply the opponent has: the same budget for every bot, spent
-where its own policy net points.
+In the Arena, every bot runs the same full search (`full` in Era 2): double-oracle search with factor refinement,
+top-2 fine DI, the L1 toggle verification pass and coarse-to-fine XY aim refinement, all with fixed per-move preview
+budgets and scored by each bot's own value net.
 
 ## 3. Judging positions: the value net
 
@@ -37,9 +37,9 @@ little exploration keeps rare moves in the data.
 
 ## 5. Training
 
-The value net trains on those records to predict the final result from each position. The policy net trains on the
-same records to predict the mix the search settled on, so it learns which moves are worth searching. A held-out slice of games,
-fixed once, measures it honestly. Averaging the weights of the last few checkpoints gives a steadier net.
+The value net trains on those records to predict the final result from each position — that value net is all an Arena
+entry needs. A held-out slice of games, fixed once, measures it honestly. Averaging the weights of the last few
+checkpoints gives a steadier net.
 
 ## 6. Gating
 

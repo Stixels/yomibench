@@ -306,7 +306,8 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     arena = tmp_path / "arena"
     (arena / "results").mkdir(parents=True)
     (arena / "bots.json").write_text("[]", encoding="utf-8")
-    (arena / "spec.json").write_text(json.dumps({"candidate_set": 7, "features": [3]}), encoding="utf-8")
+    (arena / "spec.json").write_text(json.dumps({"candidate_set": 7, "features": [3, 4], "search": "full"}),
+                                     encoding="utf-8")
     (arena / "submit.json").write_text(json.dumps({"open": False, "hf_client_id": "cid-1",
                                                    "dataset": "org/subs"}), encoding="utf-8")
     out = tmp_path / "_site"
@@ -316,7 +317,11 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     page = read(out, "/submit/")
     assert 'data-client-id="cid-1"' in page and 'data-dataset="org/subs"' in page and "candidate set 7" in page
     assert "@huggingface/hub@2.17.10/+esm" in page and "Sign in with Hugging Face" in page
+    assert 'data-slot="value"' in page and 'data-slot="policy"' not in page
+    assert "bots/${name}/value.npz" in page and "Full search" in page
     assert "@@" not in page and 'href="../enter/training/"' in page
+    enter = read(out, "/enter/")
+    assert "Full search" in enter and "One value net, full search." in enter and "Train a policy net" not in enter
 
 
 def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):

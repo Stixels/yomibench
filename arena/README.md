@@ -10,7 +10,7 @@ per-move thinking budget for every bot. Everything here is data. No code from a 
   canonical JSON, without `notes`) names the rating era: when the spec changes, a new era starts.
 
   `evaluation` is the spec's version, `MAJOR.MINOR.PATCH`, with a git tag `arena-MAJOR.MINOR.PATCH` on the commit that
-  pins it, so an entrant trains and tests on exactly the code that rates them (`git clone --branch arena-2.0.0`).
+  pins it, so an entrant trains and tests on exactly the code that rates them (`git clone --branch arena-2.1.0`).
   `harness.version` and the package version in `pyproject.toml` follow it. MAJOR changes with the rules or the
   search (a new era, numbered after it: Era 2 is 2.x); MINOR when a pinned build changes play, such as a simulator
   fix; PATCH for changes that don't touch play. Ratings from different versions are never compared: a new MINOR is

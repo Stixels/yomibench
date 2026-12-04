@@ -17,7 +17,7 @@ uv run pytest -q                       # tests that need the game skip without i
 ```
 
 Building an Arena entry? Check out the current era's tag instead, so you train and test on exactly the code that rates
-you: `git clone --branch arena-2.0.0 https://github.com/Stixels/yomibench` (`evaluation` in
+you: `git clone --branch arena-2.1.0 https://github.com/Stixels/yomibench` (`evaluation` in
 [arena/spec.json](https://github.com/Stixels/yomibench/blob/main/arena/spec.json) names the version).
 
 ## Finding the game
