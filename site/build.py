@@ -1022,9 +1022,11 @@ def era_facts(aspec: dict) -> list[tuple[str, str, str]]:
     """(label, value, one line) for the four rules an entry is rated under, from arena/spec.json."""
     sname, sdesc = search_parts(aspec.get("search", ""))
     chars = aspec.get("characters") or CHARACTERS
+    k = search_k(aspec.get("search", ""))
     return [
         ("Search", sname, sdesc),
-        ("Moves", f"Candidate set {aspec.get('candidate_set', '?')}", "Train both nets on this set."),
+        ("Moves", f"Candidate set {aspec.get('candidate_set', '?')}",
+         "Train both nets on this set." if k else "Train your value net on this set."),
         ("Matchups", f"All {len(chars) ** 2} pairings", "Every character pairing, from both seats."),
         ("Budget", "Same for every bot", "Fixed per move, not by time: a faster PC doesn't help."),
     ]

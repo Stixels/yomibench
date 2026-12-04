@@ -329,7 +329,7 @@ def run_pass(bot: MatrixBot, obs, engine, result, cfg: TogglePass, seat: int | N
     try:
         pools = [pool_fn(0), pool_fn(1)]
     except EngineError as e:
-        if "unknown_cmd" in str(e) or "toggle_pool" in str(e):
+        if "unknown_cmd" in str(e):
             info["skipped"] = "unsupported engine"
             return result, info
         raise
@@ -559,9 +559,8 @@ def run_reach(bot: MatrixBot, obs, engine, result, cfg: TogglePass, seat: int | 
     try:
         pools = [pool_fn(0), pool_fn(1)]
     except EngineError as e:
-        if "unknown_cmd" in str(e) or "toggle_pool" in str(e):
+        if "unknown_cmd" in str(e):
             info["skipped"] = "unsupported engine"
-            oracle["toggle_pass"] = info
             return result, info
         raise
     strat = (row, col)
