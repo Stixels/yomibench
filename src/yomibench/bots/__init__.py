@@ -217,7 +217,11 @@ class MatrixBot:
                         v = r.value if s == 0 else -r.value
                         strat = full((r.row, r.col)[s], s)
                         off = [i for i in kept[s] if strat[i] <= 0 and cands[s][i].factors]
-                        near = {i for i in off if ex.margin is not None and u[s][i] >= v - ex.margin}
+                        near_list = [i for i in off if ex.margin is not None and u[s][i] >= v - ex.margin]
+                        if ex.margin_k is not None and len(near_list) > ex.margin_k:
+                            near_list.sort(key=lambda i: (-u[s][i], i))
+                            near_list = near_list[:ex.margin_k]
+                        near = set(near_list)
                         rest = sorted(set(off) - near)
                         rand = set(ex_rng.sample(rest, min(ex.random_k, len(rest)))) if rnd == 0 else set()
                         extra[s].update(near | rand)
@@ -708,6 +712,7 @@ class FactorExplore:
     margin: float | None = 0.02  # None: no margin rule
     random_k: int = 2
     all_prob: float = 0.03
+    margin_k: int | None = None  # cap near-margin candidates per seat per round (None: uncapped)
 
 
 class PolicyPrune:
