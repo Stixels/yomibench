@@ -1,0 +1,16 @@
+{
+  "author": "Stixels",
+  "client_side": true,
+  "description": "Play against an AI opponent, offline: click \"Singleplayer (HustleBot)\" in the main menu. Matches use the ranked rules and clock. Runs a local offline engine on Windows and Linux / Steam Deck (127.0.0.1 only) and never plays online. Made by Stixels for the YomiBench project.",
+  "friendly_name": "HustleBot (singleplayer AI)",
+  "id": "hustlebot",
+  "incompatible": [],
+  "link": "https://stixels.github.io/yomibench/",
+  "name": "HustleBot",
+  "overwrites": false,
+  "priority": 0,
+  "requires": [
+    ""
+  ],
+  "version": "0.3.0"
+}

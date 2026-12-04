@@ -1,0 +1,41 @@
+HustleBot's engine: notice and terms.
+
+The folder engine/ in the packaged mod holds HustleBot's engine: win64/hustlebot-engine.exe (Windows) and
+linux64/hustlebot-engine (Linux and Steam Deck), one self-contained program per system, and manifest.json (each
+file's checksum). It is not covered by the MIT licence in LICENSE-HustleBot.txt.
+
+1. What it is. HustleBot's engine: a compiled program that does HustleBot's thinking on Windows and on Linux / Steam
+   Deck. It is proprietary: Copyright (c) 2026 Stixels / the YomiBench project. All rights reserved. It is included in
+   this mod with the permission of Ivy Sly, the developer of Your Only Move Is HUSTLE. Its source code is not
+   included.
+
+2. What you may do. Use it, unchanged, only as part of this mod, to play against HustleBot in singleplayer on your own
+   PC. Copy the mod as a whole (for example through the Steam Workshop).
+
+3. What you may not do. Separate it from the mod or run it for any other purpose; use it in or for online play,
+   lobbies, ranked or any match against another person, or to give advice during such a match; reverse engineer,
+   decompile or disassemble it, except where the law allows this despite this notice; redistribute it on its own;
+   remove this notice.
+
+4. What it does on your PC. HustleBot starts it when you open its panel; it is ready in about 0.2 s. It runs in the
+   background at below-normal priority (typically 50-100 MB of memory, briefly up to about 300 MB on its deepest
+   thinking), starts no other program, opens no window, talks only to the game on this PC (127.0.0.1), goes to sleep
+   (exits) about a minute after the last HustleBot match, and exits when the game exits. It writes only to the game's
+   user folder (user://hustlebot/: a copy of itself, its status files and small logs). It keeps no record of your games,
+   sends nothing anywhere, and downloads nothing. Delete user://hustlebot/ to remove everything it made.
+
+5. No warranty. It is provided "as is", without warranty of any kind. In no event shall the authors be liable for any
+   claim, damages or other liability arising from its use.
+
+6. Third-party components built into it, each under its own licence (the full texts are in THIRD-PARTY-LICENSES.txt,
+   which lists exactly the components linked into these two files):
+   - open-source software libraries under permissive licences (MIT, Apache License 2.0, BSD 3-Clause, Zlib; several
+     offered under a choice of these, as listed there), including the standard library of the programming language
+     it is written in;
+   - on Windows: the Microsoft C runtime, linked in statically, under Microsoft's Visual Studio redistribution terms;
+   - on Linux / Steam Deck: the musl C library (MIT) and the LLVM libunwind library (Apache License 2.0 with LLVM
+     exceptions), linked in statically;
+   - code from yomibench (its search and play code) and yomisolve (its solver): MIT, Copyright (c) 2026 the yomibench
+     contributors (https://github.com/Stixels/yomibench), the same licence text as LICENSE-HustleBot.txt.
+
+Your Only Move Is HUSTLE and all of its files belong to Ivy Sly; none of them are in this mod or in the engine.

@@ -1,0 +1,80 @@
+"""Static invariants for the public HustleBot Workshop mod front-end (mod/HustleBot/)."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MOD = ROOT / "mod" / "HustleBot"
+
+EXPECTED_FILES = {
+    "_metadata",
+    "ModMain.gd",
+    "BotPlay.gd",
+    "BotStyle.gd",
+    "EngineHost.gd",
+    "WsBot.gd",
+    "README.txt",
+    "LICENSE-HustleBot.txt",
+    "NOTICE-engine.txt",
+}
+
+
+def test_mod_contains_only_expected_frontend_files():
+    actual = {p.relative_to(MOD).as_posix() for p in MOD.rglob("*") if p.is_file()}
+    assert actual == EXPECTED_FILES
+
+
+def test_metadata_is_client_side_and_release_clean():
+    meta = json.loads((MOD / "_metadata").read_text(encoding="utf-8"))
+    assert meta["id"] == "hustlebot"
+    assert meta["name"] == "HustleBot"
+    assert meta["client_side"] is True
+    assert meta["overwrites"] is False
+    assert "test" not in meta["version"].lower()
+    assert "TEST BUILD" not in meta["description"]
+
+
+def test_mod_main_does_not_extend_game_scripts():
+    text = (MOD / "ModMain.gd").read_text(encoding="utf-8")
+    assert "installScriptExtension" not in text
+    assert "BotPlay.gd" in text
+
+
+def test_process_and_network_apis_confined_to_engine_host_localhost():
+    for gd in sorted(MOD.glob("*.gd")):
+        text = gd.read_text(encoding="utf-8")
+        for forbidden in ("HTTPRequest", "HTTPClient", "PacketPeerUDP", "WebSocketClient"):
+            assert forbidden not in text, f"{gd.name} must not use {forbidden}"
+        if gd.name != "EngineHost.gd":
+            for api in ("OS.execute", "OS.kill", "StreamPeerTCP"):
+                assert api not in text, f"{gd.name} must not call {api}"
+    host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    connects = re.findall(r'connect_to_host\(\s*"([^"]+)"', host)
+    assert connects == ["127.0.0.1"]
+
+
+def test_offline_guards_legality_and_wire_snapshot_intact():
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert "static func refuse_reason(" in wsbot
+    assert "static func snapshot(g):" in wsbot
+    assert '"vx": str(vel.x)' in wsbot and '"vy": str(vel.y)' in wsbot
+    assert '"kind": o.filename.get_file().get_basename()' in wsbot
+    assert "st.is_usable()" in wsbot
+    assert wsbot.count("_may_submit()") >= 3  # definition + _submit + _timed_out
+
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert botplay.count("const ENGINE_DEV = false") == 1
+
+
+def test_authored_docs_have_no_draft_or_internal_wording():
+    readme = (MOD / "README.txt").read_text(encoding="utf-8")
+    assert "No record of your games is kept." in readme
+    for p in sorted(MOD.iterdir()):
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8")
+        assert "TEST BUILD" not in text, p.name
+        assert not re.search(r"\b(?:rust|simulator)\b|port of the game", text, re.IGNORECASE), p.name
+        assert not re.search(r"owner\s+\d{1,2}/\d{1,2}", text, re.IGNORECASE), p.name

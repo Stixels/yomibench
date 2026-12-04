@@ -1,0 +1,899 @@
+extends Node
+# Godot 3.5 — HustleBot match driver.
+# Plays HustleBot's seat(s) of a singleplayer match via the local compiled engine (EngineHost.gd):
+#   1. Detects each open turn decision and manages the singleplayer ranked chess clock.
+#   2. Sends a compact state snapshot, previous turn's inputs, and clock budget to the engine.
+#   3. Holds the engine's pick hidden until the player locks in (never peeking at the player's move).
+#   4. Verifies offline/anti-cheat guards and move legality before submitting through ActionButtons.
+#   5. On any engine failure or desync, cleanly restores panels and hands the seat back to the player.
+
+signal match_done(summary)
+
+const PHASE_IDLE = "idle"
+const PHASE_STARTING = "starting"
+const PHASE_PLAYING = "playing"
+const PHASE_ENDED = "ended"
+
+const EMATCH_NONE = ""
+const EMATCH_SENT = "sent"
+const EMATCH_OK = "ok"
+
+const BACKSTOP_S = 1.5
+const WATCHDOG_S = 30.0
+const ENGINE_MATCH_S = 15.0
+const ENGINE_GRACE_S = 6.0
+const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout never races watchdog Continue
+const ENGINE_THINK = "ranked"
+const GAME_VERSION = "1.10.0-steam"
+const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
+const BASE_ONLY = "plays the five base characters for now"
+const MAX_ERRORS = 20
+
+# Match state
+var main = null
+var game = null
+var seats = [false, true]
+var panels = [null, null]
+var phase = PHASE_IDLE
+var inputs_at = {}
+var lockin_tick = [-1000, -1000]
+var decision_tick = -1000
+var decision_msec = 0
+var decision_usec = 0
+var picks = [null, null]
+var pick_extra = [null, null]
+var submitted_for = [-1000, -1000]
+var single_clock = false
+var turn = 0
+var turn_log = []
+var cur = {}
+var illegal_prevented = 0
+var fallbacks = 0
+var timeouts = [0, 0]
+var errors = []
+var match_t0 = 0
+var result = {}
+var refused = ""
+var watchdogs = 0
+var panel_saved = [null, null]
+var panels_restored = false
+
+# Compiled engine state (EngineHost.gd)
+var engine = null
+var engine_mode = false
+var engine_style = "unpredictable"
+var engine_use_think_time = true
+var engine_show_estimate = false
+var engine_cpu_mode = "light"
+var engine_cap_s = 18.0
+var pending_win_est = null
+var shown_win_est = null
+var engine_wait = false
+var engine_turn = 0
+var engine_match = EMATCH_NONE
+var engine_match_usec = 0
+var engine_sent_tick = -1000
+var engine_sent_usec = 0
+var engine_last_tick = -1000
+var engine_last_inputs = null
+var engine_stats = {"decisions": 0, "fallback_turn": -1, "fallback_why": "", "think_ms": [], "desynced": 0}
+
+
+func setup():
+	pause_mode = PAUSE_MODE_PROCESS
+	set_process(true)
+
+
+func is_active():
+	return phase in [PHASE_STARTING, PHASE_PLAYING]
+
+
+# --- match lifecycle ----------------------------------------------------------------------------------------------
+
+func begin_match(main_, seats_):
+	main = main_
+	seats = seats_
+	_restore_panels()
+	panels = [null, null]
+	panel_saved = [null, null]
+	panels_restored = false
+	phase = PHASE_STARTING
+	refused = ""
+	game = null
+	inputs_at = {}
+	lockin_tick = [-1000, -1000]
+	decision_tick = -1000
+	picks = [null, null]
+	pick_extra = [null, null]
+	submitted_for = [-1000, -1000]
+	turn = 0
+	turn_log = []
+	cur = {}
+	illegal_prevented = 0
+	fallbacks = 0
+	timeouts = [0, 0]
+	errors = []
+	result = {}
+	watchdogs = 0
+	match_t0 = OS.get_ticks_msec()
+	_release_clock(false)
+	engine_mode = engine != null and engine.can_start()
+	engine_wait = false
+	engine_turn = 0
+	engine_match = EMATCH_NONE
+	engine_sent_tick = -1000
+	engine_last_tick = -1000
+	engine_last_inputs = null
+	pending_win_est = null
+	shown_win_est = null
+	engine_stats = {"decisions": 0, "fallback_turn": -1, "fallback_why": "", "think_ms": [], "desynced": 0}
+
+
+func _attach():
+	if not is_instance_valid(main) or not is_instance_valid(main.game) or not main.game.game_started:
+		return
+	var why = refuse_reason(get_tree(), main)
+	if why == "":
+		why = unsupported_reason(main.game.match_data)
+	if why != "":
+		refused = why
+		phase = PHASE_IDLE
+		return
+	if not engine_mode:
+		phase = PHASE_IDLE
+		return
+	game = main.game
+	panels = [main.get_node("%P1ActionButtons"), main.get_node("%P2ActionButtons")]
+	game.connect("game_ended", self, "_on_game_ended")
+	game.p1.connect("action_selected", self, "_on_input", [1])
+	game.p2.connect("action_selected", self, "_on_input", [2])
+	for s in range(2):
+		if not seats[s]:
+			continue
+		# Grey out the bot's panel and disconnect Select / Auto so clicks only preview moves.
+		var p = panels[s]
+		var auto = p.get_node("%AutoButton")
+		panel_saved[s] = {"auto_pressed": auto.pressed, "auto_disabled": auto.disabled}
+		p.set_process_input(false)
+		auto.set_pressed_no_signal(false)
+		auto.disabled = true
+		var sel = p.get_node("%SelectButton")
+		if sel.is_connected("pressed", p, "_on_submit_pressed"):
+			sel.disconnect("pressed", p, "_on_submit_pressed")
+		p.modulate = Color("b3b3b3")
+	_take_clock()
+	phase = PHASE_PLAYING
+
+
+# --- offline / anti-cheat and compatibility guards ----------------------------------------------------------------
+
+static func refuse_reason(tree, main_ = null, with_replay = true):
+	var net = tree.root.get_node_or_null("Network")
+	if tree.network_peer != null:
+		return "a network session is open"
+	if net != null and (net.get("multiplayer_active") or net.get("steam") or net.get("direct_connect")):
+		return "a multiplayer session is open"
+	var lobby = tree.root.get_node_or_null("SteamLobby")
+	if lobby != null and ((lobby.get("LOBBY_ID") != null and lobby.LOBBY_ID != 0) or lobby.get("SPECTATING")):
+		return "a Steam lobby is open"
+	if main_ != null and is_instance_valid(main_) and not main_.get("singleplayer"):
+		return "not a singleplayer match"
+	if with_replay and (ReplayManager.playback or ReplayManager.get("replaying_ingame")):
+		return "a replay is playing"
+	return ""
+
+
+# Character mods (registered in ModLoader.charFolders) may stay installed; modded fighters are still
+# refused for the match itself (BASE_ONLY), and any non-client-side gameplay mod disables HustleBot.
+static func is_character_mod(m):
+	if typeof(m) != TYPE_ARRAY or m.empty():
+		return false
+	var root = Engine.get_main_loop().root
+	var ml = root.get_node_or_null("ModLoader")
+	if ml == null or typeof(ml.get("charFolders")) != TYPE_ARRAY or ml.charFolders.empty():
+		return false
+	var net = root.get_node_or_null("Network")
+	var h2f = net.get("hash_to_folder") if net != null else null
+	var folders = []
+	for x in m:
+		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
+			folders.append("res://" + x.resource_path.substr(6).split("/")[0])
+		elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
+			folders.append(str(h2f[x]))
+	for f in folders:
+		if f in ml.charFolders:
+			return true
+	return false
+
+
+static func unsupported_reason(md):
+	if str(Global.VERSION) != GAME_VERSION:
+		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
+	var sc = md.get("selected_characters", {}) if typeof(md) == TYPE_DICTIONARY else {}
+	for id in [1, 2]:
+		var c = sc.get(id, sc.get(str(id), {}))
+		var n = str(c.get("name", "")) if typeof(c) == TYPE_DICTIONARY else ""
+		if not n in CHARACTERS:
+			return BASE_ONLY
+	var root = Engine.get_main_loop().root
+	var net = root.get_node_or_null("Network")
+	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
+		return "another gameplay mod is on"
+	var ml = root.get_node_or_null("ModLoader")
+	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
+		for m in ml.active_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
+				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+	return ""
+
+
+# State snapshot sent on the wire in `decision` and `end` messages (sync check compares every key and type).
+static func snapshot(g):
+	var ps = []
+	for p in [g.p1, g.p2]:
+		var pos = p.get_pos()
+		var vel = p.get_vel()
+		var st = p.current_state()
+		ps.append({
+			"hp": p.hp, "x": pos.x, "y": pos.y, "vx": str(vel.x), "vy": str(vel.y),
+			"facing": p.get_facing_int(), "state": st.state_name, "state_tick": st.current_tick,
+			"hitlag": p.hitlag_ticks, "busy_interrupt": p.busy_interrupt, "grounded": p.is_grounded(),
+			"meter": p.supers_available, "meter_partial": p.super_meter, "burst": p.bursts_available,
+			"burst_partial": p.burst_meter, "combo": p.combo_count, "feints": p.feints, "air_options": p.air_option_bar,
+		})
+	var objs = []
+	for o in g.objects:
+		if is_instance_valid(o) and not o.disabled:
+			var opos = o.get_pos()
+			var ost = o.current_state()
+			objs.append({
+				"kind": o.filename.get_file().get_basename(), "owner": o.id, "x": opos.x, "y": opos.y,
+				"state": ost.state_name if ost else "",
+			})
+	return {"tick": g.current_tick, "players": ps, "objects": objs}
+
+
+# --- frame loop and watchdog --------------------------------------------------------------------------------------
+
+func _process(_delta):
+	_watchdog()
+	match phase:
+		PHASE_STARTING:
+			_attach()
+		PHASE_PLAYING:
+			_play_frame()
+
+
+func _watchdog():
+	if phase != PHASE_PLAYING or not is_instance_valid(game) or decision_tick < 0 or game.current_tick != decision_tick:
+		return
+	if (OS.get_ticks_usec() - decision_usec) / 1e6 < WATCHDOG_S:
+		return
+	for s in range(2):
+		if seats[s] and submitted_for[s] != decision_tick and picks[s] == null:
+			picks[s] = {"action": "Continue", "data": null, "extra": null, "fallback": "watchdog"}
+			fallbacks += 1
+			watchdogs += 1
+			_add_error("turn %d: watchdog, no pick after %d s" % [turn, int(WATCHDOG_S)])
+
+
+func _may_submit():
+	if phase != PHASE_PLAYING or not is_instance_valid(game) or not is_instance_valid(main) or main.game != game or game.game_finished:
+		return false
+	var why = refuse_reason(get_tree(), main)
+	if why != "":
+		refused = why
+		_end("refused: " + why)
+		return false
+	return true
+
+
+func _play_frame():
+	if not is_instance_valid(game) or not is_instance_valid(main) or main.game != game:
+		_end("the match was closed")
+		return
+	var why = refuse_reason(get_tree(), main)
+	if why != "":
+		refused = why
+		_end("refused: " + why)
+		return
+	if game.forfeit and game.forfeit_player != null:
+		_end("forfeit by P%d" % int(game.forfeit_player.id))
+		return
+	if game.game_finished:
+		return
+	for s in range(2):
+		var u = panels[s].get_node_or_null("%UndoButton")
+		if u != null and u.visible:
+			u.hide()
+	if game.game_paused and game.is_waiting_on_player() and game.p1_turn and game.p2_turn and game.current_tick != decision_tick:
+		_decision()
+	# Backfill any turn inputs missed by signals from ReplayManager once the turn starts executing.
+	if decision_tick >= 0 and not game.game_paused and inputs_at.has(decision_tick):
+		var ia = inputs_at[decision_tick]
+		if ia[0] == null or ia[1] == null:
+			for i in range(2):
+				if ia[i] == null:
+					var rec = ReplayManager.frames[i + 1].get(decision_tick + 1)
+					if rec != null:
+						ia[i] = {"action": rec.action, "data": _dup(rec.data), "extra": _dup(rec.extra)}
+			_maybe_queue(decision_tick)
+	var pp = main.ui_layer.get_node_or_null("%PausePanel") if main.ui_layer != null else null
+	var menu_open = pp != null and pp.visible
+	for s in range(2):
+		if seats[s] and picks[s] != null and not menu_open and panels[s].active and _fighter(s).state_interruptable:
+			if _holding(s):
+				_hold_clock(s)
+				continue
+			_submit(s)
+	for s in range(2):
+		if seats[s] and decision_tick == game.current_tick and submitted_for[s] != decision_tick and picks[s] == null:
+			var left = _clock_left(s + 1)
+			if left >= 0 and left <= BACKSTOP_S and panels[s].active:
+				picks[s] = {"action": "Continue", "data": null, "extra": null, "fallback": "clock while waiting"}
+				fallbacks += 1
+	_engine_frame()
+
+
+# --- turn holding and status text ---------------------------------------------------------------------------------
+
+func _holding(s):
+	var p = _person_seat()
+	if p < 0 or p == s or _person_locked():
+		return false
+	return is_instance_valid(panels[p]) and panels[p].active and _fighter(p).state_interruptable
+
+
+func _hold_clock(s):
+	if single_clock:
+		var t = _turn_timer(s + 1)
+		if t != null and not t.paused:
+			t.paused = true
+	if not cur.has("held_ms"):
+		cur["held_ms"] = OS.get_ticks_msec() - decision_msec
+
+
+func status_text():
+	if phase != PHASE_PLAYING or not is_instance_valid(game) or game.game_finished or not game.game_paused or decision_tick != game.current_tick:
+		return ""
+	if engine != null and not engine.is_ready():
+		return engine.status_text()
+	var owe = false
+	var held = false
+	for s in range(2):
+		if seats[s] and submitted_for[s] != decision_tick:
+			owe = true
+			if picks[s] != null:
+				held = true
+	if not owe:
+		return "HustleBot: locked in" if _person_seat() >= 0 and not _person_locked() else ""
+	if held:
+		return "HustleBot: locked in"
+	if _person_locked():
+		var left = (cur.get("hard_abs_us", 0) - OS.get_ticks_usec()) / 1e6
+		return "HustleBot: finishing... %d s" % int(ceil(max(0.0, left)))
+	return "HustleBot: thinking..."
+
+
+func _person_seat():
+	if seats[0] == seats[1]:
+		return -1
+	return 1 if seats[0] else 0
+
+
+func _person_locked():
+	var p = _person_seat()
+	return p >= 0 and lockin_tick[p] == decision_tick
+
+
+func _fighter(s):
+	return game.p1 if s == 0 else game.p2
+
+
+func _add_error(msg):
+	if errors.size() < MAX_ERRORS:
+		errors.append(msg)
+
+
+func _log_for(tick):
+	for i in range(turn_log.size() - 1, -1, -1):
+		if turn_log[i].tick == tick:
+			return turn_log[i]
+	return null
+
+
+# --- turn handling and action submission --------------------------------------------------------------------------
+
+func _decision():
+	decision_tick = game.current_tick
+	decision_msec = OS.get_ticks_msec()
+	decision_usec = OS.get_ticks_usec()
+	shown_win_est = pending_win_est
+	pending_win_est = null
+	if single_clock:
+		_clock_turn_start()
+	picks = [null, null]
+	for s in range(2):
+		pick_extra[s] = panels[s].get_extra() if seats[s] else null
+	cur = {"turn": turn, "tick": decision_tick, "hp": [game.p1.hp, game.p2.hp]}
+	for s in range(2):
+		if seats[s]:
+			cur["clock_open_s_%d" % (s + 1)] = _clock_left(s + 1)
+	turn_log.append(cur)
+	turn += 1
+
+
+func _submit(s):
+	var pk = picks[s]
+	picks[s] = null
+	if not _may_submit():
+		return
+	var f = _fighter(s)
+	var a = str(pk.get("action", "Continue"))
+	var d = pk.get("data")
+	var e = pk.get("extra")
+	if a != "Continue":
+		var st = f.state_machine.get_state(a)
+		if st == null or not st.is_usable():
+			illegal_prevented += 1
+			cur["illegal_prevented"] = a
+			a = "Continue"
+			d = null
+			e = null
+	if e == null:
+		e = pick_extra[s]
+	var left = _clock_left(s + 1)
+	submitted_for[s] = decision_tick
+	var e_log = _log_for(decision_tick)
+	if e_log != null:
+		e_log["submit_ms_%d" % (s + 1)] = OS.get_ticks_msec() - decision_msec
+		e_log["clock_at_submit_s_%d" % (s + 1)] = left
+		e_log["submitted_%d" % (s + 1)] = a
+		if pk.has("fallback"):
+			e_log["fallback_%d" % (s + 1)] = pk.fallback
+	panels[s].on_action_submitted(a, d, e)
+
+
+func _on_input(_action, _data, _extra, id):
+	if not is_instance_valid(game):
+		return
+	var t = game.current_tick
+	lockin_tick[id - 1] = t
+	if engine_mode and engine_wait and not seats[id - 1] and engine_sent_tick == t and engine != null:
+		engine.notify({"type": "locked_in", "turn": engine_turn - 1})
+	var f = _fighter(id - 1)
+	if not inputs_at.has(t):
+		inputs_at[t] = [null, null]
+	inputs_at[t][id - 1] = {"action": f.queued_action, "data": _dup(f.queued_data), "extra": _dup(f.queued_extra)}
+	var el = _log_for(t)
+	if el != null:
+		if not seats[id - 1]:
+			el["lockin_ms_%d" % id] = OS.get_ticks_msec() - decision_msec
+		el["played_%d" % id] = f.queued_action
+	_maybe_queue(t)
+
+
+func _maybe_queue(t):
+	var ia = inputs_at.get(t)
+	if ia == null or ia[0] == null or ia[1] == null:
+		return
+	inputs_at.erase(t)
+	engine_last_tick = t
+	engine_last_inputs = ia
+
+
+func _on_game_ended(_winner = null):
+	_end("finished")
+
+
+func _end(why):
+	_restore_panels()
+	if phase != PHASE_PLAYING:
+		return
+	phase = PHASE_ENDED
+	var w = null
+	var forfeit_seat = null
+	if is_instance_valid(game):
+		if game.p1.hp > game.p2.hp:
+			w = 0
+		elif game.p2.hp > game.p1.hp:
+			w = 1
+		if game.forfeit and game.forfeit_player != null:
+			forfeit_seat = int(game.forfeit_player.id) - 1
+			w = 2 - int(game.forfeit_player.id)
+	if engine_mode and engine != null and engine.is_ready() and engine_match != EMATCH_NONE:
+		if (why == "finished" or why.begins_with("forfeit")) and engine_match == EMATCH_OK and not engine_wait and is_instance_valid(game):
+			var emsg = {"type": "end", "turn": engine_turn, "winner": w, "snapshot": snapshot(game)}
+			if forfeit_seat != null:
+				emsg["forfeit"] = forfeit_seat
+			elif engine_last_inputs != null and engine_last_tick == engine_sent_tick:
+				emsg["inputs"] = engine_last_inputs
+			engine.request(emsg, self, "_on_engine_ignored")
+		else:
+			engine.request({"type": "abort", "reason": str(why)}, self, "_on_engine_ignored")
+	engine_wait = false
+	var hand_back = why.begins_with("engine stopped") or why.begins_with("refused:")
+	_release_clock(hand_back)
+	result = {
+		"why": why,
+		"winner": w,
+		"turns": turn,
+		"hp": [game.p1.hp, game.p2.hp] if is_instance_valid(game) else null,
+		"tick": game.current_tick if is_instance_valid(game) else null,
+		"wall_s": (OS.get_ticks_msec() - match_t0) / 1000.0,
+	}
+	emit_signal("match_done", match_summary())
+
+
+func match_summary():
+	return {
+		"result": result,
+		"turns": turn,
+		"illegal_prevented": illegal_prevented,
+		"fallbacks": fallbacks,
+		"timeouts": timeouts,
+		"errors": errors,
+		"watchdogs": watchdogs,
+		"panels_restored": panels_restored,
+		"engine": {
+			"mode_at_end": engine_mode,
+			"stats": engine_stats,
+			"host": engine.stats if engine != null else null,
+		},
+	}
+
+
+func _restore_panels():
+	for s in range(2):
+		var p = panels[s]
+		if panel_saved[s] == null or p == null or not is_instance_valid(p):
+			continue
+		p.set_process_input(true)
+		var sel = p.get_node_or_null("%SelectButton")
+		if sel != null and not sel.is_connected("pressed", p, "_on_submit_pressed"):
+			sel.connect("pressed", p, "_on_submit_pressed")
+		p.modulate = Color(1, 1, 1, 1)
+		var auto = p.get_node_or_null("%AutoButton")
+		if auto != null:
+			auto.disabled = panel_saved[s].auto_disabled
+			auto.set_pressed_no_signal(panel_saved[s].auto_pressed)
+		panel_saved[s] = null
+	panels_restored = true
+
+
+func finish_match():
+	_restore_panels()
+	phase = PHASE_IDLE
+
+
+func _dup(v):
+	if typeof(v) == TYPE_DICTIONARY or typeof(v) == TYPE_ARRAY:
+		return v.duplicate(true)
+	return v
+
+
+# --- compiled engine wire protocol --------------------------------------------------------------------------------
+
+func _engine_frame():
+	if not engine_mode:
+		return
+	if engine == null or engine.state == "failed":
+		_engine_lost(engine.reason if engine != null and engine.reason != "" else "the engine stopped")
+		return
+	if engine.state == "off":
+		if engine_match == EMATCH_NONE:
+			engine.ensure_started()
+			return
+		_engine_lost("the engine stopped")
+		return
+	var owe = false
+	for s in range(2):
+		if seats[s] and submitted_for[s] != decision_tick and picks[s] == null:
+			owe = true
+	var open_s = (OS.get_ticks_usec() - decision_usec) / 1e6
+	if not engine.is_ready():
+		if owe and decision_tick == game.current_tick and open_s > ENGINE_START_WAIT_S:
+			_engine_lost("it took too long to start")
+		return
+	if engine_match == EMATCH_NONE:
+		var md = game.match_data
+		var settings = {}
+		for k in md:
+			if typeof(md[k]) in [TYPE_INT, TYPE_REAL, TYPE_STRING, TYPE_BOOL]:
+				settings[k] = md[k]
+		engine_match = EMATCH_SENT
+		engine_match_usec = OS.get_ticks_usec()
+		engine.request({
+			"type": "match_start",
+			"p1": str(md.selected_characters[1].name),
+			"p2": str(md.selected_characters[2].name),
+			"seed": int(md.seed),
+			"settings": settings,
+			"seats": seats.duplicate(),
+			"think": ENGINE_THINK,
+			"style": engine_style,
+			"use_think_time": engine_use_think_time,
+			"cpu_mode": engine_cpu_mode,
+			"show_estimate": engine_show_estimate,
+		}, self, "_on_engine_match")
+		return
+	if engine_match != EMATCH_OK:
+		if (OS.get_ticks_usec() - engine_match_usec) / 1e6 > ENGINE_MATCH_S:
+			_engine_lost("no answer to the match start")
+		return
+	if engine_wait:
+		if (OS.get_ticks_usec() - engine_sent_usec) / 1e6 > engine_cap_s + ENGINE_GRACE_S:
+			_engine_lost("it didn't answer in time")
+		return
+	if not owe or decision_tick != game.current_tick or engine_sent_tick == decision_tick:
+		return
+	var msg = {"type": "decision", "turn": engine_turn, "snapshot": snapshot(game)}
+	if engine_turn > 0:
+		if engine_last_tick != engine_sent_tick or engine_last_inputs == null:
+			if open_s > 2.0:
+				_engine_lost("last turn's inputs were missing")
+			return
+		msg["inputs"] = engine_last_inputs
+	var clock = -1.0
+	for s in range(2):
+		if seats[s]:
+			var left = _clock_left(s + 1)
+			if left >= 0:
+				clock = left if clock < 0 else min(clock, left)
+	if clock >= 0:
+		msg["bot_clock_s"] = clock
+	if not engine.request(msg, self, "_on_engine_pick"):
+		_engine_lost(engine.reason if engine.reason != "" else "it stopped")
+		return
+	engine_wait = true
+	engine_sent_tick = decision_tick
+	engine_sent_usec = OS.get_ticks_usec()
+	engine_turn += 1
+	engine_stats.decisions += 1
+	cur["engine"] = {"sent_ms": open_s * 1000.0}
+	cur["hard_abs_us"] = decision_usec + int(engine_cap_s * 1e6)
+	var p = _person_seat()
+	if p >= 0 and lockin_tick[p] == decision_tick:
+		engine.notify({"type": "locked_in", "turn": engine_turn - 1})
+
+
+func _on_engine_match(r):
+	if not engine_mode or phase != PHASE_PLAYING or engine_match != EMATCH_SENT:
+		return
+	if r.get("type") == "match_started" and typeof(r.get("ok")) == TYPE_BOOL and not r.ok:
+		_engine_lost("it refused the match: %s" % str(r.get("message", r.get("refused", ""))))
+		return
+	if r.get("type") != "match_started" or typeof(r.get("ok")) != TYPE_BOOL:
+		_engine_lost("a malformed reply to the match start")
+		return
+	engine_match = EMATCH_OK
+
+
+func _parse_pick_reply(r):
+	if r.get("type") == "error":
+		return {"error": "error: %s" % str(r.get("message", ""))}
+	var turn_r = _integral(r.get("turn"))
+	if typeof(turn_r) != TYPE_INT or turn_r < 0 or turn_r >= engine_turn:
+		return {"error": "a malformed reply (turn)"}
+	for k in ["desynced", "fallback"]:
+		if r.has(k) and typeof(r[k]) != TYPE_BOOL:
+			return {"error": "a malformed reply (%s)" % k}
+	var got = [null, null]
+	var asked = []
+	for s in range(2):
+		if seats[s]:
+			asked.append(s)
+	if r.get("type") == "picks" and typeof(r.get("picks")) == TYPE_ARRAY and r.picks.size() == 2 and asked.size() == 2:
+		got = [r.picks[0], r.picks[1]]
+	elif r.get("type") == "pick" and asked.size() == 1 and _integral(r.get("seat")) == asked[0]:
+		got[asked[0]] = r
+	else:
+		return {"error": "unexpected reply %s" % str(r.get("type"))}
+	for s in asked:
+		if got[s] == null:
+			return {"error": "a reply without a pick for seat %d" % (s + 1)}
+	if turn_r != engine_turn - 1 or engine_sent_tick != decision_tick:
+		return {"stale": true}
+	var json_types = [TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_REAL, TYPE_STRING, TYPE_DICTIONARY, TYPE_ARRAY]
+	for g in got:
+		if g != null and (typeof(g) != TYPE_DICTIONARY or typeof(g.get("action")) != TYPE_STRING or str(g.get("action")) == ""
+				or not (typeof(g.get("data")) in json_types) or not (typeof(g.get("extra")) in json_types)
+				or (g.has("fallback") and not (typeof(g.fallback) in [TYPE_BOOL, TYPE_NIL]))):
+			return {"error": "a malformed pick"}
+	return {"picks": got}
+
+
+func _on_engine_pick(r):
+	engine_wait = false
+	if not engine_mode or phase != PHASE_PLAYING or not is_instance_valid(game):
+		return
+	var think_ms = (OS.get_ticks_usec() - engine_sent_usec) / 1000.0
+	var parsed = _parse_pick_reply(r)
+	if parsed.has("error"):
+		_engine_lost(parsed.error)
+		return
+	if parsed.get("stale", false):
+		return
+	var got = parsed.picks
+	engine_stats.think_ms.append(think_ms)
+	if r.has("win_est") and typeof(r.win_est) in [TYPE_INT, TYPE_REAL]:
+		pending_win_est = clamp(float(r.win_est), 0.0, 1.0)
+	elif r.has("estimate") and typeof(r.estimate) in [TYPE_INT, TYPE_REAL]:
+		pending_win_est = clamp(float(r.estimate) / 100.0, 0.0, 1.0)
+	var e = _log_for(engine_sent_tick)
+	if e != null:
+		e["engine"] = {"think_ms": think_ms, "desynced": r.get("desynced", false), "fallback": r.get("fallback", false)}
+		e["think_wall_ms"] = think_ms
+	for s in range(2):
+		if seats[s] and got[s] != null and submitted_for[s] != decision_tick and picks[s] == null:
+			picks[s] = {
+				"action": str(got[s].get("action", "Continue")),
+				"data": _from_json(got[s].get("data")),
+				"extra": _from_json(got[s].get("extra")),
+			}
+			if got[s].get("fallback", false):
+				picks[s]["fallback"] = "engine"
+				fallbacks += 1
+	if r.get("desynced", false):
+		engine_stats.desynced += 1
+		_engine_lost("it lost sync with the game")
+
+
+func _on_engine_ignored(_r):
+	pass
+
+
+# On any engine error, timeout, or desync: restore panels, stop the bot's clock, and hand the seat back.
+func _engine_lost(why):
+	if not engine_mode or not is_inside_tree() or get_tree() == null:
+		return
+	engine_stats.fallback_turn = turn
+	engine_stats.fallback_why = why
+	_add_error("turn %d: engine stopped: %s" % [turn, why])
+	# Keep engine_mode true until _end() runs so _end() sends an abort if the engine is still connected.
+	_end("engine stopped: " + why)
+	engine_mode = false
+
+
+func _integral(v):
+	if typeof(v) == TYPE_INT:
+		return v
+	if typeof(v) == TYPE_REAL and v == floor(v) and abs(v) < 1e15:
+		return int(v)
+	return null
+
+
+func _from_json(v):
+	match typeof(v):
+		TYPE_REAL:
+			return int(v) if v == floor(v) else v
+		TYPE_STRING:
+			return null if v == "[Object:null]" else v
+		TYPE_DICTIONARY:
+			var d = {}
+			for k in v:
+				d[k] = _from_json(v[k])
+			return d
+		TYPE_ARRAY:
+			var a = []
+			for x in v:
+				a.append(_from_json(x))
+			return a
+	return v
+
+
+# --- singleplayer ranked turn timer -------------------------------------------------------------------------------
+
+func _turn_timer(id):
+	return main.ui_layer.p1_turn_timer if id == 1 else main.ui_layer.p2_turn_timer
+
+
+func _clock_left(id):
+	if not is_instance_valid(main) or main.ui_layer == null or str(main.ui_layer.timer_mode) == "none":
+		return -1.0
+	var t = _turn_timer(id)
+	if t.is_stopped() or t.paused:
+		return -1.0
+	return t.time_left
+
+
+func _take_clock():
+	var ui = main.ui_layer
+	single_clock = str(ui.timer_mode) != "none"
+	if not single_clock:
+		return
+	for id in [1, 2]:
+		var t = _turn_timer(id)
+		if t.is_connected("timeout", ui, "_on_turn_timer_timeout"):
+			t.disconnect("timeout", ui, "_on_turn_timer_timeout")
+		if not t.is_connected("timeout", self, "_on_clock_timeout"):
+			t.connect("timeout", self, "_on_clock_timeout", [id])
+	ui.get_node("%P1TurnTimerLabel").show()
+	ui.get_node("%P2TurnTimerLabel").show()
+
+
+func _release_clock(stop_timers = false):
+	single_clock = false
+	if not is_instance_valid(main) or main.ui_layer == null:
+		return
+	var ui = main.ui_layer
+	for id in [1, 2]:
+		var t = _turn_timer(id)
+		if t.is_connected("timeout", self, "_on_clock_timeout"):
+			t.disconnect("timeout", self, "_on_clock_timeout")
+		if not t.is_connected("timeout", ui, "_on_turn_timer_timeout"):
+			t.connect("timeout", ui, "_on_turn_timer_timeout", [id])
+		if stop_timers:
+			t.stop()
+			t.paused = false
+	if stop_timers:
+		for node_path in ["%P1TurnTimerLabel", "%P2TurnTimerLabel", "%P1TurnTimerBar", "%P2TurnTimerBar"]:
+			var n = ui.get_node_or_null(node_path)
+			if n != null:
+				n.hide()
+
+
+func _clock_turn_start():
+	var ui = main.ui_layer
+	var mode = str(ui.timer_mode)
+	if not ui.game_started:
+		if mode == "chess":
+			ui.MIN_TURN_TIME = game.match_data.get("turn_min_length", ui.MIN_TURN_TIME)
+		elif mode == "increment":
+			ui.MIN_TURN_TIME = game.match_data.get("increment_per_turn", 0)
+		ui.p1_turn_timer.start()
+		ui.p2_turn_timer.start()
+		ui.game_started = true
+	elif mode == "default":
+		ui.p1_turn_timer.start(ui.turn_time)
+		ui.p2_turn_timer.start(ui.turn_time)
+	elif mode == "increment":
+		ui._apply_increment(1)
+		ui._apply_increment(2)
+		ui.p1_time_run_out = false
+		ui.p2_time_run_out = false
+	else:
+		for t in [ui.p1_turn_timer, ui.p2_turn_timer]:
+			if t.time_left < ui.MIN_TURN_TIME:
+				t.start(ui.MIN_TURN_TIME)
+	ui.p1_turn_timer.paused = false
+	ui.p2_turn_timer.paused = false
+	ui.get_node("%P1TurnTimerBar").show()
+	ui.get_node("%P2TurnTimerBar").show()
+
+
+func _on_clock_timeout(id):
+	if not single_clock or not is_instance_valid(game) or not is_instance_valid(main):
+		return
+	var ui = main.ui_layer
+	var t = _turn_timer(id)
+	if str(ui.timer_mode) == "increment":
+		var inc = float(game.match_data.get("increment_per_turn", 0))
+		if id == 1:
+			ui.p1_debt += inc
+			ui.p1_just_ran_out = true
+		else:
+			ui.p2_debt += inc
+			ui.p2_just_ran_out = true
+		t.start(inc)
+		_timed_out(id)
+		return
+	_timed_out(id)
+	t.wait_time = ui.MIN_TURN_TIME
+	t.start()
+	t.paused = true
+
+
+func _timed_out(id):
+	var s = id - 1
+	if not _may_submit():
+		return
+	if not seats[s]:
+		panels[s].timeout()
+	elif panels[s].active and not game.game_finished:
+		timeouts[s] += 1
+		_add_error("turn %d: P%d's clock ran out before the bot answered" % [turn, id])
+		picks[s] = null
+		submitted_for[s] = decision_tick
+		panels[s].on_action_submitted("Continue", null, pick_extra[s])
