@@ -615,7 +615,7 @@ details[open] .tog .h { display: inline; }
 .pill { font: 500 var(--fs-xs) var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--ink-2); background: var(--panel); }
 .pill.closed { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 45%, var(--line)); background: var(--loss-soft); }
 
-/* Submit: sign in with Hugging Face, add the two nets, name the bot */
+/* Submit: sign in with Hugging Face, add your value net, name the bot */
 .submitform { display: flex; flex-direction: column; gap: var(--s5); }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
 .step { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s4) var(--s5); display: flex; flex-direction: column; gap: var(--s3); }

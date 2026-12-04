@@ -60,7 +60,7 @@ ENTRY_KEYS = {"name", "owner", "bundle_sha256", "candidate_set", "settings", "no
 SPEC = ROOT / "arena" / "spec.json"  # the Arena's pinned versions: candidate set, net features
 BOTS = ROOT / "arena" / "bots.json"  # bots already entered
 # Search settings an entry may set: none. Every entry plays the Arena's one search (arena/spec.json "search") with its
-# own two nets, so `settings`, when present, must be empty.
+# own value net, so `settings`, when present, must be empty.
 SETTINGS: dict[str, tuple] = {}
 
 
@@ -119,7 +119,7 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
     spec = arena_spec()
     cset = entry.get("candidate_set")
     if type(cset) is not int:
-        bad.append("candidate_set: the candidate set your nets were trained on (a whole number)")
+        bad.append("candidate_set: the candidate set your value net was trained on (a whole number)")
     elif spec and cset != spec["candidate_set"]:
         bad.append(f"candidate_set: the Arena plays candidate set {spec['candidate_set']}; nets trained on set {cset} "
                    f"aren't compatible")
@@ -132,7 +132,7 @@ def check_entry(entry: object, author: str | None = None, entered: list | None =
     for k in settings:
         if k not in SETTINGS:
             bad.append(f"settings: {q(k, 30)} isn't a setting; every entry plays the Arena's one search with its own "
-                       f"nets, so an entry takes no search settings")
+                       f"value net, so an entry takes no search settings")
     for e in entered or []:
         if isinstance(name, str) and e.get("name") == name:
             bad.append(f"name: {q(name)} is already entered; a new version needs a new name (like {name}-2)")

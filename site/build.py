@@ -195,7 +195,7 @@ WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behin
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
     "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
-    "04061baae07d": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (full search, before its first rated game)
+    "6b8476ce4a57": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (full search, before its first rated game)
 }
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
@@ -1053,7 +1053,7 @@ def era_format(aspec: dict, house_names: list[str]) -> str:
                 f'features v{" or v".join(map(str, feats)) or "?"}.')
     fine = (f'<details class="explain"><summary>The fine print</summary><div><ul>'
             + (f'<li><b>Opponents:</b> {esc(opp)} (the house bot) and every other entry.</li>' if opp else "")
-            + f'<li><b>Bot file:</b> {bot_line} Nothing you send is run as '
+            + f'<li><b>{"Bot file" if k else "Value net"}:</b> {bot_line} Nothing you send is run as '
             f'code.</li><li><b>Ratings:</b> a Bradley&ndash;Terry fit over every rated game of the era, with 95% '
             f'intervals.</li><li><b>Pinned:</b> '
             + (f'evaluation {esc(aspec["evaluation"])}, the code at git tag <a href="{REPO}/tree/{era_tag(aspec)}">'
@@ -1150,8 +1150,7 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
 
 # The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
 # sign-in (PKCE, no secret): it reads the value net's metadata in the browser (a .npz is a zip of .npy arrays),
-# extracts the value net if a packed two-net bot.npz is dropped, then uploads value.npz as a pull request on the
-# dataset, and lists the player's entries with the checker's replies.
+# then uploads value.npz as a pull request on the dataset, and lists the player's entries with the checker's replies.
 SUBMIT_JS = r"""<script type="module">
 import { oauthLoginUrl, oauthHandleRedirectIfPresent, uploadFiles } from "https://cdn.jsdelivr.net/npm/@huggingface/hub@2.17.10/+esm";
 const root = document.getElementById("hfsubmit");
@@ -1260,7 +1259,7 @@ if (root && !root.dataset.ready) {
     for (const name of Object.keys(z.entries)) if (name.startsWith("value.")) files.push([name.slice(6), await bytesOf(z, name)]);
     return zipStored(files);
   }
-  // Accept either a value.npz or an older packed two-net bot.npz (whose value.* arrays are extracted).
+  // Read a value.npz (or extract value.* from a yomibench-bot archive).
   async function classify(file) {
     const z = await readZip(file), top = await metaOf(z, "meta.npy");
     if (top && top.format === "yomibench-bot") {

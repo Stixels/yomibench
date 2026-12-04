@@ -14,7 +14,7 @@
  ],
  "matchup_weights": "uniform across all 5 characters: equal pairs per pairing for every character pair (all 25 pairings, seat-swapped)",
  "search": "full: double-oracle search over every move on candidate set 7 with factor refinement, top-2 fine DI, the L1 toggle verification pass and coarse-to-fine XY aim refinement, scored by each bot's value net (make_bot spec full:VALUE.npz)",
- "budget": "the same per move for every bot: the candidate set, solver and pass preview caps in arena/spec.json, never seconds",
+ "budget": "the same per move for every bot: the candidate set, solver and pass budgets pinned by arena/spec.json, never seconds",
  "entry_settings": "none: every entry plays the same full search with its own value net",
  "house": "house generations from the current era enter as gen-N, owner house (starting with gen-20 and gen-21)"
 }
