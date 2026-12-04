@@ -105,7 +105,7 @@ def launch_game(game_dir: Path, run_dir: Path, port: int, out: Path, *, p1: str 
             game_args.append("--yomi-human-autoplay")
             if speed:
                 game_args.append(f"--yomi-human-speed={speed:g}")
-        if mute or autoplay:  # every automated or test launch is muted (user rule); a person's keeps sound
+        if mute or autoplay:  # automated or test launches are always muted; interactive play keeps sound
             game_args += ["--audio-driver", "Dummy"]
         Path(out).mkdir(parents=True, exist_ok=True)
         with open(Path(out) / "game-stdout.log", "ab") as stdout:

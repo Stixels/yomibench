@@ -20,8 +20,8 @@ SPEC = ROOT / "arena" / "spec.json"
 
 def pool_eval_args(spec: dict, bot: str, vs: str, pairs: int, engine: str, procs: int, results: Path,
                    seed: int = 1) -> list[str]:
-    """pool_eval's arguments for `bot` against `vs` under `spec`, with the runner's own options (fleet arena_run's
-    pool_args) except the pair count, the seed and the output."""
+    """pool_eval's arguments for `bot` against `vs` under `spec`, matching the Arena spec except for
+    the pair count, seed, and output path."""
     search = spec["search"]
     args = ["--quick", "--candidate", f"{search}:{bot}", "--previous-best", f"{search}:{vs}",
             "--characters", ",".join(spec["characters"]), "--pairs", str(pairs),

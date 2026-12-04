@@ -32,7 +32,7 @@ own recent ranked records:
   row does. Games from the opening have no `start` in their header.
 
 Gates, screens and the control never use sampled starts: they play tools/pool_eval.py, which doesn't
-read this flag (tools/round3_loop.py refuses a pool_eval command line naming it). Training reads
+read this flag. Training reads
 sampled-start records like any other, at weight 1; `train --exclude-sampled-starts` (or the record
 filter's "exclude_sampled_starts": true) leaves them out of every split, e.g. for a holdout.
 """

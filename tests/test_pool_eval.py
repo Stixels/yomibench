@@ -349,7 +349,7 @@ def test_microshards_cover_a_per_pairing_schedule_once_and_an_early_look_sees_ev
     from collections import Counter
 
     focus = _sched(212, FOCUS)
-    n = math.ceil(212 / 5)  # round3_loop: 5 pairs per microshard
+    n = math.ceil(212 / 5)  # 5 pairs per microshard
     shards = [pool.shard_games(focus, k, n) for k in range(n)]
     every = Counter(g for s in shards for g in s)
     assert every == Counter(pool.shard_games(focus, 0, 1)) and set(every.values()) == {1}

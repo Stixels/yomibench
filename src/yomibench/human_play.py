@@ -1482,8 +1482,8 @@ def add_play_args(ap: argparse.ArgumentParser) -> None:
 
 
 def check_deadline_args(args: argparse.Namespace) -> None:
-    """The launcher's deadline flags can only tighten the deadline, never loosen it (user decision,
-    the bot always answers before the game's turn timer)."""
+    """The launcher's deadline flags can only tighten the deadline, never loosen it
+    (so the bot always answers before the game's turn timer)."""
     m, f = getattr(args, "deadline_margin", None), getattr(args, "deadline_fraction", None)
     if m is not None and m < anytime.DEADLINE_MARGIN_S:
         raise SystemExit(f"--deadline-margin can only tighten the deadline: at least {anytime.DEADLINE_MARGIN_S} s, not {m}")

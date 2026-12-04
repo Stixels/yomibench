@@ -67,16 +67,6 @@ def test_select_keeps_the_best_or_the_last_epoch_and_records_it(games, tmp_path,
     assert m["outcome_positions"] == m["train_positions"] - m["value_only_positions"]
 
 
-@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / "tools" / "round3_loop.py").exists(),
-                    reason="the fleet loop isn't part of this build")
-def test_the_round3_trainer_trains_a_fixed_three_epochs_and_keeps_the_last():
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-    from round3_loop import TRAIN_SETTINGS
-
-    s = TRAIN_SETTINGS
-    assert s[s.index("--epochs") + 1] == "3" and s[s.index("--select") + 1] == "final"
-
-
 # --- auxiliary hp-margin head -----------------------------------------------------------------
 
 def test_final_hp_margin_comes_from_the_result(games):
