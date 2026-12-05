@@ -1,8 +1,7 @@
 """Quick-turn menus picked by a policy net (cheap_cap_policy `policy40+gumbel8`, `policy40+gumbel8+parryx6`).
 
-Off by default. Human play uses it through yomibench.anytime (human_play --quick-policy PATH
---quick-policy-sha256 SHA): its emergency quick turn, the production search's double-oracle warm start and
-the two-decision stages' child menus. The code is public; a policy file ships only with a bot build.
+Off by default. `yomibench.anytime` uses it for its emergency quick turn, the production search's double-oracle
+warm start, and the two-decision stages' child menus. The code is public; a policy file ships only with a bot build.
  A quick (playout-capped) decision searches a short menu of each seat's candidates; today
 `playout.cap_candidates(48, "options-shuffle")` picks it without looking at the position. Here a pinned
 policy net (yomibench.policy.PolicyNet, trained on full-turn search mixes; pure numpy inference) scores the

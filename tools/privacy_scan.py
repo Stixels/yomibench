@@ -33,7 +33,7 @@ GENERIC = [
     (r"\bA\d{2,3}\b", "action number"),
     (r"(?i)coordination thread|\bthe coordinator\b|user (?:said|decided|asked|decision|rule)|\(user \d{4}-|\bowner[, ]+\d{1,2}/\d{1,2}|\bcoordination \d{1,2}/\d{1,2}", "internal process"),
     (r"(?i)the user'?s (?:decision|own play|monitors)|\bagent (?:starts|launched)", "internal process"),
-    (r"(?i)\bround3_loop\b", "private training script"),
+    (r"(?i)\bround3_loop\b|packaging/windows|friends' build", "private tooling"),
     (r"\(#\d{2,4}\)|\bPR ?#\d{2,4}\b|(?<![\w&])#1\d\d:", "private PR reference"),
     (r"claude:viewport|Staged Site", "preview tool"),
 ]
