@@ -524,13 +524,20 @@ func public_reason():
 			return "not in this build"
 		FAIL_BLOCKED:
 			if OS.get_name() == "Windows":
-				return "hustlebot-engine.exe was blocked by antivirus. Open Windows Security -> Virus & threat protection -> Protection history -> Allow on device (or exclude %APPDATA%\\YourOnlyMoveIsHUSTLE\\hustlebot\\), then reopen this panel."
+				return "blocked by antivirus? Open HustleBot's panel for steps"
 			return "couldn't start (blocked by security software?)"
 		FAIL_GAME_VERSION:
 			return "it doesn't match this game version yet"
 		FAIL_SETUP:
 			return "its setup failed"
 	return "it stopped"
+
+
+# Longer wrapped text for the HustleBot setup panel (`opts.engine`, which has autowrap).
+func panel_reason():
+	if fail_code == FAIL_BLOCKED and OS.get_name() == "Windows":
+		return "hustlebot-engine.exe was probably blocked by antivirus. Open Windows Security -> Virus & threat protection -> Protection history -> Allow on device (or exclude %APPDATA%\\YourOnlyMoveIsHUSTLE\\hustlebot\\), then reopen this panel."
+	return public_reason()
 
 
 func _process(_delta):

@@ -242,7 +242,7 @@ func _menu_frame(main):
 					et = "Restarting HustleBot's engine..."
 					engine_host.ensure_started()
 				else:
-					et = "Engine unavailable: " + engine_host.public_reason()
+					et = "Engine unavailable: " + engine_host.panel_reason()
 			ENGINE_HOST_SCRIPT.STATE_OFF:
 				et = "Engine: starts with the match"
 			_:
