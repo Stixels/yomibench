@@ -351,8 +351,7 @@ def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):
 
 
 def test_the_play_page_stays_hidden_until_a_current_mod_ships(tmp_path):
-    """Owner, 12/1/26: the vs-bot mod's page is out of date, so while PLAY_PUBLIC is off no page links to /play/ (nav,
-    hero, cards, footer) and /play/ redirects to the Arena."""
+    """While PLAY_PUBLIC is off, no page links to /play/ (nav, hero, cards, footer) and /play/ redirects to the Arena."""
     assert sb.PLAY_PUBLIC is False
     out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)], docs={**DOCS, "PLAYING.md": "# Play\n"})
     assert "url=../" in read(out, "/play/")

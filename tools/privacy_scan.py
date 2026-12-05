@@ -31,8 +31,9 @@ GENERIC = [
     (r"(?i)human-replays|ranked replays", "human-replay corpus"),
     (r"(?i)yomisim", "private simulator"),
     (r"\bA\d{2,3}\b", "action number"),
-    (r"(?i)coordination thread|\bthe coordinator\b|user (?:said|decided|asked)", "internal process"),
+    (r"(?i)coordination thread|\bthe coordinator\b|user (?:said|decided|asked|decision|rule)|\(user \d{4}-|\bowner[, ]+\d{1,2}/\d{1,2}|\bcoordination \d{1,2}/\d{1,2}", "internal process"),
     (r"(?i)the user'?s (?:decision|own play|monitors)|\bagent (?:starts|launched)", "internal process"),
+    (r"(?i)\bround3_loop\b", "private training script"),
     (r"\(#\d{2,4}\)|\bPR ?#\d{2,4}\b|(?<![\w&])#1\d\d:", "private PR reference"),
     (r"claude:viewport|Staged Site", "preview tool"),
 ]
@@ -54,7 +55,7 @@ ALLOW_LINES = [
 ]
 BAD_EXT = {".pck", ".tscn", ".tres", ".import", ".ogg", ".wav", ".mp3", ".exe", ".dll", ".so", ".dylib",
            ".x86_64", ".npz", ".gz", ".jsonl", ".tar", ".zip", ".whl", ".bundle", ".pyc", ".replay"}
-# Data files the site reads, allowed despite their extension: the Arena's rated results (fleet/arena_run.py collect).
+# Data files the site reads, allowed despite their extension: the Arena's rated results.
 # They are still scanned as text, and a row naming a host or machine is refused.
 DATA_OK = re.compile(r"arena/results/[\w.-]+\.jsonl")
 HOST_KEY = re.compile(r'"host(?:name)?"\s*:', re.IGNORECASE)

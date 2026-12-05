@@ -42,7 +42,7 @@ discards the cache and rebuilds it. Derived data: never commit it.
 One writer at a time: build and build_cands hold the cache directory's `cache.lock` (O_EXCL, holding
 {pid, host, at}; a holder on this host whose PID is gone is stale and removed) from reading the
 manifest to writing it, and wait for a live holder. So a fit's own build and the trainer's
-encode-at-extract child (`build --append-only`, round3_loop --encode-at-extract) never write one
+encode-at-extract child (`build --append-only`) never write one
 cache at once, and whichever comes second finds the other's games already encoded. `--append-only`
 only adds games: where a rebuild is due it changes nothing and leaves the rebuild to the next fit.
 
@@ -61,7 +61,7 @@ run without those flags never reads or builds it. Layout:
                     renormalized mix probability), and the candidate table rows this shard added:
                     unums.npy (float32, rows x policy.N_CAND), uact.npy / udkey.npy (int32 name ids)
 
-Shared windows (`open_cached(share_dir=DIR)`, train --share-window; round3_loop --share-window): the arms
+Shared windows (`open_cached(share_dir=DIR)`, train --share-window): the arms
 of a fit round select the same window from the same caches, and selecting it (select_rows over every
 turn, then the vocab pass over the training rows' category ids) is most of a cached load. open_cached
 splits the load into _select_window, whose result is small (per split: the games with selected rows,

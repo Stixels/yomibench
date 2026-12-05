@@ -216,8 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     lg = sub.add_parser("ledger", help="summarize or validate the metrics ledger (see src/yomibench/ledger.py)",
                         add_help=False)
     lg.add_argument("rest", nargs=argparse.REMAINDER)
-    for name, text in (("bundle", "pack or check a model bundle for the ladder (docs/MATCHES.md)"),
-                       ("ladder", "a persistent Elo ladder of model bundles (docs/MATCHES.md)")):
+    for name, text in (("bundle", "pack or check a model bundle"),
+                       ("ladder", "a persistent Elo ladder of model bundles")):
         sp_ = sub.add_parser(name, help=text, add_help=False)
         sp_.add_argument("rest", nargs=argparse.REMAINDER)
 

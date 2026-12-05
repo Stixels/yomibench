@@ -1,12 +1,12 @@
-# The game mod
+# The game mods
 
-Two pieces of GDScript run inside the game's own executable. Nothing from the game is in this repository: only
+Two sets of GDScript run inside the game's own executable. Nothing from the game is in this repository: only
 these scripts, which call the game's own scenes and methods.
 
 | Folder | What it is |
 |---|---|
 | `mod/YomiBench/` | the **engine server**: turns a headless copy of the game into a protocol engine (`docs/PROTOCOL.md`) on 127.0.0.1 |
-| `mod/YomiBenchVsBot/` | the **vs-bot mod**: adds Multiplayer (vs bot) to the menu (`docs/PLAYING.md`) |
+| `mod/HustleBot/` | the **HustleBot mod front-end**: adds **Singleplayer (HustleBot)** to the main menu and talks over 127.0.0.1 to the bundled offline engine (`docs/PLAYING.md`) |
 
 ## How the engine server runs
 

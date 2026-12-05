@@ -232,8 +232,8 @@ def utc_from_epoch(t: float) -> str:
 def git_info(repo: Path = REPO) -> dict[str, Any]:
     """Source commit, whether tracked files differ from it, and when they do, `patch_hash`: sha256
     of `git diff HEAD` (16 hex digits), so two dirty runs can tell whether they ran the same code.
-    metrics/ is left out of both: every append changes the ledger. The frozen Windows app
-    (packaging/windows) has no checkout: it reports the commit its build baked in."""
+    metrics/ is left out of both: every append changes the ledger. A frozen build
+    without a git checkout reports the commit baked into `_build_info.json`."""
     if getattr(sys, "frozen", False):
         try:
             return json.loads(Path(__file__).with_name("_build_info.json").read_text(encoding="utf-8"))

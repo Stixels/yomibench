@@ -1,6 +1,6 @@
 """Markdown report for a tools/move_coverage.py run (coverage.json, events.jsonl, discretization.jsonl).
 
-    uv run python tools/move_coverage.py report --out runs/coverage --md docs/testing/move-coverage.md
+    uv run python tools/move_coverage.py report --out runs/coverage --md runs/coverage/report.md
 """
 
 from __future__ import annotations

@@ -1,0 +1,57 @@
+HustleBot: an AI opponent for Your Only Move Is HUSTLE, offline on your own PC.
+
+How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> Start.
+- Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
+  ranked clock: each side has a 15-minute chess clock that runs only while that side is choosing, and at least 15 s
+  every turn. HustleBot manages its ranked clock automatically and answers promptly once you lock in.
+- HustleBot enters every match in its signature look (crisp white with a deep navy outline, electric-blue accents,
+  aura, and electric hitsparks; no DLC required). Your fighter's look is not changed.
+- Panel options (saved in user://hustlebot.cfg):
+  - Bot mode: Full (default; keeps searching deeper while you decide, up to its ranked-clock budget, and stops when you
+    lock in — deeper lookahead, ~1 CPU core while you choose) or Light (stops right after its ~0.4 s base search and
+    idles at ~0% CPU while you decide — much lower CPU/battery use).
+  - Bot style: Unpredictable (default; mixes its moves so it can't be read) or Strongest move (plays its top move,
+    while keeping Burst mixed).
+  - Show bot's win estimate (off by default): shows HustleBot's estimated win chance from the previous turn (est. NN%)
+    on the bottom bar.
+- It plays like an online match: you both lock in at the same time, and HustleBot's move stays hidden until you have
+  locked in yours (its panel shows nothing before that). You can click moves on its greyed panel to preview them;
+  that only changes the preview.
+- The bottom bar says what it is doing: "HustleBot: thinking...", "HustleBot: locked in" (it has chosen; you won't see
+  what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
+  chosen and waits for you, its clock is stopped. The bottom bar hides automatically when Pause or the bottom-center
+  "^" options bar is open.
+- After the match: Rematch (the same choices again), Change settings (returns directly to HustleBot's panel), Main menu,
+  or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
+- Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
+
+Singleplayer only. It refuses to run in online matches, lobbies, direct connect, spectating and replays, and it
+stops without another move if one of those starts. It plays the five base characters, on game version 1.10.0-steam.
+Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
+stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
+("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
+(a mod that may change the base characters). Your move: HustleBot only learns THAT you locked in; your move itself is
+used only after the turn plays out, never for its own choice.
+
+It plays only through the game's own action panel, with the same moves a person could pick. If the engine stops
+responding or hits an error, HustleBot hands its seat back to you. No script of the game is replaced or extended.
+
+Its engine (Windows and Linux / Steam Deck): HustleBot thinks with a compiled engine bundled in the Workshop package
+(engine/, see NOTICE-engine.txt). It starts in the background when you open HustleBot's panel, in about 0.2 s, with no
+setup wait (the first time, it is copied to the game's user folder in a moment). It always runs politely at low priority
+so your game and other apps come first, uses about one CPU core while it thinks (or idles near 0% in Light mode) and
+typically 50-100 MB of memory (briefly up to about 300 MB on its deepest thinking), talks only to the game on this PC
+(127.0.0.1, never the network), goes to sleep about a minute after the last HustleBot match (it starts again by itself
+when you play), and exits when the game exits. The game itself stays smooth while HustleBot thinks.
+Files: only in the game's user folder: user://hustlebot.cfg (the panel's choices) and user://hustlebot/ (a copy of the
+engine, its status files and small logs; delete the folder to remove them). No record of your games is kept.
+Achievements: in a match against HustleBot they follow the game's usual singleplayer rules.
+
+Its networks were trained only on its own games against itself: no human replays or player data.
+
+A fan mod. Not made or endorsed by Ivy Sly. Your Only Move Is HUSTLE and all of its files belong to Ivy Sly; none
+of them are in this mod.
+
+Made by Stixels for the YomiBench project (https://stixels.github.io/yomibench/). HustleBot's GDScript front-end is
+MIT licensed: see LICENSE-HustleBot.txt. The compiled engine (engine/) is not: see NOTICE-engine.txt; in the packaged
+mod, the third-party components inside it are listed with their licences in THIRD-PARTY-LICENSES.txt.

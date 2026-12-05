@@ -5,7 +5,7 @@
     verify(out)                              # every listed record there with its sha256, nothing else
     check_disjoint(eval_files, train_files)  # refuse a seed or record sha256 shared with training
 
-Round 3's trainer freezes one from gate games (tools/round3_loop.py --eval-from-gates) and passes it
+A trainer can freeze one from gate games and pass it
 to `yomibench.train --eval-dir`. Training verifies an eval folder that has a manifest and checks it
 against every record in its training folders, so those games are never trained on (see
 yomibench.train.select_files).

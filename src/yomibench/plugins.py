@@ -7,12 +7,12 @@ A plugin is a module with any of:
   `"batch"`, the batch self-play engine (`batch_selfplay_parts`, `batch_arena_engines`, `BatchEngine`,
   `BatchValue`) that `selfplay`/`arena --engine batch`, tools/pool_eval.py, tools/explain_game.py and
   tools/do_check.py use;
-- `MOD_OVERLAYS = {"YomiBench/<file>" or "YomiBenchVsBot/<file>": path}`: files copied over (or next to) the mod's
-  own when a run dir or the VsBot mod is built.
+- `MOD_OVERLAYS = {"YomiBench/<file>": path}`: files copied over (or next to) the mod's
+  own when a run dir is built.
 
 Plugin modules come from, in order: the `yomibench.engines` entry-point group of installed distributions, the
 local config's `[plugins] modules` (yomibench.localconfig), and `$YOMIBENCH_ENGINE_PLUGINS` (comma-separated).
-A module that isn't installed is skipped; an error inside one is raised. See docs/PLUGINS.md.
+A module that isn't installed is skipped; an error inside one is raised.
 
 `load()` runs from `yomibench/__init__.py`, on the importing (main) thread, before any engine thread or pool
 starts: some native extensions must not be imported first by a short-lived worker thread.
@@ -77,7 +77,7 @@ def batch() -> ModuleType:
 
 
 def mod_overlays(mod: str) -> dict[str, Path]:
-    """{file name: source path} that plugins add to or replace in mod folder `mod` ("YomiBench", "YomiBenchVsBot")."""
+    """{file name: source path} that plugins add to or replace in mod folder `mod` (e.g. "YomiBench")."""
     out: dict[str, Path] = {}
     for m in load():
         for key, path in getattr(m, "MOD_OVERLAYS", {}).items():

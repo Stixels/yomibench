@@ -25,7 +25,7 @@ def fake_plugin(tmp_path, monkeypatch):
     mod = types.ModuleType("fakeplug")
     mod.ENGINES = {"fake": lambda spec, cset: ("fake-engine", spec, cset)}
     mod.HOOKS = {"batch": "fakeplug_batch"}
-    mod.MOD_OVERLAYS = {"YomiBench/Extra.gd": overlay, "YomiBenchVsBot/VsBot.gd": overlay}
+    mod.MOD_OVERLAYS = {"YomiBench/Extra.gd": overlay, "HustleBot/Extra.gd": overlay}
     monkeypatch.setitem(sys.modules, "fakeplug", mod)
     monkeypatch.setitem(sys.modules, "fakeplug_batch", batch)
     monkeypatch.setenv("YOMIBENCH_ENGINE_PLUGINS", "fakeplug,not_installed_anywhere")
@@ -50,7 +50,7 @@ def test_a_plugin_serves_engines_hooks_and_overlays(fake_plugin, tmp_path):
     assert engine.connect("fake:x") == ("fake-engine", "fake:x", None)
     assert plugins.batch().batch_arena_engines() == "arena"
     assert set(plugins.mod_overlays("YomiBench")) == {"Extra.gd"}
-    assert set(plugins.mod_overlays("YomiBenchVsBot")) == {"VsBot.gd"}
+    assert set(plugins.mod_overlays("HustleBot")) == {"Extra.gd"}
 
 
 def test_run_dirs_get_overlays_and_lose_stale_ones(fake_plugin, tmp_path):

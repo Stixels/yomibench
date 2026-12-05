@@ -1,4 +1,4 @@
-"""Locked settings (human_play.Session lock_settings, --lock-settings): the friends' build plays ranked only."""
+"""Locked settings (human_play.Session lock_settings, --lock-settings): ranked-only builds lock match settings."""
 from types import SimpleNamespace
 
 import pytest
