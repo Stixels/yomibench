@@ -20,15 +20,49 @@ const MODE_NAMES = ["Full", "Light"]
 const STYLE_KEYS = ["unpredictable", "strongest"]
 const STYLE_NAMES = ["Unpredictable", "Strongest move"]
 const RANKED = {
-	"stage_width": 600,
-	"game_length": 3000,
-	"starting_meter": "1.5",
+	"always_perfect_parry": false,
+	"asymmetrical_clashing": false,
+	"asymmetrical_health_meter": false,
+	"brace_enabled": false,
+	"burst_enabled": true,
+	"burst_parry_combo_scaling": "0.85",
 	"ceiling_height": 500,
+	"char_distance": 125,
+	"char_height": 0,
+	"clashing_enabled": true,
+	"di_combo_limit": 15,
+	"di_enabled": true,
+	"extremely_turbo_mode": false,
+	"frame_by_frame": false,
+	"game_length": 3000,
+	"global_damage_modifier": "1",
+	"global_gravity_modifier": "1",
+	"global_hitstop_modifier": "1",
+	"global_hitstun_modifier": "1",
+	"gravity_enabled": true,
 	"has_ceiling": true,
-	"timer_mode": "chess",
-	"turn_time": 15,
-	"turn_min_length": 15,
+	"increment_max_time": 0,
+	"increment_per_turn": 7,
+	"increment_starting_time": 0,
+	"infinite_resources": false,
+	"max_di_scaling": "6",
+	"min_di_scaling": "1",
+	"one_hit_ko": false,
+	"p1_starting_health": 100,
+	"p1_starting_meter": "0",
+	"p2_dummy": false,
+	"p2_starting_health": 100,
+	"p2_starting_meter": "0",
+	"parry_combo_scaling": "0.85",
+	"prediction_enabled": true,
+	"prorated_di": true,
 	"sadness_enabled": true,
+	"stage_width": 600,
+	"starting_meter": "1.5",
+	"timer_mode": "chess",
+	"turbo_mode": false,
+	"turn_min_length": 15,
+	"turn_time": 15,
 }
 const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
@@ -212,12 +246,42 @@ func _make_bot():
 	return true
 
 
+func _stop_detail(why):
+	if engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:
+		return engine_host.public_reason()
+	var w = why
+	for prefix in ["engine stopped: ", "bot error: "]:
+		if w.begins_with(prefix):
+			w = w.substr(prefix.length())
+			break
+	w = w.strip_edges()
+	if w.begins_with("it lost sync"):
+		return "lost sync with the game"
+	if w.begins_with("it refused the match") or w.find("plays the ranked settings only") >= 0:
+		return "match settings didn't match ranked"
+	if w.begins_with("last turn's inputs were missing"):
+		return "last turn's inputs were missing"
+	if w.begins_with("it didn't answer in time"):
+		return "timed out waiting for a move"
+	if w.begins_with("no answer to the match start"):
+		return "timed out starting the match"
+	if w.begins_with("it took too long to "):
+		return "took too long to start"
+	if w.begins_with("a malformed reply"):
+		return "unexpected reply from engine"
+	if w.begins_with("error:"):
+		return "engine error"
+	if w == "" or w == "the engine stopped" or w == "it stopped":
+		return "it stopped"
+	return w if w.length() <= 48 else w.substr(0, 45) + "..."
+
+
 func _on_match_done(summary):
 	var why = str(summary.get("result", {}).get("why", ""))
 	if why.begins_with("engine stopped") or why.begins_with("bot error"):
 		var main = get_tree().current_scene
 		if main != null and main.has_method("_on_match_ready"):
-			var detail = engine_host.public_reason() if engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED else "it stopped"
+			var detail = _stop_detail(why)
 			_notice(main, "HustleBot's engine stopped (%s). Its seat is yours to play." % detail)
 	bot.finish_match()
 
@@ -609,7 +673,9 @@ func _start_co(main):
 	if typeof(sc) != TYPE_DICTIONARY or sc.get(1) == null or sc.get(2) == null:
 		_notice(main, "HustleBot: the fighters couldn't be picked")
 		return false
-	var data = css.get_match_data()
+	var data = css.get_match_data().duplicate()
+	# Reset every gameplay and clock rule on this match copy so prior Singleplayer rule tweaks
+	# never leak into HustleBot matches (leaving the player's saved UI options untouched).
 	for k in RANKED:
 		var v = RANKED[k]
 		match typeof(data.get(k)):
