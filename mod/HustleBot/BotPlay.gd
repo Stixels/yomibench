@@ -344,6 +344,7 @@ func _open_panel(main):
 	_fill_panel()
 	panel.show()
 	opts.start.grab_focus()
+	engine_host.retry_if_blocked()
 	engine_host.ensure_started()
 
 
