@@ -70,6 +70,21 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
 
     botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
     assert botplay.count("const ENGINE_DEV = false") == 1
+    assert "css.get_match_data().duplicate()" in botplay
+    for rule_key in (
+        "gravity_enabled",
+        "infinite_resources",
+        "clashing_enabled",
+        "one_hit_ko",
+        "turbo_mode",
+        "p2_dummy",
+        "stage_width",
+        "timer_mode",
+    ):
+        assert f'"{rule_key}"' in botplay, f"RANKED must reset {rule_key}"
+    assert "func _stop_detail(why):" in botplay
+    assert "lost sync with the game" in botplay
+    assert "match settings didn't match ranked" in botplay
 
 
 def test_authored_docs_have_no_draft_or_internal_wording():
