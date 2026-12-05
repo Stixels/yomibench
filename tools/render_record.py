@@ -282,11 +282,14 @@ def _record_bot_names(head: dict) -> tuple[str | None, str | None]:
     return out[0], out[1]
 
 
+BOT_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
+
+
 def lookup_bot_style(bot_name: str | None, styles_dir: Path | None, hustlebot_style: bool = False):
     """Find a bot's style in `styles_dir` (<name>/style.json, <name>.json, or <name>.style), or HustleBot's style."""
     if not bot_name:
         return None
-    if styles_dir is not None and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", bot_name):
+    if styles_dir is not None and BOT_NAME_RE.fullmatch(bot_name) and ".." not in bot_name:
         for candidate in (styles_dir / bot_name / "style.json", styles_dir / f"{bot_name}.json",
                           styles_dir / f"{bot_name}.style"):
             if candidate.is_file():

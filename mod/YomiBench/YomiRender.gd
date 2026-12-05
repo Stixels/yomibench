@@ -48,6 +48,20 @@ func _ready():
 	pause_mode = PAUSE_MODE_PROCESS
 	call_deferred("_start")
 
+const INT_STYLE_KEYS = {
+	"amount": true, "framerate": true,
+	"trigger_during_combo_linger": true, "trigger_during_melee_attacks_linger": true,
+	"trigger_while_being_comboed_linger": true, "trigger_low_health_threshold": true,
+	"trigger_low_health_linger": true, "trigger_high_health_threshold": true,
+	"trigger_high_health_linger": true, "trigger_super_level_min": true,
+	"trigger_super_level_linger": true, "trigger_after_spawn_projectile_duration": true,
+	"trigger_projectiles_active_linger": true, "trigger_after_take_damage_duration": true,
+	"trigger_after_opponent_take_damage_duration": true, "trigger_after_perfect_parry_duration": true,
+	"trigger_after_burst_duration": true, "trigger_action_type_linger": true,
+	"trigger_during_install_linger": true, "trigger_during_taunt_linger": true,
+	"trigger_during_parry_combo_linger": true,
+}
+
 func _hydrate_style(v):
 	match typeof(v):
 		TYPE_DICTIONARY:
@@ -56,6 +70,8 @@ func _hydrate_style(v):
 				var val = v[k]
 				if k == "direction" and typeof(val) == TYPE_ARRAY and val.size() == 2:
 					d[k] = Vector2(float(val[0]), float(val[1]))
+				elif INT_STYLE_KEYS.has(k) and typeof(val) in [TYPE_INT, TYPE_REAL]:
+					d[k] = int(round(float(val)))
 				elif typeof(val) == TYPE_STRING and val.begins_with("#") and (val.length() == 7 or val.length() == 9):
 					d[k] = Color(val)
 				else:
@@ -91,12 +107,13 @@ func _start():
 	print("render: loading ", replay_path)
 	# The same path as picking the file in the game's replay browser.
 	var replay = ReplayManager.load_replay(replay_path)
-	if styles_path != "" and typeof(replay) == TYPE_DICTIONARY:
+	if states_path == "" and styles_path != "" and typeof(replay) == TYPE_DICTIONARY:
 		if not bool(SteamHustle.get("IS_OWNED")):
-			print("render: custom styles need an active Steam session on this machine")
-		var styles = _load_styles(styles_path)
-		if styles != null:
-			replay["selected_styles"] = styles
+			print("render: skipping custom styles (requires an active Steam session on this machine)")
+		else:
+			var styles = _load_styles(styles_path)
+			if styles != null:
+				replay["selected_styles"] = styles
 	main.ui_layer.emit_signal("loaded_replay", replay)
 	started = true
 	if states_path != "":

@@ -17,8 +17,8 @@ well your net judges positions.
 3. **Add a bot style (optional).** Drop a `.style` file from YOMI Hustle's custom style editor
    (`%APPDATA%\YourOnlyMoveIsHUSTLE\custom\` on Windows, or `~/.local/share/YourOnlyMoveIsHUSTLE/custom/` on Linux),
    or a `style.json`. Full base-game styles are supported (colors, outline, auras and custom hitsparks) and are worn in
-   rendered Arena replays, just like HustleBot's style. Your browser decodes `.style` files to clean `style.json` and
-   strips creator/Steam metadata before upload.
+   rendered Arena replays, just like HustleBot's style. Your browser decodes `.style` files to clean `style.json` (8-bit
+   `#RRGGBB`/`#RRGGBBAA` colors; HDR values above 1.0 are clamped) and strips creator/Steam metadata before upload.
 4. **Name your bot** and add notes if you like (shown on its page, up to 500 characters).
 5. **Submit.** The page opens a pull request with your value net (and optional style) on the
    [yomibench/arena-submissions](https://huggingface.co/datasets/yomibench/arena-submissions) dataset under your account.

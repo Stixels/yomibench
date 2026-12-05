@@ -33,9 +33,31 @@ MAX_VARIANT_STRING = 256
 MAX_AURAS = 3
 
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
-# Base-game enum identifiers (hitspark names, particle shapes, limb names, emission shapes).
-# Disallows path/URI separators (/, \, :) so submitted text can never reference resources or files.
-SAFE_IDENT = re.compile(r"^[A-Za-z0-9_ -]{0,32}$")
+
+# Base-game style editor option allowlists (prevents missing-resource lookups and mod references).
+HITSPARK_NAMES = frozenset({
+    "", "default", "custom",
+    "bash", "bash2", "bash3", "fire", "hearts", "petals", "coins", "dust", "acid", "elec",
+})
+CUSTOM_HITSPARK_SPRITES = frozenset({
+    "", "none",
+    "bash", "bash2", "bash3", "fire", "hearts", "petals", "acid", "elec",
+})
+PARTICLE_SHAPES = frozenset({
+    "circle", "ellipse", "square", "triangle", "star", "heart", "arrow", "cross", "line",
+    "diamond", "shine", "shine2", "elec",
+    "hollow circle", "hollow ellipse", "hollow square", "checkerboard 1", "checkerboard 2",
+    "hollow_circle", "hollow_ellipse", "hollow_square", "checkerboard_1", "checkerboard_2",
+})
+EMISSION_SHAPES = frozenset({"rectangle", "circle"})
+ATTACH_LIMBS = frozenset({"", "Head", "LeftHand", "RightHand", "Hands", "LeftFoot", "RightFoot", "Feet", "Eyes"})
+TRIGGER_ACTION_TYPES = frozenset({"Movement", "Defense", "Attack", "Special", "Super"})
+PARTICLE_ENUMS: dict[str, frozenset[str]] = {
+    "shape": PARTICLE_SHAPES,
+    "emission_shape": EMISSION_SHAPES,
+    "attach_limb": ATTACH_LIMBS,
+    "trigger_action_type_value": TRIGGER_ACTION_TYPES,
+}
 
 COLOR_KEYS = ("character_color", "extra_color_1", "extra_color_2", "outline_color")
 TOP_BOOL_KEYS = ("use_outline", "show_aura", "show_aura_2")
@@ -518,8 +540,30 @@ def decode_godot_style(data: bytes) -> dict[str, Any]:
     return val
 
 
-def _is_number(v: object) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+def _is_finite_number(v: object) -> bool:
+    if type(v) is int:
+        return True
+    return isinstance(v, float) and math.isfinite(v)
+
+
+def _in_int_bounds(v: object, lo: int, hi: int) -> int | None:
+    """Return int(v) if v is an exact integer in [lo, hi], without converting huge ints to float."""
+    if type(v) is int:
+        return v if lo <= v <= hi else None
+    if isinstance(v, float) and math.isfinite(v) and v.is_integer() and lo <= v <= hi:
+        return int(v)
+    return None
+
+
+def _in_float_bounds(v: object, lo: float, hi: float) -> float | None:
+    """Return rounded float(v) if v is a finite number in [lo, hi], safe for huge Python ints."""
+    if type(v) is int:
+        if not (lo <= v <= hi):
+            return None
+        return round(float(v), 6)
+    if isinstance(v, float) and math.isfinite(v) and lo <= v <= hi:
+        return round(v, 6)
+    return None
 
 
 def _check_color(v: object, path: str, bad: list[str]) -> str | None:
@@ -531,11 +575,11 @@ def _check_color(v: object, path: str, bad: list[str]) -> str | None:
     return v.lower()
 
 
-def _check_ident(v: object, path: str, bad: list[str], *, allow_none: bool = False) -> str | None:
+def _check_enum(v: object, allowed: frozenset[str], path: str, bad: list[str], *, allow_none: bool = False) -> str | None:
     if v is None and allow_none:
         return None
-    if not isinstance(v, str) or not SAFE_IDENT.fullmatch(v):
-        bad.append(f"{path}: expected a short base-game name (letters, digits, spaces, _ or -)")
+    if not isinstance(v, str) or v not in allowed:
+        bad.append(f"{path}: unknown base-game option")
         return None
     return v
 
@@ -562,28 +606,34 @@ def _check_particle(raw: object, path: str, bad: list[str]) -> dict[str, Any] | 
         kp = f"{path}.{k}"
         if k in PARTICLE_COLOR_KEYS:
             clean[k] = _check_color(v, kp, bad)
-        elif k in PARTICLE_IDENT_KEYS:
-            clean[k] = _check_ident(v, kp, bad)
+        elif k in PARTICLE_ENUMS:
+            clean[k] = _check_enum(v, PARTICLE_ENUMS[k], kp, bad)
         elif k in PARTICLE_BOOL_KEYS:
             clean[k] = _check_bool(v, kp, bad)
         elif k == "direction":
-            if (not isinstance(v, list) or len(v) != 2
-                    or not all(_is_number(x) and -10.0 <= float(x) <= 10.0 for x in v)):
+            if not isinstance(v, list) or len(v) != 2:
                 bad.append(f"{kp}: expected a [x, y] direction with values in [-10, 10]")
             else:
-                clean[k] = [round(float(v[0]), 6), round(float(v[1]), 6)]
+                x = _in_float_bounds(v[0], -10.0, 10.0)
+                y = _in_float_bounds(v[1], -10.0, 10.0)
+                if x is None or y is None:
+                    bad.append(f"{kp}: expected a [x, y] direction with values in [-10, 10]")
+                else:
+                    clean[k] = [x, y]
         elif k in PARTICLE_INT_BOUNDS:
             lo, hi = PARTICLE_INT_BOUNDS[k]
-            if not _is_number(v) or float(v) != int(v) or not (lo <= int(v) <= hi):
+            iv = _in_int_bounds(v, lo, hi)
+            if iv is None:
                 bad.append(f"{kp}: expected a whole number in [{lo}, {hi}]")
             else:
-                clean[k] = int(v)
+                clean[k] = iv
         elif k in PARTICLE_FLOAT_BOUNDS:
             lo, hi = PARTICLE_FLOAT_BOUNDS[k]
-            if not _is_number(v) or not (lo <= float(v) <= hi):
+            fv = _in_float_bounds(v, lo, hi)
+            if fv is None:
                 bad.append(f"{kp}: expected a finite number in [{lo:g}, {hi:g}]")
             else:
-                clean[k] = round(float(v), 6)
+                clean[k] = fv
     return clean
 
 
@@ -599,7 +649,7 @@ def _check_custom_hitspark(raw: object, bad: list[str]) -> dict[str, Any] | None
         return None
     clean: dict[str, Any] = {}
     if "sprite" in raw:
-        clean["sprite"] = _check_ident(raw["sprite"], "custom_hitspark.sprite", bad, allow_none=True)
+        clean["sprite"] = _check_enum(raw["sprite"], CUSTOM_HITSPARK_SPRITES, "custom_hitspark.sprite", bad, allow_none=True)
     for bk in ("show_particles", "show_particles_2", "flip_when_facing_left"):
         if bk in raw:
             clean[bk] = _check_bool(raw[bk], f"custom_hitspark.{bk}", bad)
@@ -661,7 +711,7 @@ def validate_style(raw: object) -> tuple[dict[str, Any] | None, list[str]]:
         if bk in raw:
             clean[bk] = _check_bool(raw[bk], bk, bad)
     if "hitspark" in raw:
-        clean["hitspark"] = _check_ident(raw["hitspark"], "hitspark", bad, allow_none=True)
+        clean["hitspark"] = _check_enum(raw["hitspark"], HITSPARK_NAMES, "hitspark", bad, allow_none=True)
     if "custom_hitspark" in raw:
         clean["custom_hitspark"] = _check_custom_hitspark(raw["custom_hitspark"], bad)
     if "aura_settings" in raw:
@@ -673,8 +723,18 @@ def validate_style(raw: object) -> tuple[dict[str, Any] | None, list[str]]:
 
     if bad:
         return None, bad
-    if not any(v is not None for v in clean.values()):
-        return None, ["style.json has no style settings"]
+    if clean.get("hitspark") == "custom" and not isinstance(clean.get("custom_hitspark"), dict):
+        return None, ["hitspark is 'custom' but custom_hitspark is missing"]
+    has_visual = (
+        any(bool(clean.get(ck)) for ck in COLOR_KEYS)
+        or bool(clean.get("use_outline"))
+        or bool(clean.get("hitspark"))
+        or bool(clean.get("show_aura") and clean.get("aura_settings"))
+        or bool(clean.get("show_aura_2") and clean.get("aura_settings_2"))
+        or any(isinstance(a, dict) and a.get("show") and a.get("settings") for a in (clean.get("auras") or []))
+    )
+    if not has_visual:
+        return None, ["style.json has no active style settings"]
     if len(encode_style_json(clean)) > MAX_STYLE_BYTES:
         return None, [f"style.json is larger than {MAX_STYLE_BYTES} bytes"]
     return clean, []
@@ -725,16 +785,41 @@ def style_summary(style: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _merge_particle(p: dict[str, Any] | None, *, aura: bool) -> dict[str, Any] | None:
+    """Fill omitted keys in a particle dict from complete defaults so Godot never reads missing keys."""
+    if p is None:
+        return None
+    base_src = HUSTLEBOT_STYLE["aura_settings"] if aura else HUSTLEBOT_STYLE["custom_hitspark"]["particles"]
+    base = json.loads(json.dumps(base_src))
+    base.update(p)
+    return base
+
+
 def hydrate_for_render(style: dict[str, Any]) -> dict[str, Any]:
-    """Build the JSON payload passed to YomiRender.gd (safe defaults + synced aura slots)."""
+    """Build the JSON payload passed to YomiRender.gd (complete particle defaults + synced aura slots)."""
     clean, bad = validate_style(style)
     if bad or clean is None:
         raise ValueError("; ".join(bad) or "invalid style")
     out = json.loads(json.dumps(clean))
+    if isinstance(out.get("custom_hitspark"), dict):
+        ch = out["custom_hitspark"]
+        ch.setdefault("sprite", "bash")
+        ch.setdefault("show_particles", False)
+        ch.setdefault("show_particles_2", False)
+        ch.setdefault("flip_when_facing_left", False)
+        ch["particles"] = _merge_particle(ch.get("particles"), aura=False)
+        ch["particles_2"] = _merge_particle(ch.get("particles_2"), aura=False)
+    if "aura_settings" in out:
+        out["aura_settings"] = _merge_particle(out.get("aura_settings"), aura=True)
+    if "aura_settings_2" in out:
+        out["aura_settings_2"] = _merge_particle(out.get("aura_settings_2"), aura=True)
     # Sync legacy aura_settings / aura_settings_2 with the 3-slot `auras` array so every
     # base-game aura path renders consistently (matches mod/HustleBot/BotStyle.gd).
     auras = out.get("auras")
     if isinstance(auras, list):
+        for slot in auras:
+            if isinstance(slot, dict) and slot.get("settings") is not None:
+                slot["settings"] = _merge_particle(slot["settings"], aura=True)
         while len(auras) < MAX_AURAS:
             auras.append({"show": False, "settings": None})
         if out.get("show_aura") and out.get("aura_settings") and not auras[0].get("settings"):
@@ -779,7 +864,8 @@ def load_style_file(path: Path, *, allow_binary: bool = True) -> tuple[dict[str,
     if size > limit:
         return None, [f"style file is {size} bytes; the limit is {limit}"]
     raw_bytes = path.read_bytes()
-    is_json = raw_bytes.lstrip().startswith(b"{")
+    json_bytes = raw_bytes[3:] if raw_bytes.startswith(b"\xef\xbb\xbf") else raw_bytes
+    is_json = json_bytes.lstrip().startswith(b"{")
     if not is_json:
         if not allow_binary:
             return None, ["style.json isn't JSON"]
@@ -791,8 +877,8 @@ def load_style_file(path: Path, *, allow_binary: bool = True) -> tuple[dict[str,
     if size > MAX_STYLE_BYTES:
         return None, [f"style.json is {size} bytes; the limit is {MAX_STYLE_BYTES}"]
     try:
-        parsed = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        parsed = json.loads(json_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None, ["style.json isn't valid UTF-8 JSON"]
     return validate_style(parsed)
 

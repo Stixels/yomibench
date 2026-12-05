@@ -127,9 +127,12 @@ def test_godot_decoder_refuses_objects_truncation_and_oversized_files():
         style.decode_godot_style(b"\x00" * (style.MAX_RAW_STYLE_BYTES + 1))
 
 
-def test_validate_style_enforces_schema_privacy_and_dos_bounds():
-    assert style.validate_style({})[1] == ["style.json has no style settings"]
+def test_validate_style_enforces_schema_privacy_and_dos_bounds(tmp_path):
+    assert style.validate_style({})[1] == ["style.json has no active style settings"]
+    assert style.validate_style({"auras": []})[1] == ["style.json has no active style settings"]
+    assert style.validate_style({"use_outline": False})[1] == ["style.json has no active style settings"]
     assert style.validate_style("nope")[1] == ["style.json must be a JSON object"]
+    assert any("custom_hitspark is missing" in e for e in style.validate_style({"hitspark": "custom"})[1])
 
     # Rejects custom mod data, ivy_effect, and personal creator fields
     assert any("mod data" in e for e in style.validate_style({"character_color": "#ff0000", "modifiers": ["x"]})[1])
@@ -138,12 +141,28 @@ def test_validate_style_enforces_schema_privacy_and_dos_bounds():
     assert any("creator" in e for e in style.validate_style({"character_color": "#ff0000", "creator": "alice"})[1])
     assert any("unknown keys" in e for e in style.validate_style({"character_color": "#ff0000", "script": "bad"})[1])
 
-    # Rejects path/resource injection in enum names
-    assert any("base-game name" in e for e in style.validate_style({"hitspark": "res://evil.tscn"})[1])
-    assert any("base-game name" in e for e in style.validate_style(
+    # Rejects unknown or path-injection enum options
+    assert any("unknown base-game option" in e for e in style.validate_style({"hitspark": "res://evil.tscn"})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style({"hitspark": "zzz"})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style(
+        {"hitspark": "custom", "custom_hitspark": {"sprite": "zzz"}})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style(
         {"show_aura": True, "aura_settings": {"shape": "../bad"}})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"emission_shape": "cube"}})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"attach_limb": "Torso"}})[1])
+    assert any("unknown base-game option" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"trigger_action_type_value": "Hack"}})[1])
 
-    # Rejects DoS particle values and out-of-range fields
+    # Rejects DoS particle values, huge integers (no OverflowError), and deeply nested JSON (no RecursionError)
+    huge = 10 ** 500
+    assert any("amount" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"amount": huge}})[1])
+    assert any("lifetime" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"lifetime": huge}})[1])
+    assert any("direction" in e for e in style.validate_style(
+        {"show_aura": True, "aura_settings": {"direction": [huge, 0]}})[1])
     assert any("amount" in e for e in style.validate_style(
         {"show_aura": True, "aura_settings": {"amount": 99999}})[1])
     assert any("lifetime" in e for e in style.validate_style(
@@ -152,16 +171,47 @@ def test_validate_style_enforces_schema_privacy_and_dos_bounds():
         {"character_color": "#ffffff", "auras": [{"show": False}] * 4})[1])
     assert any("true or false" in e for e in style.validate_style({"use_outline": 1})[1])
 
+    deep = tmp_path / "deep.json"
+    deep.write_text('{"a":' + ("[" * 5000) + ("]" * 5000) + "}", encoding="utf-8")
+    _, bad_deep = style.load_style_file(deep, allow_binary=False)
+    assert bad_deep and isinstance(bad_deep[0], str)
+    # Also exercise the RecursionError guard explicitly regardless of Python's C-stack limit.
+    import json as _json
+    orig_loads = _json.loads
+    try:
+        style.json.loads = lambda *_a, **_k: (_ for _ in ()).throw(RecursionError("deep"))
+        assert style.load_style_file(deep, allow_binary=False) == (None, ["style.json isn't valid UTF-8 JSON"])
+    finally:
+        style.json.loads = orig_loads
 
-def test_hydrate_for_render_syncs_auras_and_sets_safe_defaults():
+
+def test_hydrate_for_render_merges_partial_particles_syncs_auras_and_sets_safe_defaults():
     hydrated = style.hydrate_for_render(style.HUSTLEBOT_STYLE)
     assert hydrated["auras"][0]["show"] is True
     assert hydrated["auras"][0]["settings"]["start_color"] == "#3a9ae8"
     assert hydrated["ivy_effect"] is False
     assert hydrated["modifiers"] == [] and hydrated["mod_data"] == {} and hydrated["creator"] == ""
 
+    partial = style.hydrate_for_render({
+        "character_color": "#ff3366",
+        "show_aura": True,
+        "aura_settings": {"amount": 4},
+        "hitspark": "custom",
+        "custom_hitspark": {"sprite": "bash", "show_particles": True, "particles": {"amount": 8}},
+    })
+    assert partial["aura_settings"]["amount"] == 4
+    assert partial["aura_settings"]["shape"] == "elec"  # filled from complete defaults
+    assert partial["auras"][0]["settings"]["amount"] == 4
+    assert partial["custom_hitspark"]["particles"]["amount"] == 8
+    assert partial["custom_hitspark"]["particles"]["lifetime"] > 0
 
-def test_load_style_file_respects_allow_binary(tmp_path):
+
+def test_load_style_file_handles_utf8_bom_and_respects_allow_binary(tmp_path):
+    bom = tmp_path / "bom.json"
+    bom.write_bytes(b'\xef\xbb\xbf{"character_color": "#112233"}')
+    clean_bom, bad_bom = style.load_style_file(bom, allow_binary=False)
+    assert bad_bom == [] and clean_bom == {"character_color": "#112233"}
+
     bin_path = tmp_path / "bot.style"
     bin_path.write_bytes(_encode_style_file({
         "style_name": "Private",
@@ -178,6 +228,19 @@ def test_load_style_file_respects_allow_binary(tmp_path):
     }
     _, bad_json = style.load_style_file(bin_path, allow_binary=False)
     assert bad_json == ["style.json isn't JSON"]
+
+
+def test_resolve_style_raises_value_error_consistently(tmp_path):
+    from yomibench.render import resolve_style
+
+    assert resolve_style(None) is None
+    assert resolve_style("hustlebot")["character_color"] == "#f2f5f9"
+    with pytest.raises(ValueError):
+        resolve_style({"hitspark": "zzz"})
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text('{"hitspark": "zzz"}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        resolve_style(bad_file)
 
 
 def test_browser_js_decoder_and_validator_match_python(tmp_path):
@@ -200,6 +263,7 @@ def test_browser_js_decoder_and_validator_match_python(tmp_path):
 
     good_bin = _encode_style_file({
         **_to_godot_tree(style.HUSTLEBOT_STYLE),
+        "extra_color_1": ("color", 1.5, 0.5, -0.2, 1.0),
         "creator": "PrivateHandle",
         "creator_id": "12345",
         "style_name": "Temp",
@@ -207,10 +271,13 @@ def test_browser_js_decoder_and_validator_match_python(tmp_path):
         "modifiers": [],
     })
     mod_bin = _encode_style_file({"character_color": ("color", 1.0, 0.0, 0.0, 1.0), "modifiers": ["mod1"]})
+    proto_bin = _encode_style_file({"__proto__": "polluted", "character_color": ("color", 1.0, 0.0, 0.0, 1.0)})
     bin_file = tmp_path / "good.style"
     mod_file = tmp_path / "mod.style"
+    proto_file = tmp_path / "proto.style"
     bin_file.write_bytes(good_bin)
     mod_file.write_bytes(mod_bin)
+    proto_file.write_bytes(proto_bin)
 
     harness = f"""
 const fs = require("fs");
@@ -218,19 +285,29 @@ const ST = {schema_json};
 const mb = (n) => n + " B";
 const document = {{ getElementById: () => ({{ textContent: JSON.stringify(ST) }}) }};
 const root = {{ querySelector: () => null }};
-const HEX = /^#[0-9a-fA-F]{{6}}(?:[0-9a-fA-F]{{2}})?$/, IDENT = /^[A-Za-z0-9_ -]{{0,32}}$/;
+const HEX = /^#[0-9a-fA-F]{{6}}(?:[0-9a-fA-F]{{2}})?$/;
 {snippet[snippet.index("// --- YOMI Hustle"):]}
 const goodBuf = new Uint8Array(fs.readFileSync({json.dumps(str(bin_file))}));
 const decoded = decodeGodotStyle(goodBuf);
 const res = checkStyle(decoded, true);
-let modErr = "";
-try {{ checkStyle(decodeGodotStyle(new Uint8Array(fs.readFileSync({json.dumps(str(mod_file))}))), true); }}
-catch (e) {{ modErr = e.message; }}
-console.log(JSON.stringify({{ clean: res.clean, tags: res.tags, colors: res.colors, modErr }}));
+function errOf(fn) {{ try {{ fn(); return ""; }} catch (e) {{ return e.message; }} }}
+const modErr = errOf(() => checkStyle(decodeGodotStyle(new Uint8Array(fs.readFileSync({json.dumps(str(mod_file))}))), true));
+const protoErr = errOf(() => checkStyle(decodeGodotStyle(new Uint8Array(fs.readFileSync({json.dumps(str(proto_file))}))), true));
+const enumErr = errOf(() => checkStyle({{ hitspark: "zzz" }}, false));
+const floatIntErr = errOf(() => checkStyle({{ show_aura: true, aura_settings: {{ amount: 4.5 }} }}, false));
+const customMissingErr = errOf(() => checkStyle({{ hitspark: "custom" }}, false));
+const noopErr = errOf(() => checkStyle({{ auras: [] }}, false));
+console.log(JSON.stringify({{ clean: res.clean, tags: res.tags, colors: res.colors, modErr, protoErr, enumErr, floatIntErr, customMissingErr, noopErr }}));
 """
     p = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True)
     got = json.loads(p.stdout)
     py_clean, py_bad = style.prepare_style(style.decode_godot_style(good_bin))
     assert py_bad == [] and got["clean"] == py_clean
+    assert py_clean["extra_color_1"] == "#ff8000"
     assert "aura" in got["tags"] and "custom hitspark" in got["tags"]
     assert "mod modifiers" in got["modErr"]
+    assert "unknown key" in got["protoErr"]
+    assert "base-game option" in got["enumErr"]
+    assert "whole number" in got["floatIntErr"]
+    assert "custom_hitspark is missing" in got["customMissingErr"]
+    assert "no active style settings" in got["noopErr"]

@@ -381,8 +381,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "render":
         from yomibench.render import render
 
-        render(args.replays, args.out, args.game_dir, tail=args.tail, keep_frames=args.keep_frames, states=args.states,
-               p1_style=args.p1_style, p2_style=args.p2_style)
+        try:
+            render(args.replays, args.out, args.game_dir, tail=args.tail, keep_frames=args.keep_frames,
+                   states=args.states, p1_style=args.p1_style, p2_style=args.p2_style)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
         return 0
     if args.cmd == "serve":
         from yomibench.game import serve as run_servers

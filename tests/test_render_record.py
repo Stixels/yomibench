@@ -240,4 +240,6 @@ def test_lookup_bot_style_resolves_submitted_and_house_styles(tmp_path):
     assert rr.lookup_bot_style("flat-bot", tmp_path, hustlebot_style=True) == flat_style
     assert rr.lookup_bot_style("gen-25", tmp_path, hustlebot_style=True) == "hustlebot"
     assert rr.lookup_bot_style("gen-25", tmp_path, hustlebot_style=False) is None
+    assert rr.lookup_bot_style("..", tmp_path, hustlebot_style=True) is None
+    assert rr.lookup_bot_style(".", tmp_path, hustlebot_style=True) is None
     assert rr.lookup_bot_style("../escape", tmp_path, hustlebot_style=True) is None

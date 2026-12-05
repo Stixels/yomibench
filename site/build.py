@@ -1124,8 +1124,10 @@ def _style_schema_json() -> str:
         "stripOnImport": sorted(mod.STRIP_ON_IMPORT),
         "modKeys": list(mod.MOD_KEYS),
         "customHitsparkKeys": sorted(mod.CUSTOM_HITSPARK_KEYS),
+        "hitsparkNames": sorted(mod.HITSPARK_NAMES),
+        "customHitsparkSprites": sorted(mod.CUSTOM_HITSPARK_SPRITES),
         "pColor": sorted(mod.PARTICLE_COLOR_KEYS),
-        "pIdent": sorted(mod.PARTICLE_IDENT_KEYS),
+        "pEnums": {k: sorted(v) for k, v in mod.PARTICLE_ENUMS.items()},
         "pBool": sorted(mod.PARTICLE_BOOL_KEYS),
         "pInt": {k: list(v) for k, v in mod.PARTICLE_INT_BOUNDS.items()},
         "pFloat": {k: list(v) for k, v in mod.PARTICLE_FLOAT_BOUNDS.items()},
@@ -1207,7 +1209,7 @@ if (root && !root.dataset.ready) {
   const FEATURES = JSON.parse(cfg.features || "[]"), KEY = "yomi-hf-signin";
   const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
   const RESERVED = /^(?:g|gen)[-_.]?\d+$|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/;
-  const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/, IDENT = /^[A-Za-z0-9_ -]{0,32}$/;
+  const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
   const ST = JSON.parse(document.getElementById("style-schema").textContent);
   const $ = (s) => root.querySelector(s);
   let net = null, style = null;
@@ -1340,7 +1342,9 @@ if (root && !root.dataset.ready) {
   const _set = (a) => new Set(a || []);
   const ST_TOP = _set(ST.topKeys), ST_STRIP = _set(ST.stripOnImport), ST_MOD = _set(ST.modKeys);
   const ST_COL = _set(ST.colorKeys), ST_BOOL = _set(ST.topBoolKeys), ST_CH = _set(ST.customHitsparkKeys);
-  const ST_PC = _set(ST.pColor), ST_PI = _set(ST.pIdent), ST_PB = _set(ST.pBool);
+  const ST_HS = _set(ST.hitsparkNames), ST_CH_SPR = _set(ST.customHitsparkSprites);
+  const ST_PC = _set(ST.pColor), ST_PB = _set(ST.pBool);
+  const ST_PE = Object.fromEntries(Object.entries(ST.pEnums || {}).map(([k, v]) => [k, _set(v)]));
   const r6 = (x) => Math.round(x * 1e6) / 1e6;
   const clampByte = (c) => { if (!Number.isFinite(c)) throw new Error("has a non-finite color"); return Math.max(0, Math.min(255, Math.round(c * 255))); };
   const hex2 = (n) => n.toString(16).padStart(2, "0");
@@ -1404,7 +1408,7 @@ if (root && !root.dataset.ready) {
   const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
   function checkColor(v, p) { if (v === null) return null; if (typeof v !== "string" || !HEX.test(v)) throw new Error(p + " must be a #RRGGBB color"); return v.toLowerCase(); }
-  function checkIdent(v, p, allowNull) { if (v === null && allowNull) return null; if (typeof v !== "string" || !IDENT.test(v)) throw new Error(p + " must be a base-game name"); return v; }
+  function checkEnum(v, allowed, p, allowNull) { if (v === null && allowNull) return null; if (typeof v !== "string" || !allowed.has(v)) throw new Error(p + " is not a base-game option"); return v; }
   function checkBool(v, p) { if (typeof v !== "boolean") throw new Error(p + " must be true or false"); return v; }
   function checkParticle(raw, path) {
     if (raw === null) return null;
@@ -1413,7 +1417,7 @@ if (root && !root.dataset.ready) {
     for (const k of Object.keys(raw).sort()) {
       const v = raw[k], kp = path + "." + k;
       if (ST_PC.has(k)) out[k] = checkColor(v, kp);
-      else if (ST_PI.has(k)) out[k] = checkIdent(v, kp, false);
+      else if (Object.prototype.hasOwnProperty.call(ST_PE, k)) out[k] = checkEnum(v, ST_PE[k], kp, false);
       else if (ST_PB.has(k)) out[k] = checkBool(v, kp);
       else if (k === "direction") {
         if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => isNum(x) && x >= -10 && x <= 10)) throw new Error(kp + " must be [x, y] in [-10, 10]");
@@ -1451,7 +1455,7 @@ if (root && !root.dataset.ready) {
       const v = src[k];
       if (ST_COL.has(k)) out[k] = checkColor(v, k);
       else if (ST_BOOL.has(k)) out[k] = checkBool(v, k);
-      else if (k === "hitspark") out[k] = checkIdent(v, k, true);
+      else if (k === "hitspark") out[k] = checkEnum(v, ST_HS, k, true);
       else if (k === "custom_hitspark") {
         if (v === null) out[k] = null;
         else {
@@ -1459,7 +1463,7 @@ if (root && !root.dataset.ready) {
           const ch = {};
           for (const ck of Object.keys(v).sort()) {
             if (!ST_CH.has(ck)) throw new Error("custom_hitspark has unknown key " + ck);
-            if (ck === "sprite") ch[ck] = checkIdent(v[ck], "custom_hitspark.sprite", true);
+            if (ck === "sprite") ch[ck] = checkEnum(v[ck], ST_CH_SPR, "custom_hitspark.sprite", true);
             else if (ck === "particles" || ck === "particles_2") ch[ck] = checkParticle(v[ck], "custom_hitspark." + ck);
             else ch[ck] = checkBool(v[ck], "custom_hitspark." + ck);
           }
@@ -1480,13 +1484,14 @@ if (root && !root.dataset.ready) {
         }
       }
     }
-    if (!Object.values(out).some((v) => v !== null && v !== undefined)) throw new Error("has no style settings");
+    if (out.hitspark === "custom" && !isPlain(out.custom_hitspark)) throw new Error("hitspark is 'custom' but custom_hitspark is missing");
+    const hasAura = Boolean((out.show_aura && out.aura_settings) || (out.show_aura_2 && out.aura_settings_2)
+      || (Array.isArray(out.auras) && out.auras.some((a) => a && a.show && a.settings)));
+    const colors = ST.colorKeys.map((k) => out[k]).filter(Boolean);
+    if (!colors.length && !out.use_outline && !out.hitspark && !hasAura) throw new Error("has no active style settings");
     const jsonText = JSON.stringify(out) + "\n";
     const blob = new Blob([jsonText], { type: "application/json" });
     if (blob.size > ST.maxStyle) throw new Error("is larger than " + mb(ST.maxStyle));
-    const colors = ST.colorKeys.map((k) => out[k]).filter(Boolean);
-    const hasAura = Boolean((out.show_aura && out.aura_settings) || (out.show_aura_2 && out.aura_settings_2)
-      || (Array.isArray(out.auras) && out.auras.some((a) => a && a.show && a.settings)));
     const hasCustomHs = Boolean(out.hitspark === "custom" && out.custom_hitspark);
     const tags = ["colors"];
     if (out.use_outline) tags.push("outline");
@@ -1499,7 +1504,8 @@ if (root && !root.dataset.ready) {
     if (!f) return;
     try {
       if (f.size > ST.maxRaw) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxRaw));
-      const buf = new Uint8Array(await f.arrayBuffer());
+      const rawBuf = new Uint8Array(await f.arrayBuffer());
+      const buf = (rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf) ? rawBuf.subarray(3) : rawBuf;
       let first = 0; while (first < buf.length && (buf[first] === 32 || buf[first] === 9 || buf[first] === 10 || buf[first] === 13)) first++;
       const isJson = buf[first] === 0x7b;
       let raw;
@@ -1507,7 +1513,7 @@ if (root && !root.dataset.ready) {
         if (f.size > ST.maxStyle) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxStyle));
         try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf)); } catch (_) { throw new Error("isn't valid UTF-8 JSON"); }
       } else {
-        raw = decodeGodotStyle(buf);
+        raw = decodeGodotStyle(rawBuf);
       }
       const r = checkStyle(raw, !isJson);
       style = { blob: r.blob, ok: true, colors: r.colors,
