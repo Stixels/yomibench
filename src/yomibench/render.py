@@ -23,21 +23,44 @@ from pathlib import Path
 
 from yomibench.game import EXE, LINUX, build_run_dir, find_game_dir, popen_hidden
 from yomibench.render_audio import mix
+from yomibench.style import HUSTLEBOT_STYLE, hydrate_for_render, load_style_file
 
-RUN_DIR_NAME = "render"  # separate from the servers' run dir, so rendering never touches them
+RUN_DIR_NAME = "render"             # separate from the servers' run dir, so rendering never touches them
+RUN_DIR_STEAM_NAME = "render-steam" # separate from unstyled renders so steam_appid.txt / override.cfg never race
+
+
+def resolve_style(spec: dict | str | Path | None) -> dict | None:
+    """Resolve a style spec (None, 'hustlebot', style dict, or path to style.json / .style) for YomiRender.gd."""
+    if spec is None:
+        return None
+    if isinstance(spec, str) and spec.lower() == "hustlebot":
+        return hydrate_for_render(HUSTLEBOT_STYLE)
+    if isinstance(spec, dict):
+        return hydrate_for_render(spec)
+    clean, bad = load_style_file(Path(spec), allow_binary=True)
+    if bad or clean is None:
+        raise ValueError(f"invalid style {spec}: {'; '.join(bad)}")
+    return hydrate_for_render(clean)
 
 
 def render(replays: list[Path], out_dir: Path, game_dir: str | None = None, run_dir: Path | None = None,
            tail: int = 150, scale: int = 2, keep_frames: bool = False, timeout: float = 1800,
-           music: bool = False, states: bool = False) -> list[Path]:
+           music: bool = False, states: bool = False,
+           p1_style: dict | str | Path | None = None,
+           p2_style: dict | str | Path | None = None,
+           styles_by_replay: dict[Path, tuple[dict | str | Path | None, dict | str | Path | None]] | None = None) -> list[Path]:
     """Render each replay to OUT_DIR/<replay stem>.mp4 and return the video paths. Without ffmpeg on
     PATH, frames are kept in OUT_DIR/<stem>.frames and no video is made. With `states`, no video:
     the game logs every tick it plays to OUT_DIR/<stem>.states.jsonl (see YomiRender.gd), and those
     paths are returned."""
     if LINUX and not os.environ.get("DISPLAY"):
         raise SystemExit("rendering needs a display; run under Xvfb (e.g. docker/render.sh or xvfb-run)")
-    run = build_run_dir(find_game_dir(game_dir), run_dir or _default_render_dir(),
-                        user_dir_name="YomiBenchRender", main_autoload=("YomiRender", "YomiRender.gd"))
+    has_styles = not states and bool(p1_style is not None or p2_style is not None or any(
+        s1 is not None or s2 is not None for s1, s2 in (styles_by_replay or {}).values()
+    ))
+    run = build_run_dir(find_game_dir(game_dir), run_dir or _default_render_dir(use_steam=has_styles),
+                        user_dir_name="YomiBenchRender", main_autoload=("YomiRender", "YomiRender.gd"),
+                        use_steam=has_styles)
     out_dir.mkdir(parents=True, exist_ok=True)
     ffmpeg = os.environ.get("YOMIBENCH_FFMPEG") or shutil.which("ffmpeg")
     # Native Windows renders run on the never-shown desktop (yomibench.hidden_desktop; the GPU still draws), muted,
@@ -62,11 +85,24 @@ def render(replays: list[Path], out_dir: Path, game_dir: str | None = None, run_
         frames = out_dir / f"{replay.stem}.frames"
         shutil.rmtree(frames, ignore_errors=True)
         frames.mkdir()
+        seat_specs = (styles_by_replay or {}).get(replay) or (styles_by_replay or {}).get(replay.resolve())
+        s1_spec, s2_spec = seat_specs if seat_specs is not None else (p1_style, p2_style)
+        s1, s2 = resolve_style(s1_spec), resolve_style(s2_spec)
+        styles_file = None
+        style_args: list[str] = []
+        if s1 is not None or s2 is not None:
+            styles_file = out_dir / f"{replay.stem}.styles.json"
+            styles_file.write_text(json.dumps({"1": s1, "2": s2}), encoding="utf-8")
+            style_args = [f"--yomi-styles={styles_file.resolve().as_posix()}"]
         args = [str(run / EXE), "--audio-driver", "Dummy", "--resolution", "640x360", "--fixed-fps", "60",
                 "--disable-vsync", *win_flags, f"--yomi-replay={replay.resolve().as_posix()}",
-                f"--yomi-frames={frames.resolve().as_posix()}", f"--yomi-tail={tail}"]
+                f"--yomi-frames={frames.resolve().as_posix()}", f"--yomi-tail={tail}", *style_args]
         t_render, start = time.monotonic(), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        _run_hidden(args, run, timeout, popen_kw)
+        try:
+            _run_hidden(args, run, timeout, popen_kw)
+        finally:
+            if styles_file is not None and not keep_frames:
+                styles_file.unlink(missing_ok=True)
         count = len(list(frames.glob("f*.png")))
         if not count:
             raise SystemExit(f"{replay}: the game saved no frames (is it a replay from game version 1.10?)")
@@ -107,6 +143,8 @@ def _run_hidden(args, cwd, timeout, popen_kw) -> None:
         p.wait()
 
 
-def _default_render_dir() -> Path:
+def _default_render_dir(*, use_steam: bool = False) -> Path:
     base = os.environ.get("YOMIBENCH_RUN_DIR")
-    return (Path(base).parent if base else Path.home() / ".yomibench") / RUN_DIR_NAME
+    return (Path(base).parent if base else Path.home() / ".yomibench") / (
+        RUN_DIR_STEAM_NAME if use_steam else RUN_DIR_NAME
+    )

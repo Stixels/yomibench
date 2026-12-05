@@ -1,7 +1,7 @@
 extends Node
 # Video renderer: plays one replay file in the real game and saves every drawn frame as a PNG,
 # then quits a little after the match ends. Loaded instead of YomiServer by `yomibench render`.
-# Args: --yomi-replay=PATH --yomi-frames=DIR [--yomi-tail=FRAMES] [--yomi-states=PATH]
+# Args: --yomi-replay=PATH --yomi-frames=DIR [--yomi-tail=FRAMES] [--yomi-states=PATH] [--yomi-styles=PATH]
 #
 # --yomi-states=PATH: a state log instead of a video: no frames or sounds are saved; every game tick
 # the replay plays is logged to PATH as one JSON line (tick, both fighters, live objects), for checking
@@ -28,6 +28,7 @@ var saved_streams = {} # stream key -> saved file name
 var sound_log = null
 var states_path = ""
 var states_log = null
+var styles_path = ""
 var last_tick = -1
 
 func _ready():
@@ -40,10 +41,64 @@ func _ready():
 			tail = int(a.substr(12))
 		elif a.begins_with("--yomi-states="):
 			states_path = a.substr(14)
+		elif a.begins_with("--yomi-styles="):
+			styles_path = a.substr(14)
 	if replay_path == "":
 		return
 	pause_mode = PAUSE_MODE_PROCESS
 	call_deferred("_start")
+
+const INT_STYLE_KEYS = {
+	"amount": true, "framerate": true,
+	"trigger_during_combo_linger": true, "trigger_during_melee_attacks_linger": true,
+	"trigger_while_being_comboed_linger": true, "trigger_low_health_threshold": true,
+	"trigger_low_health_linger": true, "trigger_high_health_threshold": true,
+	"trigger_high_health_linger": true, "trigger_super_level_min": true,
+	"trigger_super_level_linger": true, "trigger_after_spawn_projectile_duration": true,
+	"trigger_projectiles_active_linger": true, "trigger_after_take_damage_duration": true,
+	"trigger_after_opponent_take_damage_duration": true, "trigger_after_perfect_parry_duration": true,
+	"trigger_after_burst_duration": true, "trigger_action_type_linger": true,
+	"trigger_during_install_linger": true, "trigger_during_taunt_linger": true,
+	"trigger_during_parry_combo_linger": true,
+}
+
+func _hydrate_style(v):
+	match typeof(v):
+		TYPE_DICTIONARY:
+			var d = {}
+			for k in v:
+				var val = v[k]
+				if k == "direction" and typeof(val) == TYPE_ARRAY and val.size() == 2:
+					d[k] = Vector2(float(val[0]), float(val[1]))
+				elif INT_STYLE_KEYS.has(k) and typeof(val) in [TYPE_INT, TYPE_REAL]:
+					d[k] = int(round(float(val)))
+				elif typeof(val) == TYPE_STRING and val.begins_with("#") and (val.length() == 7 or val.length() == 9):
+					d[k] = Color(val)
+				else:
+					d[k] = _hydrate_style(val)
+			return d
+		TYPE_ARRAY:
+			var a = []
+			for x in v:
+				a.append(_hydrate_style(x))
+			return a
+	return v
+
+func _load_styles(path):
+	var f = File.new()
+	if f.open(path, File.READ) != OK:
+		print("render: cannot read styles ", path)
+		return null
+	var raw = parse_json(f.get_as_text())
+	f.close()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return null
+	var out = {1: null, 2: null}
+	for seat in [1, 2]:
+		var s = raw.get(str(seat), null)
+		if typeof(s) == TYPE_DICTIONARY:
+			out[seat] = _hydrate_style(s)
+	return out
 
 func _start():
 	for _i in range(60):  # let the title scene finish setting up
@@ -51,7 +106,15 @@ func _start():
 	var main = get_tree().current_scene
 	print("render: loading ", replay_path)
 	# The same path as picking the file in the game's replay browser.
-	main.ui_layer.emit_signal("loaded_replay", ReplayManager.load_replay(replay_path))
+	var replay = ReplayManager.load_replay(replay_path)
+	if states_path == "" and styles_path != "" and typeof(replay) == TYPE_DICTIONARY:
+		if not bool(SteamHustle.get("IS_OWNED")):
+			print("render: skipping custom styles (requires an active Steam session on this machine)")
+		else:
+			var styles = _load_styles(styles_path)
+			if styles != null:
+				replay["selected_styles"] = styles
+	main.ui_layer.emit_signal("loaded_replay", replay)
 	started = true
 	if states_path != "":
 		states_log = File.new()

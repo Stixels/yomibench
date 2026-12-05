@@ -118,13 +118,15 @@ def test_the_hero_is_the_longest_game_between_the_top_two(tmp_path):
 def test_arena_entries_join_the_leaderboard_with_their_own_page(tmp_path):
     rels = [rel(2, 1, 0.6, 200), rel(3, 2, 0.6, 200)]
     rows = [{"a": "gen-3", "b": "someone-v1", "score": 0.2, "games": 100, "utc": "2026-02-01T00:00:00Z"}]
-    bots = [{"name": "someone-v1", "owner": "Someone", "digest": "d" * 64, "settings": {}, "entered_utc": "2026-02-01"}]
+    bots = [{"name": "someone-v1", "owner": "Someone", "digest": "d" * 64, "settings": {}, "entered_utc": "2026-02-01",
+             "style": {"character_color": "#ff3366", "outline_color": "#111111"}}]
     out = site(tmp_path, rels, rows, bots)
     home = read(out, "/")
     ladder = home[home.index('class="ladder arenaladder"'):]
     assert ladder.index("bots/someone-v1/") < ladder.index("bots/g3/") and "Someone" in ladder
     page = read(out, "/bots/someone-v1/")
     assert "Arena entry" in page and "by Someone" in page and "bots/g3/" in page and "Arena rating" in page
+    assert 'class="tag styletag"' in page and "background:#ff3366" in page
     # the entrant tops the Arena, but the showcase hero stays HustleBot's best and the house ladder stays house-only
     hero = home[home.index('class="hero'):home.index("</section>")]
     assert "someone-v1" not in hero and "bots/g3/" in hero
@@ -318,7 +320,8 @@ def test_the_submit_page_is_the_hugging_face_form_once_open(tmp_path):
     assert 'data-client-id="cid-1"' in page and 'data-dataset="org/subs"' in page and "candidate set 7" in page
     assert "@huggingface/hub@2.17.10/+esm" in page and "Sign in with Hugging Face" in page
     assert 'data-slot="value"' in page and 'data-slot="policy"' not in page
-    assert "bots/${name}/value.npz" in page and "Full search" in page
+    assert 'data-slot="style"' in page and 'id="style-schema"' in page and "decodeGodotStyle" in page
+    assert "bots/${name}/value.npz" in page and "bots/${name}/style.json" in page and "Full search" in page
     assert "@@" not in page and 'href="../enter/training/"' in page
     enter = read(out, "/enter/")
     assert "Full search" in enter and "Every bot runs the same full search." in enter and "Train a policy net" not in enter

@@ -20,6 +20,8 @@ def entry(*files, sizes=None):
 def test_an_entry_only_adds_one_bot_folder_with_value_net():
     assert entry("bots/my-bot/value.npz") == ("my-bot", [])
     assert entry("bots/my-bot/value.npz", "bots/my-bot/entry.json") == ("my-bot", [])
+    assert entry("bots/my-bot/value.npz", "bots/my-bot/style.json") == ("my-bot", [])
+    assert entry("bots/my-bot/value.npz", "bots/my-bot/entry.json", "bots/my-bot/style.json") == ("my-bot", [])
     assert entry("bots/my-bot/entry.json")[1] == ["the submission needs value.npz"]
     assert entry("bots/my-bot/value.npz", "README.md")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
     assert entry("bots/my-bot/value.npz", "bots/README")[1] == ["a submission adds one bots/NAME/ folder and nothing else"]
@@ -31,6 +33,9 @@ def test_an_entry_only_adds_one_bot_folder_with_value_net():
     assert any("reserved" in b for b in entry("bots/nul/value.npz")[1])
     big = entry("bots/my-bot/value.npz", sizes={"bots/my-bot/value.npz": 30 << 20})[1]
     assert any("the limit is" in b for b in big)
+    big_style = entry("bots/my-bot/value.npz", "bots/my-bot/style.json",
+                      sizes={"bots/my-bot/style.json": hs.MAX_STYLE + 1})[1]
+    assert any("style.json" in b and "the limit is" in b for b in big_style)
 
 
 def test_an_entry_never_changes_or_deletes_what_is_there():
@@ -202,3 +207,65 @@ def test_botfile_pack_and_split_are_cross_os_deterministic(tmp_path, monkeypatch
     assert hashlib.sha256(b1.read_bytes()).hexdigest() == hashlib.sha256(b2.read_bytes()).hexdigest()
     assert hashlib.sha256(s1["value"].read_bytes()).hexdigest() == hashlib.sha256(s2["value"].read_bytes()).hexdigest()
     assert hashlib.sha256(s1["policy"].read_bytes()).hexdigest() == hashlib.sha256(s2["policy"].read_bytes()).hexdigest()
+
+
+def test_check_one_passes_style_json_only_and_records_style_in_bundle(monkeypatch, tmp_path):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    seen = {}
+    commits = []
+
+    class StyleApi:
+        def __init__(self):
+            self.merged = False
+
+        def get_discussion_details(self, repo, num, repo_type):
+            return SimpleNamespace(is_pull_request=True, status="open", git_reference="refs/pr/2",
+                                   author="alice", events=[])
+
+        def list_repo_commits(self, repo, repo_type, revision):
+            if revision == "main":
+                return [SimpleNamespace(commit_id="base0")]
+            return [SimpleNamespace(commit_id="head1"), SimpleNamespace(commit_id="base0")]
+
+        def list_repo_tree(self, repo, repo_type, revision, recursive=True):
+            if revision == "base0" or (revision == "main" and not self.merged):
+                return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10)]
+            return [SimpleNamespace(path=".gitattributes", blob_id="b0", size=10),
+                    SimpleNamespace(path="bots/styled-bot/value.npz", blob_id="b1", size=100),
+                    SimpleNamespace(path="bots/styled-bot/style.json", blob_id="b2", size=80)]
+
+        def merge_pull_request(self, repo, num, repo_type):
+            self.merged = True
+
+        def create_commit(self, repo, repo_type, commit_message, operations):
+            commits.extend(operations)
+
+        def comment_discussion(self, repo, num, text, repo_type):
+            pass
+
+    val = tmp_path / "value.npz"
+    val.write_bytes(b"v")
+    st = tmp_path / "style.json"
+    st.write_text('{"character_color": "#ff0000"}', encoding="utf-8")
+
+    def fake_dl(repo, path, **kw):
+        return str(st if path.endswith("style.json") else val)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub",
+                        SimpleNamespace(CommitOperationAdd=lambda path, data: (path, data), hf_hub_download=fake_dl))
+
+    def fake_validate(name, owner, value, notes, **kw):
+        seen["style"] = kw.get("style")
+        seen["style_json_only"] = kw.get("style_json_only")
+        return [], {"name": name, "digest": "a" * 64, "style": {"file": "style.json", "character_color": "#ff0000"}}
+
+    monkeypatch.setattr(hs.vs, "validate_value", fake_validate)
+    res = hs.check_one(StyleApi(), "r", 2, "me", {"0" * 64})
+    assert res["valid"] is True
+    assert seen["style"] == st and seen["style_json_only"] is True
+    assert len(commits) == 1 and commits[0][0] == "bots/styled-bot/bundle.json"
+    bundle = json.loads(commits[0][1].decode("utf-8"))
+    assert bundle["style"]["character_color"] == "#ff0000"

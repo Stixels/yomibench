@@ -3,9 +3,10 @@
 > **Era 2 submissions are open.** Enter a bot from the site's
 > [Submit page](https://stixels.github.io/yomibench/submit/).
 
-You send data only: one value net file (`value.npz`). Nothing you send is ever run as code. Every entry plays
-HustleBot's own full search with its own value net, under one fixed set of ranked settings and the same thinking budget
-per move, so a rating measures how well your net judges positions.
+You send data only: one value net file (`value.npz`), plus an optional fighter style (`style.json`, converted from your
+YOMI Hustle `.style` file). Nothing you send is ever run as code. Every entry plays HustleBot's own full search with its
+own value net, under one fixed set of ranked settings and the same thinking budget per move, so a rating measures how
+well your net judges positions.
 
 ## How to enter
 
@@ -13,19 +14,30 @@ per move, so a rating measures how well your net judges positions.
    open pull requests under your name.
 2. **Drop in your value net (`value.npz`).** The page reads the metadata in your browser and says right away if
    something is off (a file that isn't a value net, an old features version).
-3. **Name your bot** and add notes if you like (shown on its page, up to 500 characters).
-4. **Submit.** The page opens a pull request with your value net on the
+3. **Add a bot style (optional).** Drop a `.style` file from YOMI Hustle's custom style editor
+   (`%APPDATA%\YourOnlyMoveIsHUSTLE\custom\` on Windows, or `~/.local/share/YourOnlyMoveIsHUSTLE/custom/` on Linux),
+   or a `style.json`. Full base-game styles are supported (colors, outline, auras and custom hitsparks) and are worn in
+   rendered Arena replays, just like HustleBot's style. Your browser decodes `.style` files to clean `style.json` (8-bit
+   `#RRGGBB`/`#RRGGBBAA` colors; HDR values above 1.0 are clamped) and strips creator/Steam metadata before upload.
+4. **Name your bot** and add notes if you like (shown on its page, up to 500 characters).
+5. **Submit.** The page opens a pull request with your value net (and optional style) on the
    [yomibench/arena-submissions](https://huggingface.co/datasets/yomibench/arena-submissions) dataset under your account.
    The checker runs the full checks within a few minutes, replies on it, and merges it when the bot passes. The page
    shows the result, and the reasons if a check fails. Fix them and submit again.
 
-Your net is public once you submit: the dataset is public. Names are first come, first served. A new version needs a
-new name (`my-bot-2`). Names of house generations (`gen-13`, `g13`) and built-in bots are reserved.
+Your net and style are public once you submit: the dataset is public. Names are first come, first served. A new version
+needs a new name (`my-bot-2`). Names of house generations (`gen-13`, `g13`) and built-in bots are reserved.
 
 ## Check it on your PC first
 
 ```
-python tools/validate_submission.py --value value.npz --name my-bot-1
+python tools/validate_submission.py --value value.npz --name my-bot-1 [--style my.style]
+```
+
+To convert a game `.style` file into `style.json` from the command line:
+
+```
+python -m yomibench.style convert my.style -o style.json
 ```
 
 These are the same checks the checker runs:
@@ -36,6 +48,8 @@ These are the same checks the checker runs:
 - that it isn't one of HustleBot's own nets (checked by its arrays against the house models, published or not: weights
   are published two generations behind the current best, and entering them as yours is refused);
 - that its features version is one the Arena accepts (`3` or `4`);
+- if a style is included, that it is a base-game style within size and particle bounds (at most 16 KB as `style.json`,
+  no mod modifiers or `ivy_effect`, and no creator name or Steam ID);
 - the name and notes.
 
 ## What a compatible net is

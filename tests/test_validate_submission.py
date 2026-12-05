@@ -215,3 +215,22 @@ def test_a_bot_file_holds_both_nets_and_splits_back_to_the_same_arrays(nets, tmp
     junk = tmp_path / "junk.npz"
     junk.write_bytes(b"not a zip")
     assert vs.validate_bot("ours-v1", "x", junk)[0] == ["junk.npz: not a numpy .npz file"]
+
+
+def test_optional_bot_style_is_validated_with_value_net(nets, tmp_path):  # noqa: F811
+    from yomibench.style import HUSTLEBOT_STYLE
+
+    value, _ = nets
+    st_path = tmp_path / "style.json"
+    st_path.write_text(json.dumps(HUSTLEBOT_STYLE), encoding="utf-8")
+    bad, manifest = vs.validate_value("ours-v1", "someone", value, style=st_path, style_json_only=True)
+    assert bad == [] and manifest is not None
+    assert manifest["style"]["character_color"] == "#f2f5f9"
+    assert manifest["style"]["has_aura"] is True and manifest["style"]["has_custom_hitspark"] is True
+    assert vs.main(["--value", str(value), "--name", "ours-v1", "--style", str(st_path)]) == 0
+
+    bad_st = tmp_path / "bad.json"
+    bad_st.write_text(json.dumps({"character_color": "#ff0000", "modifiers": ["custom-mod"]}), encoding="utf-8")
+    errs, m2 = vs.validate_value("ours-v1", "someone", value, style=bad_st, style_json_only=True)
+    assert m2 is None and any("mod data" in e for e in errs)
+    assert vs.main(["--value", str(value), "--name", "ours-v1", "--style", str(bad_st)]) == 1

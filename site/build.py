@@ -41,6 +41,7 @@ import argparse
 import datetime
 import hashlib
 import html
+import importlib.util
 import json
 import math
 import random
@@ -1084,14 +1085,18 @@ with net features {feats}. It scores positions (who is winning, from one side's 
 full search for every bot. The harness's training loop writes it directly (see the
 <a href="@@L:/enter/training/@@">Training guide</a>). A net from another trainer must match that format exactly. Nothing
 you send is ever run as code.</p>
+<p>You can also include an optional <b>bot style</b> (<code>.style</code> from YOMI Hustle's custom style editor, or
+<code>style.json</code>) so your bot wears its own colors, outline, hitspark and auras in rendered Arena replays — just
+like HustleBot. Base-game styles only (no mod modifiers); personal creator/Steam metadata is stripped in your browser
+before upload.</p>
 <h2>Check it first</h2>
-<p>The page checks the file as you add it. The full checks run after you submit, and you can run the same ones
+<p>The page checks the files as you add them. The full checks run after you submit, and you can run the same ones
 yourself:</p>
-<div class="codebox"><pre><code>python tools/validate_submission.py --value value.npz --name my-bot-1</code></pre></div>
+<div class="codebox"><pre><code>python tools/validate_submission.py --value value.npz --name my-bot-1 [--style my.style]</code></pre></div>
 <h2>Good to know</h2>
 <ul>
-<li>An entry is a pull request (your value net) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
-your Hugging Face account, so your net is public once you submit. The checker replies on it, and merges it when the
+<li>An entry is a pull request (your value net, plus optional notes and <code>style.json</code>) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
+your Hugging Face account, so your net and style are public once you submit. The checker replies on it, and merges it when the
 bot passes.</li>
 <li>A name is taken once a bot enters with it. A new version needs a new name (<code>my-bot-2</code>).</li>
 <li>Submit nets you trained or have the right to enter. No game files, and no data from other players' replays. Bots
@@ -1100,9 +1105,40 @@ never play online: the Arena runs on our machines.</li>
 """
 
 
+def _style_schema_json() -> str:
+    """Export the exact style schema from src/yomibench/style.py so browser and server validation stay in sync."""
+    p = HERE.parent / "src" / "yomibench" / "style.py"
+    spec = importlib.util.spec_from_file_location("_yb_style_schema", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    schema = {
+        "maxStyle": mod.MAX_STYLE_BYTES,
+        "maxRaw": mod.MAX_RAW_STYLE_BYTES,
+        "maxDepth": mod.MAX_VARIANT_DEPTH,
+        "maxItems": mod.MAX_VARIANT_ITEMS,
+        "maxStr": mod.MAX_VARIANT_STRING,
+        "maxAuras": mod.MAX_AURAS,
+        "colorKeys": list(mod.COLOR_KEYS),
+        "topBoolKeys": list(mod.TOP_BOOL_KEYS),
+        "topKeys": sorted(mod.TOP_KEYS),
+        "stripOnImport": sorted(mod.STRIP_ON_IMPORT),
+        "modKeys": list(mod.MOD_KEYS),
+        "customHitsparkKeys": sorted(mod.CUSTOM_HITSPARK_KEYS),
+        "hitsparkNames": sorted(mod.HITSPARK_NAMES),
+        "customHitsparkSprites": sorted(mod.CUSTOM_HITSPARK_SPRITES),
+        "pColor": sorted(mod.PARTICLE_COLOR_KEYS),
+        "pEnums": {k: sorted(v) for k, v in mod.PARTICLE_ENUMS.items()},
+        "pBool": sorted(mod.PARTICLE_BOOL_KEYS),
+        "pInt": {k: list(v) for k, v in mod.PARTICLE_INT_BOUNDS.items()},
+        "pFloat": {k: list(v) for k, v in mod.PARTICLE_FLOAT_BOUNDS.items()},
+    }
+    return json.dumps(schema, separators=(",", ":")).replace("<", "\\u003c")
+
+
 def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
-    """The Submit page: sign in with Hugging Face, add your value net, name the bot. Everything happens in the browser
-    (SUBMIT_JS); the entry is a pull request under the player's account, checked by tools/hf_submissions.py."""
+    """The Submit page: sign in with Hugging Face, add your value net, optional style, name the bot. Everything
+    happens in the browser (SUBMIT_JS); the entry is a pull request under the player's account, checked by
+    tools/hf_submissions.py."""
     ds = str(cfg.get("dataset", ""))
     feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
     attrs = {"client-id": cfg.get("hf_client_id", ""), "dataset": ds,
@@ -1116,8 +1152,8 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
     return (
         subnav(ENTER_NAV, "/submit/", "Enter a bot")
         + '<header class="pagehead"><p class="eyebrow">Enter a bot · last step</p><h1>Submit your bot</h1><p class="lead">'
-        'Sign in with Hugging Face, drop in your value net and give it a name. The checks take a few minutes, and a bot '
-        'that passes joins the rated games.</p></header>'
+        'Sign in with Hugging Face, drop in your value net (and an optional fighter style) and give it a name. The '
+        'checks take a few minutes, and a bot that passes joins the rated games.</p></header>'
         + era_strip(aspec)
         + f'<p class="small">No value net yet? <a href="{L("/enter/")}">Build one first →</a></p>'
         f'<section id="hfsubmit" class="submitform" {data}><ol class="steps">'
@@ -1132,20 +1168,33 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
                '<b>Drop your value net here</b><span>one value.npz file; click to choose</span></label>'
                '<ul class="slots"><li data-slot="value"><b>Value net</b><span>scores a position</span>'
                '<em data-state>not added</em></li></ul>')
-        + step(3, "Name it",
+        + step(3, 'Bot style <i class="dim">optional</i>',
+               '<label class="drop" data-style-drop><input type="file" accept=".style,.json" data-style-file>'
+               '<b>Drop a YOMI Hustle .style or style.json here</b>'
+               '<span>colors, outline, auras &amp; custom hitsparks · click to choose</span></label>'
+               '<p class="hint">Saved by the game in <code>%APPDATA%\\YourOnlyMoveIsHUSTLE\\custom\\</code> (Windows) '
+               'or <code>~/.local/share/YourOnlyMoveIsHUSTLE/custom/</code> (Linux). Base-game styles only; creator '
+               'name and Steam ID are stripped in your browser before upload.</p>'
+               '<ul class="slots"><li data-slot="style"><div class="slothead"><b>Bot style</b>'
+               '<span class="swatches" data-swatches></span>'
+               '<button type="button" class="linkbtn" data-act="clear-style" hidden>Remove</button></div>'
+               '<span>worn in rendered Arena replays</span>'
+               '<em data-state>optional · default fighter look</em></li></ul>')
+        + step(4, "Name it",
                '<label class="field"><span>Bot name</span><input type="text" data-name maxlength="40" autocomplete="off"'
                ' spellcheck="false" autocapitalize="off" placeholder="my-bot-1"></label>'
                '<p class="hint" data-name-msg>1&ndash;40 of a&ndash;z 0&ndash;9 . _ -, starting and ending with a letter '
                'or digit.</p><label class="field"><span>Notes <i class="dim">optional, shown on your bot\'s page</i>'
                '</span><textarea data-notes maxlength="500" rows="3" placeholder="trained 2 days on one PC"></textarea>'
                '</label>')
-        + step(4, "Submit",
+        + step(5, "Submit",
                '<button type="button" class="btn primary" data-act="submit" disabled>Submit</button>'
                '<p class="status" data-status role="status" aria-live="polite">Sign in to submit.</p>')
         + '</ol><section class="entries" data-entries-box hidden><h2>Your entries</h2><ul data-entries></ul></section>'
         '<noscript><p class="callout">This page needs JavaScript to sign in and upload.</p></noscript></section>'
         f'<details class="explain submitmore"><summary>What you send, and what happens next</summary>'
-        f'<article class="doc submitrules">{rules}</article></details>' + SUBMIT_JS)
+        f'<article class="doc submitrules">{rules}</article></details>'
+        f'<script type="application/json" id="style-schema">{_style_schema_json()}</script>' + SUBMIT_JS)
 
 
 # The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
@@ -1160,8 +1209,10 @@ if (root && !root.dataset.ready) {
   const FEATURES = JSON.parse(cfg.features || "[]"), KEY = "yomi-hf-signin";
   const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
   const RESERVED = /^(?:g|gen)[-_.]?\d+$|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/;
+  const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+  const ST = JSON.parse(document.getElementById("style-schema").textContent);
   const $ = (s) => root.querySelector(s);
-  let net = null;
+  let net = null, style = null;
   let auth = null, taken = new Set(), poll = null, busy = false;
   const here = () => location.origin + location.pathname;
   const mb = (n) => n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
@@ -1287,6 +1338,192 @@ if (root && !root.dataset.ready) {
     render();
   }
 
+  // --- YOMI Hustle .style (Godot 3.x Variant binary) & style.json in the browser ---
+  const _set = (a) => new Set(a || []);
+  const ST_TOP = _set(ST.topKeys), ST_STRIP = _set(ST.stripOnImport), ST_MOD = _set(ST.modKeys);
+  const ST_COL = _set(ST.colorKeys), ST_BOOL = _set(ST.topBoolKeys), ST_CH = _set(ST.customHitsparkKeys);
+  const ST_HS = _set(ST.hitsparkNames), ST_CH_SPR = _set(ST.customHitsparkSprites);
+  const ST_PC = _set(ST.pColor), ST_PB = _set(ST.pBool);
+  const ST_PE = Object.fromEntries(Object.entries(ST.pEnums || {}).map(([k, v]) => [k, _set(v)]));
+  const r6 = (x) => Math.round(x * 1e6) / 1e6;
+  const clampByte = (c) => { if (!Number.isFinite(c)) throw new Error("has a non-finite color"); return Math.max(0, Math.min(255, Math.round(c * 255))); };
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+  function decodeGodotStyle(buf) {
+    if (buf.length < 8) throw new Error("is too short to be a .style file");
+    if (buf.length > ST.maxRaw) throw new Error("is larger than " + mb(ST.maxRaw));
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) + 4 !== buf.length) throw new Error("isn't a valid Godot .style file");
+    let pos = 4;
+    const dec = new TextDecoder("utf-8", { fatal: true });
+    const need = (n) => { if (pos + n > buf.length) throw new Error("is a truncated .style file"); };
+    const u32 = () => { need(4); const v = dv.getUint32(pos, true); pos += 4; return v; };
+    const i32 = () => { need(4); const v = dv.getInt32(pos, true); pos += 4; return v; };
+    const i64 = () => { need(8); const v = dv.getBigInt64(pos, true); pos += 8; return Number(v); };
+    const f32 = () => { need(4); const v = dv.getFloat32(pos, true); pos += 4; if (!Number.isFinite(v)) throw new Error("has a non-finite number"); return v; };
+    const f64 = () => { need(8); const v = dv.getFloat64(pos, true); pos += 8; if (!Number.isFinite(v)) throw new Error("has a non-finite number"); return v; };
+    function readVar(depth) {
+      if (depth > ST.maxDepth) throw new Error("is nested too deeply");
+      const h = u32(), base = h & 0xffff, flags = h >>> 16;
+      if (base === 0) return null;
+      if (base === 1) return u32() !== 0;
+      if (base === 2) return (flags & 1) ? i64() : i32();
+      if (base === 3) return r6((flags & 1) ? f64() : f32());
+      if (base === 4) {
+        const n = u32();
+        if (n > ST.maxStr) throw new Error("has an oversized string");
+        const pad = (n + 3) & ~3; need(pad);
+        let s; try { s = dec.decode(buf.subarray(pos, pos + n)); } catch (_) { throw new Error("has invalid UTF-8 text"); }
+        pos += pad; return s;
+      }
+      if (base === 5) return [r6(f32()), r6(f32())];
+      if (base === 14) {
+        const rr = clampByte(f32()), gg = clampByte(f32()), bb = clampByte(f32()), aa = clampByte(f32());
+        return "#" + hex2(rr) + hex2(gg) + hex2(bb) + (aa >= 255 ? "" : hex2(aa));
+      }
+      if (base === 18) {
+        const cnt = u32() & 0x7fffffff;
+        if (cnt > ST.maxItems) throw new Error("has too many entries");
+        const obj = Object.create(null);
+        for (let i = 0; i < cnt; i++) {
+          const k = readVar(depth + 1);
+          if (typeof k !== "string") throw new Error("has a non-string key");
+          obj[k] = readVar(depth + 1);
+        }
+        return obj;
+      }
+      if (base === 19) {
+        const cnt = u32() & 0x7fffffff;
+        if (cnt > ST.maxItems) throw new Error("has too many list items");
+        const arr = [];
+        for (let i = 0; i < cnt; i++) arr.push(readVar(depth + 1));
+        return arr;
+      }
+      throw new Error("uses an unsupported Godot type (" + base + ")");
+    }
+    const out = readVar(0);
+    if (pos !== buf.length) throw new Error("has unexpected trailing data");
+    if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("doesn't hold a style dictionary");
+    return out;
+  }
+  const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  function checkColor(v, p) { if (v === null) return null; if (typeof v !== "string" || !HEX.test(v)) throw new Error(p + " must be a #RRGGBB color"); return v.toLowerCase(); }
+  function checkEnum(v, allowed, p, allowNull) { if (v === null && allowNull) return null; if (typeof v !== "string" || !allowed.has(v)) throw new Error(p + " is not a base-game option"); return v; }
+  function checkBool(v, p) { if (typeof v !== "boolean") throw new Error(p + " must be true or false"); return v; }
+  function checkParticle(raw, path) {
+    if (raw === null) return null;
+    if (!isPlain(raw)) throw new Error(path + " must be an object");
+    const out = {};
+    for (const k of Object.keys(raw).sort()) {
+      const v = raw[k], kp = path + "." + k;
+      if (ST_PC.has(k)) out[k] = checkColor(v, kp);
+      else if (Object.prototype.hasOwnProperty.call(ST_PE, k)) out[k] = checkEnum(v, ST_PE[k], kp, false);
+      else if (ST_PB.has(k)) out[k] = checkBool(v, kp);
+      else if (k === "direction") {
+        if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => isNum(x) && x >= -10 && x <= 10)) throw new Error(kp + " must be [x, y] in [-10, 10]");
+        out[k] = [r6(v[0]), r6(v[1])];
+      } else if (Object.prototype.hasOwnProperty.call(ST.pInt, k)) {
+        const [lo, hi] = ST.pInt[k];
+        if (!isNum(v) || Math.trunc(v) !== v || v < lo || v > hi) throw new Error(kp + " must be a whole number in [" + lo + ", " + hi + "]");
+        out[k] = Math.trunc(v);
+      } else if (Object.prototype.hasOwnProperty.call(ST.pFloat, k)) {
+        const [lo, hi] = ST.pFloat[k];
+        if (!isNum(v) || v < lo || v > hi) throw new Error(kp + " must be in [" + lo + ", " + hi + "]");
+        out[k] = r6(v);
+      } else throw new Error("unknown particle key " + k);
+    }
+    return out;
+  }
+  function checkStyle(raw, fromBinary) {
+    if (!isPlain(raw)) throw new Error("must be a style object");
+    const src = Object.create(null);
+    for (const k of Object.keys(raw)) {
+      if (fromBinary && ST_STRIP.has(k)) continue;
+      src[k] = raw[k];
+    }
+    for (const mk of ST.modKeys) {
+      const mv = src[mk];
+      if (mv && ((Array.isArray(mv) && mv.length) || (isPlain(mv) && Object.keys(mv).length) || (!Array.isArray(mv) && !isPlain(mv))))
+        throw new Error("uses custom mod modifiers; only base-game styles are supported");
+    }
+    if (src.ivy_effect) throw new Error("ivy_effect is not allowed");
+    if (src.creator || src.creator_id) throw new Error("remove creator / creator_id before submitting");
+    const out = {};
+    for (const k of Object.keys(src).sort()) {
+      if (ST_MOD.has(k) || k === "ivy_effect") continue;
+      if (!ST_TOP.has(k)) throw new Error("has unknown key " + k);
+      const v = src[k];
+      if (ST_COL.has(k)) out[k] = checkColor(v, k);
+      else if (ST_BOOL.has(k)) out[k] = checkBool(v, k);
+      else if (k === "hitspark") out[k] = checkEnum(v, ST_HS, k, true);
+      else if (k === "custom_hitspark") {
+        if (v === null) out[k] = null;
+        else {
+          if (!isPlain(v)) throw new Error("custom_hitspark must be an object");
+          const ch = {};
+          for (const ck of Object.keys(v).sort()) {
+            if (!ST_CH.has(ck)) throw new Error("custom_hitspark has unknown key " + ck);
+            if (ck === "sprite") ch[ck] = checkEnum(v[ck], ST_CH_SPR, "custom_hitspark.sprite", true);
+            else if (ck === "particles" || ck === "particles_2") ch[ck] = checkParticle(v[ck], "custom_hitspark." + ck);
+            else ch[ck] = checkBool(v[ck], "custom_hitspark." + ck);
+          }
+          out[k] = ch;
+        }
+      } else if (k === "aura_settings" || k === "aura_settings_2") out[k] = checkParticle(v, k);
+      else if (k === "auras") {
+        if (v === null) out[k] = null;
+        else {
+          if (!Array.isArray(v) || v.length > ST.maxAuras) throw new Error("auras can have at most " + ST.maxAuras + " slots");
+          out[k] = v.map((it, idx) => {
+            if (!isPlain(it) || Object.keys(it).some((ak) => ak !== "show" && ak !== "settings")) throw new Error("auras[" + idx + "] must hold only show and settings");
+            const sl = {};
+            if ("show" in it) sl.show = checkBool(it.show, "auras[" + idx + "].show");
+            if ("settings" in it) sl.settings = checkParticle(it.settings, "auras[" + idx + "].settings");
+            return sl;
+          });
+        }
+      }
+    }
+    if (out.hitspark === "custom" && !isPlain(out.custom_hitspark)) throw new Error("hitspark is 'custom' but custom_hitspark is missing");
+    const hasAura = Boolean((out.show_aura && out.aura_settings) || (out.show_aura_2 && out.aura_settings_2)
+      || (Array.isArray(out.auras) && out.auras.some((a) => a && a.show && a.settings)));
+    const colors = ST.colorKeys.map((k) => out[k]).filter(Boolean);
+    if (!colors.length && !out.use_outline && !out.hitspark && !hasAura) throw new Error("has no active style settings");
+    const jsonText = JSON.stringify(out) + "\n";
+    const blob = new Blob([jsonText], { type: "application/json" });
+    if (blob.size > ST.maxStyle) throw new Error("is larger than " + mb(ST.maxStyle));
+    const hasCustomHs = Boolean(out.hitspark === "custom" && out.custom_hitspark);
+    const tags = ["colors"];
+    if (out.use_outline) tags.push("outline");
+    if (hasAura) tags.push("aura");
+    if (hasCustomHs) tags.push("custom hitspark");
+    return { clean: out, blob, colors, tags };
+  }
+  async function addStyleFile(list) {
+    const f = list[list.length - 1];
+    if (!f) return;
+    try {
+      if (f.size > ST.maxRaw) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxRaw));
+      const rawBuf = new Uint8Array(await f.arrayBuffer());
+      const buf = (rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf) ? rawBuf.subarray(3) : rawBuf;
+      let first = 0; while (first < buf.length && (buf[first] === 32 || buf[first] === 9 || buf[first] === 10 || buf[first] === 13)) first++;
+      const isJson = buf[first] === 0x7b;
+      let raw;
+      if (isJson) {
+        if (f.size > ST.maxStyle) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxStyle));
+        try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf)); } catch (_) { throw new Error("isn't valid UTF-8 JSON"); }
+      } else {
+        raw = decodeGodotStyle(rawBuf);
+      }
+      const r = checkStyle(raw, !isJson);
+      style = { blob: r.blob, ok: true, colors: r.colors,
+                msg: f.name + " · " + r.tags.join(" + ") + " · " + mb(r.blob.size) };
+    } catch (e) {
+      style = { ok: false, colors: [], msg: f.name + ": " + e.message };
+    }
+    render();
+  }
+
   function nameProblem(n) {
     if (!n) return "";
     if (!NAME.test(n)) return "Use 1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
@@ -1302,13 +1539,23 @@ if (root && !root.dataset.ready) {
     const li = root.querySelector("[data-slot=value]");
     li.classList.toggle("ok", !!(net && net.ok)); li.classList.toggle("bad", !!(net && !net.ok));
     li.querySelector("[data-state]").textContent = net ? (net.ok ? "✓ " : "✗ ") + net.msg : "not added";
+    const sli = root.querySelector("[data-slot=style]");
+    if (sli) {
+      sli.classList.toggle("ok", !!(style && style.ok)); sli.classList.toggle("bad", !!(style && !style.ok));
+      sli.querySelector("[data-state]").textContent = style ? (style.ok ? "✓ " : "✗ ") + style.msg : "optional · default fighter look";
+      $("[data-act=clear-style]").hidden = !style;
+      const sw = $("[data-swatches]");
+      sw.replaceChildren(...(style && style.ok ? style.colors.map((c) => {
+        const s = document.createElement("span"); s.className = "swatch"; s.style.background = c; s.title = c; return s;
+      }) : []));
+    }
     const n = $("[data-name]").value.trim(), np = nameProblem(n), nm = $("[data-name-msg]");
     nm.classList.toggle("err", !!np);
     nm.textContent = np || "1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
     const missing = !signed ? "Sign in to submit." : !(net && net.ok)
-      ? "Add your value net." : !n || np ? "Pick a name." : "";
+      ? "Add your value net." : (style && !style.ok) ? "Fix or remove your bot style." : !n || np ? "Pick a name." : "";
     $("[data-act=submit]").disabled = !!missing || busy;
-    if (!busy) setStatus(missing || "Ready: this opens a pull request with your value net under your account.");
+    if (!busy) setStatus(missing || ("Ready: this opens a pull request with your value net" + (style && style.ok ? " and style" : "") + " under your account."));
   }
   const setStatus = (t, cls = "") => { const s = $("[data-status]"); s.textContent = t; s.className = "status " + cls; };
 
@@ -1353,13 +1600,14 @@ if (root && !root.dataset.ready) {
 
   async function submit() {
     const name = $("[data-name]").value.trim(), notes = $("[data-notes]").value.trim();
-    busy = true; render(); setStatus("Uploading your value net…");
+    busy = true; render(); setStatus("Uploading your value net" + (style && style.ok ? " and style" : "") + "…");
     const files = [{ path: `bots/${name}/value.npz`, content: net.blob }];
     if (notes) files.push({ path: `bots/${name}/entry.json`, content: new Blob([JSON.stringify({ notes })], { type: "application/json" }) });
+    if (style && style.ok) files.push({ path: `bots/${name}/style.json`, content: style.blob });
     try {
       await uploadFiles({ repo: { type: "dataset", name: ds }, accessToken: auth.token, isPullRequest: true,
                           commitTitle: "Entry: " + name, commitDescription: "Submitted from the yomibench site.", files });
-      busy = false; net = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
+      busy = false; net = null; style = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
       setStatus("Submitted. The checks usually take a few minutes; this page shows the result.", "okmsg");
       loadEntries();
     } catch (e) {
@@ -1378,6 +1626,7 @@ if (root && !root.dataset.ready) {
       try { location.href = await oauthLoginUrl({ clientId: cfg.clientId, scopes: cfg.scopes, redirectUrl: here() }); }
       catch (err) { b.disabled = false; setStatus("Couldn't reach Hugging Face to sign in. Try again.", "err"); }
     } else if (b.dataset.act === "signout") signOut();
+    else if (b.dataset.act === "clear-style") { style = null; render(); }
     else if (b.dataset.act === "submit" && !b.disabled) submit();
   });
   const drop = $("[data-drop]");
@@ -1385,6 +1634,13 @@ if (root && !root.dataset.ready) {
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); });
+  const sdrop = $("[data-style-drop]");
+  if (sdrop) {
+    $("[data-style-file]").addEventListener("change", (e) => { addStyleFile([...e.target.files]); e.target.value = ""; });
+    sdrop.addEventListener("dragover", (e) => { e.preventDefault(); sdrop.classList.add("over"); });
+    sdrop.addEventListener("dragleave", () => sdrop.classList.remove("over"));
+    sdrop.addEventListener("drop", (e) => { e.preventDefault(); sdrop.classList.remove("over"); addStyleFile([...e.dataTransfer.files]); });
+  }
   root.addEventListener("input", (e) => { if (e.target.matches("[data-name]")) render(); });
 
   (async () => {
@@ -1706,6 +1962,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             tags.append(f'<span class="tag champ">{CROWN}Current best</span>')
         if r:
             tags.append(f'<span class="tag">{esc(era_short(r["era"]))}</span>')
+        if entry and isinstance(entry.get("style"), dict):
+            st = entry["style"]
+            sw = "".join(f'<span class="swatch" style="background:{esc(st[k])}" title="{esc(st[k])}"></span>'
+                         for k in ("character_color", "extra_color_1", "extra_color_2", "outline_color")
+                         if isinstance(st.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", st[k]))
+            if sw:
+                tags.append(f'<span class="tag styletag"><span class="swatches">{sw}</span>Custom style</span>')
         hm = heatmap(r, f"{short(b)} against g{grid_opponent(r)} by character pairing") \
             if r and r.get("opponent_generation") is not None else ""
         crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
