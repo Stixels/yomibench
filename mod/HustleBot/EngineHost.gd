@@ -160,6 +160,15 @@ func touch():
 	last_used_msec = OS.get_ticks_msec()
 
 
+# Clears a prior antivirus-blocked state when the player explicitly reopens HustleBot's panel
+# after allowing hustlebot-engine.exe in security software.
+func retry_if_blocked():
+	if state == STATE_FAILED and fail_code == FAIL_BLOCKED and _old_engine_gone():
+		state = STATE_OFF
+		reason = ""
+		fail_code = ""
+
+
 # Starts the engine if idle (or restarts once after a crash once the retired process has exited).
 func ensure_started():
 	last_used_msec = OS.get_ticks_msec()
@@ -510,16 +519,25 @@ func status_text():
 func public_reason():
 	match fail_code:
 		FAIL_PLATFORM:
-			return "not available on this system"
+			return "requires Windows or Linux / Steam Deck (not %s)" % OS.get_name()
 		FAIL_MISSING:
 			return "not in this build"
 		FAIL_BLOCKED:
-			return "it couldn't start (blocked by security software?)"
+			if OS.get_name() == "Windows":
+				return "blocked by antivirus? Open HustleBot's panel for steps"
+			return "couldn't start (blocked by security software?)"
 		FAIL_GAME_VERSION:
 			return "it doesn't match this game version yet"
 		FAIL_SETUP:
 			return "its setup failed"
 	return "it stopped"
+
+
+# Longer wrapped text for the HustleBot setup panel (`opts.engine`, which has autowrap).
+func panel_reason():
+	if fail_code == FAIL_BLOCKED and OS.get_name() == "Windows":
+		return "hustlebot-engine.exe was probably blocked by antivirus. Open Windows Security -> Virus & threat protection -> Protection history -> Allow on device (or exclude %APPDATA%\\YourOnlyMoveIsHUSTLE\\hustlebot\\), then reopen this panel."
+	return public_reason()
 
 
 func _process(_delta):

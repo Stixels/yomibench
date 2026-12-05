@@ -43,6 +43,9 @@ so your game and other apps come first, uses about one CPU core while it thinks 
 typically 50-100 MB of memory (briefly up to about 300 MB on its deepest thinking), talks only to the game on this PC
 (127.0.0.1, never the network), goes to sleep about a minute after the last HustleBot match (it starts again by itself
 when you play), and exits when the game exits. The game itself stays smooth while HustleBot thinks.
+Windows Security note: if antivirus blocks hustlebot-engine.exe, open Windows Security -> Virus & threat protection ->
+Protection history -> Allow on device (or add an exclusion for %APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\), then reopen
+HustleBot's panel.
 Files: only in the game's user folder: user://hustlebot.cfg (the panel's choices) and user://hustlebot/ (a copy of the
 engine, its status files and small logs; delete the folder to remove them). No record of your games is kept.
 Achievements: in a match against HustleBot they follow the game's usual singleplayer rules.
