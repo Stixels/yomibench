@@ -29,7 +29,7 @@ LIB_GLOB = "*.so" if LINUX else "*.dll"
 PACK = "YourOnlyMoveIsHUSTLE.pck"
 DEFAULT_PORT = 7777
 MOD_SCRIPTS = ("SteamStub.gd", "YomiServer.gd", "YomiMatch.gd", "Candidates.gd", "Candidates4.gd", "Candidates2.gd", "YomiRender.gd",
-               "YomiHuman.gd", "candidate_rules_v4.json", "candidate_rules_v5.json", "candidate_rules_v6.json", "Legality.gd",
+               "candidate_rules_v4.json", "candidate_rules_v5.json", "candidate_rules_v6.json", "Legality.gd",
                "rules_aliases.json", "ActionSpace.gd")
 # Plugins may add files to the mod's scripts or replace some (yomibench.plugins.mod_overlays); none publicly.
 STEAM_SUBDIR = Path("steamapps") / "common" / "YourOnlyMoveIsHUSTLE"

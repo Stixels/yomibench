@@ -47,7 +47,7 @@ class LocalConfig:
     game_dir: Path | None = None           # else Steam discovery (game.find_game_dir)
     scene_dir: Path | None = None
     hub_url: str | None = None
-    best_url: str | None = None            # human play's current-best (a best.json URL or path)
+    best_url: str | None = None            # optional current-best manifest URL or path (else $YOMIBENCH_BEST)
     require_steam_install: bool = True     # False only on build rigs that run archived copies of the game
     plugins: tuple[str, ...] = ()          # extra plugin modules (yomibench.plugins)
     yomibench_repo: Path | None = None     # for tools that run this checkout's tools/ by path
