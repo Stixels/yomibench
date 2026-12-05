@@ -643,6 +643,12 @@ details[open] .tog .h { display: inline; }
 .slots li.ok em { color: var(--win); }
 .slots li.bad { border-color: color-mix(in srgb, var(--loss) 45%, var(--line)); background: var(--loss-soft); }
 .slots li.bad em { color: var(--loss); }
+.slothead { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.slothead .linkbtn { margin-left: auto; }
+.swatches { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.swatch { width: 12px; height: 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent); flex: none; display: inline-block; }
+.styletag { display: inline-flex; align-items: center; gap: 6px; }
+.stephead h2 i { font-weight: 400; font-style: normal; }
 .field { align-self: stretch; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); font-weight: 600; max-width: 520px; }
 .field i { font-weight: 400; }
 .field input, .field textarea { font: 400 var(--fs-base) var(--body); color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 9px 12px; width: 100%; }

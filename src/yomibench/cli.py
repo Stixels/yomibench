@@ -98,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     rd.add_argument("--keep-frames", action="store_true")
     rd.add_argument("--states", action="store_true",
                     help="no video: log every tick's fighters and objects to OUT/<stem>.states.jsonl")
+    rd.add_argument("--p1-style", help="optional P1 fighter style (style.json, .style file, or 'hustlebot')")
+    rd.add_argument("--p2-style", help="optional P2 fighter style (style.json, .style file, or 'hustlebot')")
 
     sp = sub.add_parser("selfplay", help="record self-play games for training (one .jsonl.gz per game)")
     sp.add_argument("--engine", default="toy",
@@ -379,7 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "render":
         from yomibench.render import render
 
-        render(args.replays, args.out, args.game_dir, tail=args.tail, keep_frames=args.keep_frames, states=args.states)
+        render(args.replays, args.out, args.game_dir, tail=args.tail, keep_frames=args.keep_frames, states=args.states,
+               p1_style=args.p1_style, p2_style=args.p2_style)
         return 0
     if args.cmd == "serve":
         from yomibench.game import serve as run_servers

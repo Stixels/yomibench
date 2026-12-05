@@ -40,6 +40,7 @@ import argparse
 import contextlib
 import gzip
 import json
+import re
 import subprocess
 import sys
 import time
@@ -262,6 +263,39 @@ def native_engine(rules: str | None, game_dir: Path):
         server.close()
 
 
+HOUSE_BOT_RE = re.compile(r"^(?:g|gen)[-_.]?\d+$|^hustlebot$", re.IGNORECASE)
+
+
+def _record_bot_names(head: dict) -> tuple[str | None, str | None]:
+    bots = head.get("bots")
+    if not isinstance(bots, list) or len(bots) != 2:
+        return None, None
+    out: list[str | None] = []
+    for b in bots:
+        if isinstance(b, str):
+            out.append(b)
+        elif isinstance(b, dict):
+            name = b.get("bot") or b.get("name")
+            out.append(str(name) if name else None)
+        else:
+            out.append(None)
+    return out[0], out[1]
+
+
+def lookup_bot_style(bot_name: str | None, styles_dir: Path | None, hustlebot_style: bool = False):
+    """Find a bot's style in `styles_dir` (<name>/style.json, <name>.json, or <name>.style), or HustleBot's style."""
+    if not bot_name:
+        return None
+    if styles_dir is not None and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", bot_name):
+        for candidate in (styles_dir / bot_name / "style.json", styles_dir / f"{bot_name}.json",
+                          styles_dir / f"{bot_name}.style"):
+            if candidate.is_file():
+                return candidate
+    if hustlebot_style and HOUSE_BOT_RE.fullmatch(bot_name):
+        return "hustlebot"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("engine", help="tcp:HOST:PORT, docker (start a container per candidate_rules), or native (start "
@@ -273,9 +307,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="ENGINE docker: the game's Linux build")
     ap.add_argument("--image", default="yomibench-engine", help="ENGINE docker: the image")
     ap.add_argument("--port", type=int, default=7790, help="ENGINE docker: host port")
+    ap.add_argument("--p1-style", help="override P1 style when rendering (style.json, .style, or 'hustlebot')")
+    ap.add_argument("--p2-style", help="override P2 style when rendering (style.json, .style, or 'hustlebot')")
+    ap.add_argument("--styles-dir", type=Path,
+                    help="folder of per-bot styles (<bot>/style.json or <bot>.json), matched by each record's bots")
+    ap.add_argument("--hustlebot-style", action="store_true",
+                    help="apply HustleBot's signature style automatically to house bots (gen-N / gN / hustlebot)")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
+    styles_by_replay: dict[Path, tuple[Any, Any]] = {}
     failed = 0
     if args.engine in ("docker", "native"):
         groups: dict[str, list[Path]] = {}
@@ -287,16 +328,23 @@ def main(argv: list[str] | None = None) -> int:
             ctx = (native_engine(rules, args.game_dir.resolve()) if args.engine == "native"
                    else docker_engine(rules, args.game_dir.resolve(), args.image, args.port))
             with ctx as engine:
-                failed += replay_all(engine, paths, args.out, saved)
+                failed += replay_all(engine, paths, args.out, saved, styles_by_replay,
+                                     args.p1_style, args.p2_style, args.styles_dir, args.hustlebot_style)
     else:
-        failed = replay_all(connect(args.engine), args.records, args.out, saved)
+        failed = replay_all(connect(args.engine), args.records, args.out, saved, styles_by_replay,
+                            args.p1_style, args.p2_style, args.styles_dir, args.hustlebot_style)
     if args.render and saved:
         from yomibench.render import render
-        render(saved, args.out, game_dir=str(args.game_dir) if args.engine == "native" else None)
+        render(saved, args.out, game_dir=str(args.game_dir) if args.engine == "native" else None,
+               p1_style=args.p1_style, p2_style=args.p2_style,
+               styles_by_replay=styles_by_replay or None)
     return 1 if failed else 0
 
 
-def replay_all(engine, paths: list[Path], out: Path, saved: list[Path]) -> int:
+def replay_all(engine, paths: list[Path], out: Path, saved: list[Path],
+               styles_by_replay: dict[Path, tuple[Any, Any]] | None = None,
+               p1_style=None, p2_style=None, styles_dir: Path | None = None,
+               hustlebot_style: bool = False) -> int:
     """Replay each record on `engine`, saving the matching ones' replays; returns the failures."""
     failed = 0
     for path in paths:
@@ -317,6 +365,12 @@ def replay_all(engine, paths: list[Path], out: Path, saved: list[Path]) -> int:
                                                                 if exact_inputs(head) else "every decision matched"),
                           "check_start_utc": start, "check_s": round(time.monotonic() - t0, 1), **info}), flush=True)
         saved.append(replay_path)
+        if styles_by_replay is not None and (p1_style or p2_style or styles_dir or hustlebot_style):
+            b1, b2 = _record_bot_names(head)
+            s1 = p1_style if p1_style is not None else lookup_bot_style(b1, styles_dir, hustlebot_style)
+            s2 = p2_style if p2_style is not None else lookup_bot_style(b2, styles_dir, hustlebot_style)
+            if s1 is not None or s2 is not None:
+                styles_by_replay[replay_path] = (s1, s2)
     return failed
 
 

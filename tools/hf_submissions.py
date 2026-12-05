@@ -3,7 +3,8 @@
     HF_TOKEN=... python tools/hf_submissions.py [--repo yomibench/arena-submissions] [--house-hashes FILE] [--watch 60]
 
 The Submit page signs a player in with Hugging Face and opens a pull request on the submissions dataset under their own
-account, adding exactly `bots/NAME/value.npz` (the value net) and optionally `bots/NAME/entry.json` ({"notes": "..."}).
+account, adding `bots/NAME/value.npz` (the value net) and optionally `bots/NAME/entry.json` ({"notes": "..."}) and
+`bots/NAME/style.json` (a validated YOMI Hustle fighter style).
 For every open pull request whose newest commit hasn't been checked, this:
 
 - refuses any other change: files outside one `bots/NAME/` folder, changes to files already there, deletions, or a NAME
@@ -29,11 +30,15 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
 REPO = "yomibench/arena-submissions"
 KIND = "dataset"
 NETS = ("value.npz",)
 ENTRY = "entry.json"
+STYLE = "style.json"
 MAX_ENTRY = 4096
+MAX_STYLE = 16 * 1024
 MARK = "yomibench check"  # the footer of every reply, with the commit it checked
 HOUSE_HASHES = "https://github.com/Stixels/yomibench/releases/download/house-hashes/house-hashes.json"
 
@@ -59,7 +64,7 @@ def changes(base: dict, head: dict) -> tuple[dict[str, int], list[str]]:
 
 
 def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> tuple[str | None, list[str]]:
-    """The bot's name when the pull request only adds one bots/NAME/ folder with the nets (and maybe entry.json)."""
+    """The bot's name when the pull request only adds one bots/NAME/ folder with the net (and maybe entry.json / style.json)."""
     if other:
         return None, [f"a submission only adds files; this one changes or deletes {vs.q(other[0], 80)}"]
     matches = [re.fullmatch(r"bots/([^/]+)/[^/]+", p) for p in added]
@@ -71,8 +76,8 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
     name = names.pop()
     files = {p.split("/", 2)[2] for p in added}
     bad = []
-    if files - {*NETS, ENTRY}:
-        bad.append(f"bots/{vs.q(name, 40)}/ may hold only value.npz and entry.json")
+    if files - {*NETS, ENTRY, STYLE}:
+        bad.append(f"bots/{vs.q(name, 40)}/ may hold only value.npz, entry.json and style.json")
     for f in NETS:
         if f not in files:
             bad.append(f"the submission needs {f}")
@@ -83,9 +88,10 @@ def entry_folder(added: dict[str, int], other: list[str], entered: set[str]) -> 
     elif name in entered:
         bad.append(f"name: {vs.q(name)} is already entered; a new version needs a new name (like {name}-2)")
     for p, size in added.items():
-        limit = MAX_ENTRY if p.endswith(ENTRY) else vs.MAX_BUNDLE
+        fname = p.split("/", 2)[2]
+        limit = MAX_ENTRY if fname == ENTRY else MAX_STYLE if fname == STYLE else vs.MAX_BUNDLE
         if size > limit:
-            bad.append(f"{vs.q(p.split('/', 2)[2], 40)} is {size} bytes; the limit is {limit}")
+            bad.append(f"{vs.q(fname, 40)} is {size} bytes; the limit is {limit}")
     return name, bad
 
 
@@ -156,15 +162,16 @@ def check_one(api, repo: str, num: int, me: str, house: set[str], dry: bool = Fa
         tmp = Path(tempfile.mkdtemp(prefix="yomibench-hf-"))
         try:
             got = {}
-            for f in (*NETS, ENTRY):
+            for f in (*NETS, ENTRY, STYLE):
                 p = f"bots/{name}/{f}"
-                if f == ENTRY and p not in head_tree:
+                if f in (ENTRY, STYLE) and p not in head_tree:
                     continue
                 got[f] = Path(hf_hub_download(repo, p, repo_type=KIND, revision=head, local_dir=tmp / "dl"))
             notes, bad = read_notes(got.get(ENTRY))
             if not bad:
                 bad, manifest = vs.validate_value(name, d.author, got["value.npz"], notes, house=house,
-                                                  entered=[{"name": n} for n in entered])
+                                                  entered=[{"name": n} for n in entered],
+                                                  style=got.get(STYLE), style_json_only=True)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     valid = not bad

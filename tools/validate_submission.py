@@ -148,11 +148,11 @@ def unpack(bundle: Path, into: Path) -> tuple[Path | None, list[str]]:
     with z:
         infos = z.infolist()
         names = [i.filename for i in infos]
-        if len(infos) > 4 or len(set(names)) != len(names):
-            return None, ["bundle: a bundle holds one NAME/ folder with bundle.json and its net files, once each"]
+        if len(infos) > 5 or len(set(names)) != len(names):
+            return None, ["bundle: a bundle holds one NAME/ folder with bundle.json, its net files and optional style.json, once each"]
         tops = {n.split("/", 1)[0] for n in names}
         top = next(iter(tops)) if len(tops) == 1 else None
-        allowed = {f"{top}/", f"{top}/bundle.json", f"{top}/value.npz", f"{top}/policy.npz"}
+        allowed = {f"{top}/", f"{top}/bundle.json", f"{top}/value.npz", f"{top}/policy.npz", f"{top}/style.json"}
         if top is None or not NAME.fullmatch(top) or set(names) - allowed or f"{top}/bundle.json" not in names:
             return None, [f"bundle: unexpected entries {', '.join(q(n, 40) for n in sorted(set(names) - allowed)[:5])}"
                           if top else "bundle: a bundle holds exactly one NAME/ folder"]
@@ -286,6 +286,16 @@ def check_policy_net(path: Path) -> list[str]:
     return []
 
 
+def check_style_file(path: Path, *, allow_binary: bool = True) -> tuple[dict | None, list[str]]:
+    """Validate an optional Arena bot style (`style.json`, or a Godot `.style` file when `allow_binary=True`)."""
+    from yomibench.style import load_style_file, style_sha256, style_summary
+
+    clean, bad = load_style_file(path, allow_binary=allow_binary)
+    if bad or clean is None:
+        return None, bad
+    return {"file": "style.json", "sha256": style_sha256(clean), **style_summary(clean)}, []
+
+
 def validate(entry: object, bundle: Path, author: str | None = None, house: set[str] | None = None,
              entered: list | None = None, need_policy: bool | None = None) -> tuple[list[str], dict | None]:
     """(problems, the bundle's manifest when it checked out). `entered`: the bots already in (default
@@ -325,6 +335,11 @@ def validate(entry: object, bundle: Path, author: str | None = None, house: set[
                 bad.append(f"{f}: these are HustleBot's weights (a house model); submit nets you trained")
         if "policy.npz" in manifest["files"]:
             bad += check_policy_net(d / "policy.npz")
+        if (d / "style.json").exists():
+            style_info, style_bad = check_style_file(d / "style.json", allow_binary=False)
+            bad += style_bad
+            if style_info is not None:
+                manifest["style"] = style_info
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if isinstance(entry, dict):
@@ -354,9 +369,11 @@ def _net_kind(path: Path) -> str | None:
 
 
 def validate_value(name: object, owner: str, value: Path, notes: object = "",
-                   house: set[str] | None = None, entered: list | None = None) -> tuple[list[str], dict | None]:
-    """The Submit page's route: one value net file (`value.npz`) and a name. The net is bounded before anything loads
-    it, packed into a bundle owned by `owner` (the submitter's account), and the bundle gets every check."""
+                   house: set[str] | None = None, entered: list | None = None,
+                   style: Path | None = None, *, style_json_only: bool = False) -> tuple[list[str], dict | None]:
+    """The Submit page's route: one value net file (`value.npz`), optional style, and a name. The net is bounded
+    before anything loads it, packed into a bundle owned by `owner` (the submitter's account), and the bundle gets
+    every check."""
     from yomibench import botfile
     from yomibench.ladder import LadderError, pack
 
@@ -365,6 +382,11 @@ def validate_value(name: object, owner: str, value: Path, notes: object = "",
                             "candidate_set": (arena_spec() or {}).get("candidate_set")}, entered=entered or []), None
     if not isinstance(notes, str) or len(notes) > 500:
         return ["notes: text, at most 500 characters"], None
+    style_info = None
+    if style is not None:
+        style_info, style_bad = check_style_file(style, allow_binary=not style_json_only)
+        if style_bad:
+            return style_bad, None
     if not value.is_file():
         return ["no value net file"], None
     if value.stat().st_size > MAX_BUNDLE:
@@ -387,7 +409,10 @@ def validate_value(name: object, owner: str, value: Path, notes: object = "",
             return [q(_scrub_paths(e, tmp, value.parent), 200)], None
         entry = {"name": name, "owner": owner, "bundle_sha256": _sha256(zip_),
                  "candidate_set": (arena_spec() or {}).get("candidate_set"), "notes": notes}
-        return validate(entry, zip_, owner, house, entered if entered is not None else None, need_policy=False)
+        bad, manifest = validate(entry, zip_, owner, house, entered if entered is not None else None, need_policy=False)
+        if manifest is not None and style_info is not None:
+            manifest["style"] = style_info
+        return bad, manifest
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -437,7 +462,7 @@ def validate_nets(name: object, owner: str, value: Path, policy: Path, notes: ob
 
 
 def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house: set[str] | None = None,
-                 entered: list | None = None) -> tuple[list[str], dict | None]:
+                 entered: list | None = None, style: Path | None = None) -> tuple[list[str], dict | None]:
     """Validate one bot file: either a standalone value net (when the Arena needs only a value net) or a two-net
     yomibench.botfile. Bounded before anything loads it, then checked via validate_value / validate_nets."""
     from yomibench import botfile
@@ -451,7 +476,7 @@ def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house:
     if bad:
         return bad, None
     if not need_policy and botfile.read_header(bot) is None:
-        return validate_value(name, owner, bot, notes, house, entered)
+        return validate_value(name, owner, bot, notes, house, entered, style=style)
     tmp = Path(tempfile.mkdtemp(prefix="yomibench-bot-"))
     try:
         try:
@@ -459,7 +484,7 @@ def validate_bot(name: object, owner: str, bot: Path, notes: object = "", house:
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             return [f"bot file: {_scrub_paths(e, tmp, bot.parent)[:200]} (pack your nets with: python -m yomibench.botfile pack)"], None
         if not need_policy:
-            return validate_value(name, owner, nets["value"], notes, house, entered)
+            return validate_value(name, owner, nets["value"], notes, house, entered, style=style)
         return validate_nets(name, owner, nets["value"], nets["policy"], notes, house, entered)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -518,16 +543,20 @@ def main(argv=None) -> int:
                     help="check a value net file the way the site's Submit page does (with --name)")
     ap.add_argument("--bot", type=Path, metavar="BOT.npz",
                     help="check a value net or packed bot file (with --name)")
+    ap.add_argument("--style", type=Path, metavar="STYLE",
+                    help="optional bot style (style.json or Godot .style file) to check alongside --value / --bot")
     ap.add_argument("--name", help="with --value / --bot: your bot's name")
     ap.add_argument("--owner", default="you", help="with --value / --bot: your Hugging Face username")
     a = ap.parse_args(argv)
     if a.value or a.bot:
         if a.value:
-            bad, manifest = validate_value(a.name or "", a.owner, a.value, house=load_house_hashes(a.house_hashes))
+            bad, manifest = validate_value(a.name or "", a.owner, a.value, house=load_house_hashes(a.house_hashes),
+                                           style=a.style)
         else:
-            bad, manifest = validate_bot(a.name or "", a.owner, a.bot, house=load_house_hashes(a.house_hashes))
+            bad, manifest = validate_bot(a.name or "", a.owner, a.bot, house=load_house_hashes(a.house_hashes),
+                                         style=a.style)
         out = {"valid": not bad, "problems": bad,
-               "bundle": {k: manifest.get(k) for k in ("name", "digest")} if manifest else None}
+               "bundle": {k: manifest.get(k) for k in ("name", "digest", "style") if k in manifest} if manifest else None}
         print(json.dumps(out, indent=1) if a.json else
               "valid" if not bad else "not valid:\n" + "\n".join(f"- {b}" for b in bad))
         return 0 if not bad else 1
