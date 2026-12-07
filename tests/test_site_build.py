@@ -382,9 +382,30 @@ def test_directed_grid_names_its_own_opponent_when_pinned(tmp_path):
     assert "g23 ↓ · g21 →" in hm and "g23 as Cowboy vs g21 as Ninja" in hm and "g22" not in hm
     cap = sb.heatmap_caption(r, full_opp=False)
     assert "uniform 400-game match against g21" in cap and "g21's across the top" in cap and "g22" not in cap
+    assert "uniform-25: 60%" in cap
     # Without the field (g22's release), the grid's opponent is the promotion opponent
     del r["gate"]["directed_matchups"]["opponent_generation"]
     assert sb.grid_opponent(r) == 22 and "g23 ↓ · g22 →" in sb.heatmap(r, "x")
+
+
+def test_uniform25_win_rate_tile_and_caption_on_generation_page(tmp_path):
+    """Generations with a full 25-cell directed_matchups grid show their unweighted Uniform-25 win rate alongside
+    Promotion test on /bots/gN/ (using equal weight per pairing, not pooled game counts); partial grids omit it."""
+    # 24 cells at 0.50 (10 games each) + 1 cell at 1.00 (100 games): pooled=0.647, Uniform-25=(24*0.5+1.0)/25=0.52
+    dm = {f"{a} vs {b}": {"score": 0.5, "games": 10} for a in sb.CHARACTERS for b in sb.CHARACTERS}
+    dm["Cowboy vs Cowboy"] = {"score": 1.0, "games": 100}
+    r26 = rel(26, 25, 0.647, 340)
+    r26["gate"]["directed_matchups"] = {"source": "gate", "games": 340, "matchups": dm}
+    # Partial 24-cell grid on g25 should not show a Uniform-25 tile
+    dm_partial = {k: v for k, v in dm.items() if k != "Robot vs Wizard"}
+    r25 = rel(25, 24, 0.57, 320)
+    r25["gate"]["directed_matchups"] = {"source": "gate", "games": 330, "matchups": dm_partial}
+    out = site(tmp_path, [r25, r26])
+    p26 = read(out, "/bots/g26/")
+    assert "Uniform-25 win rate" in p26 and "52%" in p26 and "vs g25 · 340 games · equal weight per pairing" in p26
+    assert "uniform-25: 52% across all 25 pairings" in p26
+    p25 = read(out, "/bots/g25/")
+    assert "Uniform-25 win rate" not in p25
 
 
 def test_site_release_passes_the_grid_opponent_through():
