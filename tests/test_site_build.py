@@ -401,3 +401,159 @@ def test_site_release_passes_the_grid_opponent_through():
     assert rel_["gate"]["directed_matchups"]["matchups"] == {"Cowboy vs Ninja": {"score": 0.6, "ci95": None, "games": 16}}
     card["directed_matchups"].pop("opponent_generation")
     assert "opponent_generation" not in sr.release(card)[0]["gate"]["directed_matchups"]
+
+
+def test_arena_replays_render_on_bot_pages_home_and_replays_with_anchor_fix(tmp_path):
+    """Arena replay manifests (arena-*.json in releases) render on the entrant's page, the opponent's 'As the
+    opponent' section, the homepage, and /replays/ (with Arena + bot filters) without moving the hero showcase
+    or HustleBot's record book. Era 2 ratings anchor to the oldest house bot that actually played in this era."""
+    rels = [rel(2, 1, 0.6, 200), rel(3, 2, 0.6, 200), rel(4, 3, 0.6, 200)]
+    src = tmp_path / "releases"
+    src.mkdir()
+    for r in rels:
+        (src / f"gen-{r['generation']}.json").write_text(json.dumps(r), encoding="utf-8")
+        for v in r["videos"]:
+            (src / v["file"]).write_bytes(b"\0")
+    arena_manifest = {
+        "format": 1,
+        "videos": [
+            {
+                "file": "arena-sh4d0w_v1-vs-gen-4-closest.mp4",
+                "bot": "sh4d0w_v1",
+                "opponent": "gen-4",
+                "slot": "closest win",
+                "why": "Cowboy vs Ninja, closest win: won by 10 hp (150 turns)",
+                "matchup": "Cowboy vs Ninja",
+                "result": "win",
+                "turns": 150,
+                "new_side": "left, P1",
+                "group": "featured",
+                "utc": "2026-12-07T14:00:00Z",
+            },
+            {
+                "file": "arena-sh4d0w_v1-vs-gen-4-loss.mp4",
+                "bot": "sh4d0w_v1",
+                "opponent": "gen-4",
+                "slot": "worst loss",
+                "why": "Robot vs Wizard, worst loss: lost by 800 hp (90 turns)",
+                "matchup": "Robot vs Wizard",
+                "result": "loss",
+                "turns": 90,
+                "new_side": "right, P2",
+                "group": "featured",
+                "utc": "2026-12-07T14:00:00Z",
+            },
+        ],
+    }
+    (src / "arena-replays.json").write_text(json.dumps(arena_manifest), encoding="utf-8")
+    for v in arena_manifest["videos"]:
+        (src / v["file"]).write_bytes(b"\0")
+        (src / Path(v["file"]).with_suffix(".jpg").name).write_bytes(b"\xff\xd8")
+    d = tmp_path / "docs"
+    d.mkdir()
+    for name, text in DOCS.items():
+        (d / name).write_text(text, encoding="utf-8")
+    arena = tmp_path / "arena"
+    (arena / "results").mkdir(parents=True)
+    # gen-2 is in house.json with no Era 2 games; only gen-4 played Era 2 -> Era 2 ladder must anchor on gen-4!
+    (arena / "house.json").write_text(json.dumps({"gen-2": "a" * 64, "gen-4": "b" * 64}), encoding="utf-8")
+    (arena / "bots.json").write_text(json.dumps([
+        {"name": "sh4d0w_v1", "owner": "tester", "digest": "c" * 64, "settings": {}, "entered_utc": "2026-12-07",
+         "style": {"character_color": "#fff6cf", "outline_color": "#e0162b"}},
+    ]), encoding="utf-8")
+    (arena / "results" / "ranked.jsonl").write_text(
+        json.dumps({"a": "gen-4", "b": "sh4d0w_v1", "score": 0.7, "games": 100, "utc": "2026-12-07T14:00:00Z"}) + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "_site"
+    sb.build(src, d, out, arena, "https://example.org/yomibench")
+
+    # Entrant's bot page shows its featured Arena replays
+    bot_page = read(out, "/bots/sh4d0w_v1/")
+    assert "sh4d0w_v1 in action" in bot_page and "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in bot_page
+    assert "Featured Arena matches, replayed in the real game" in bot_page
+    assert "arena-sh4d0w_v1-vs-gen-4-loss.mp4" in bot_page
+
+    # House bot's page shows Arena matches under 'As the opponent'
+    g4_page = read(out, "/bots/g4/")
+    assert "As the opponent" in g4_page and "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in g4_page
+
+    # Homepage shows Arena matches section but keeps hero showcase on HustleBot
+    home = read(out, "/")
+    assert "Arena matches in action" in home and "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in home
+    h0 = home.index('class="hero')
+    hero = home[h0:home.index("</section>", h0)]
+    assert "sh4d0w_v1" not in hero
+
+    # /replays/ includes Arena matches and exposes Arena + prefixed bot filter options (no numeric collision)
+    replays = read(out, "/replays/")
+    assert 'data-arena="1"' in replays and 'value="arena"' in replays and 'value="b:sh4d0w_v1"' in replays
+    assert 'data-bots="b:sh4d0w_v1|g:4"' in replays
+    assert "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in replays
+    assert (out / "media" / "arena-sh4d0w_v1-vs-gen-4-closest.mp4").exists()
+    assert (out / "media" / "arena-sh4d0w_v1-vs-gen-4-closest.jpg").exists()
+
+    # Record book stays HustleBot-only
+    records = read(out, "/hustlebot/records/")
+    assert "sh4d0w_v1" not in records
+
+    # Arena ladder anchored gen-4 at its house rating (> 100), not 0
+    point, _ = sb.ratings(rels)
+    expected_g4 = f"{point['gen-4']:.0f}"
+    ladder = home[home.index('class="ladder arenaladder"'):home.index("</section>", home.index('class="ladder arenaladder"'))]
+    assert f"<b>{expected_g4}</b>" in ladder and point["gen-4"] > 100
+
+
+def test_arena_replays_edge_cases_and_safety(tmp_path):
+    """Malformed manifests, traversal filenames, unknown bots without pages, duplicate manifest IDs,
+    and Arena-only builds (no house releases) are handled safely with zero broken links."""
+    src = tmp_path / "releases"
+    src.mkdir()
+    (tmp_path / "secret.mp4").write_bytes(b"secret")
+    (src / "arena-bad.json").write_text("{not json", encoding="utf-8")
+    (src / "arena-one.json").write_text(json.dumps({
+        "format": 1,
+        "videos": [
+            {"file": "arena-ghost-a.mp4", "bot": "ghost-bot", "opponent": "gen-4", "slot": "closest win",
+             "why": "Cowboy mirror: won by 5 hp", "matchup": "Cowboy vs Cowboy", "result": "win", "new_side": "left, P1",
+             "utc": "2026-12-07T14:00:00Z"},
+            {"file": "../secret.mp4", "bot": "ghost-bot", "opponent": "gen-4", "slot": "closest win",
+             "why": "Cowboy mirror: traversal", "matchup": "Cowboy vs Cowboy", "result": "win", "new_side": "left, P1"},
+            {"file": 'bad"name.mp4', "bot": "ghost-bot", "opponent": "gen-4", "slot": "closest win",
+             "why": "Cowboy mirror: quote", "matchup": "Cowboy vs Cowboy", "result": "win", "new_side": "left, P1"},
+        ],
+    }), encoding="utf-8")
+    (src / "arena-two.json").write_text(json.dumps({
+        "format": 1,
+        "videos": [
+            {"file": "arena-ghost-b.mp4", "bot": "ghost-bot", "opponent": "gen-4", "slot": "biggest win",
+             "why": "Cowboy mirror: +900 hp", "matchup": "Cowboy vs Cowboy", "result": "win", "new_side": "right, P2",
+             "utc": "2026-12-07T15:00:00Z"},
+        ],
+    }), encoding="utf-8")
+    (src / "arena-ghost-a.mp4").write_bytes(b"\0")
+    (src / "arena-ghost-b.mp4").write_bytes(b"\0")
+
+    d = tmp_path / "docs"
+    d.mkdir()
+    for name, text in DOCS.items():
+        (d / name).write_text(text, encoding="utf-8")
+    arena = tmp_path / "arena"
+    (arena / "results").mkdir(parents=True)
+    (arena / "bots.json").write_text("[]", encoding="utf-8")
+    out = tmp_path / "_site"
+    # Empty house releases + unknown bot in Arena manifest must still build cleanly with zero broken links
+    sb.build(src, d, out, arena, "https://example.org/yomibench")
+
+    replays = read(out, "/replays/")
+    assert "secret.mp4" not in replays and not (out / "secret.mp4").exists()
+    assert 'bad"name.mp4' not in replays
+    assert 'id="arena-ghost-bot-1"' in replays and 'id="arena-ghost-bot-1-2"' in replays
+    # ghost-bot has no /bots/ghost-bot/ page, so the card omits the link rather than 404ing
+    assert "/bots/ghost-bot/" not in replays
+    # Newer utc (arena-ghost-b.mp4) appears first on both /replays/ and /
+    assert replays.index("arena-ghost-b.mp4") < replays.index("arena-ghost-a.mp4")
+    home = read(out, "/")
+    assert home.index("arena-ghost-b.mp4") < home.index("arena-ghost-a.mp4")
+
+

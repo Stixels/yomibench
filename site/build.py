@@ -47,6 +47,7 @@ import math
 import random
 import re
 import shutil
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -315,6 +316,49 @@ def games(rels: list[dict], media: Path) -> list[dict]:
             out.append({**v, "gen": r["generation"], "bots": (house(r["generation"]), house(v["opponent_generation"])),
                         "seconds": mp4_seconds(media / v["file"]), "id": f"g{r['generation']}-{k + 1}",
                         "poster": poster if (media / poster).exists() else None})
+    return out
+
+
+SAFE_MEDIA_FILE = re.compile(r"^[A-Za-z0-9._-]+\.mp4$")
+
+
+def _safe_media_file(name: object) -> str | None:
+    if isinstance(name, str) and Path(name).name == name and SAFE_MEDIA_FILE.fullmatch(name):
+        return name
+    return None
+
+
+def arena_games(manifests: list[dict], media: Path) -> list[dict]:
+    """Published Arena match videos from `arena-*.json` release manifests, shaped like `games()`."""
+    out = []
+    seen_ids: set[str] = set()
+    for m in manifests:
+        for k, v in enumerate(m.get("videos") or []):
+            if not isinstance(v, dict):
+                continue
+            bot, opp = v.get("bot"), v.get("opponent")
+            fname = _safe_media_file(v.get("file"))
+            if not (isinstance(bot, str) and bot and isinstance(opp, str) and opp and fname):
+                continue
+            poster = Path(fname).with_suffix(".jpg").name
+            slug = re.sub(r"[^a-z0-9._-]", "-", bot.lower())
+            vid_id = f"arena-{slug}-{k + 1}"
+            n = 2
+            while vid_id in seen_ids:
+                vid_id = f"arena-{slug}-{k + 1}-{n}"
+                n += 1
+            seen_ids.add(vid_id)
+            out.append({
+                **v,
+                "file": fname,
+                "gen": None,
+                "arena": True,
+                "group": v.get("group") or "featured",
+                "bots": (bot, opp),
+                "seconds": mp4_seconds(media / fname),
+                "id": vid_id,
+                "poster": poster if (media / poster).exists() else None,
+            })
     return out
 
 
@@ -683,7 +727,8 @@ def what_changed(r, prev) -> list[str]:
 
 
 # --- replays ---------------------------------------------------------------------------------------------------
-def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
+def replay_card(v, *, show_gen: bool = True, feature: bool = False,
+                linked_bots: set[str] | None = None) -> str:
     """A replay as a card: its poster with a play button (a link to the video, which the page's script swaps for an
     inline player), the moment it shows, who played which side, and filter data for the Replays page."""
     res = (v.get("result") or "").lower()
@@ -693,13 +738,18 @@ def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
     turns = turns_of(v)
     facts = " · ".join(x for x in (f"{turns} turns" if turns else "", clock(v.get("seconds"))) if x)
     slot = SLOTS.get(v.get("slot") or "", (v.get("slot") or "").capitalize())
-    img = (f'<img src="{M(v["poster"])}" alt="" loading="lazy" decoding="async">' if v.get("poster")
+    img = (f'<img src="{esc(M(v["poster"]))}" alt="" loading="lazy" decoding="async">' if v.get("poster")
            else '<span class="noposter"></span>')
     mu = "mirror" if mine == opp else f"vs {opp}"
     title = f"{short(a)} {slot.lower()}: {moment(v)}"
-    return (f'<article class="rcard{" feat" if feature else ""}" id="{v["id"]}" data-gen="{v["gen"]}" '
+    gen_attr = str(v["gen"]) if v.get("gen") is not None else f"b:{a}"
+    bots_attr = "|".join(f"g:{gen_of(b)}" if gen_of(b) is not None else f"b:{b}" for b in v["bots"])
+    arena_attr = ' data-arena="1"' if v.get("arena") else ""
+    can_link = show_gen and (linked_bots is None or a in linked_bots)
+    return (f'<article class="rcard{" feat" if feature else ""}" id="{esc(v["id"])}" data-gen="{esc(gen_attr)}" '
+            f'data-bots="{esc(bots_attr)}"{arena_attr} '
             f'data-mu="{esc(mine)} {esc(mu)}" data-slot="{esc(v.get("slot") or "")}" data-result="{esc(res)}">'
-            f'<a class="lite" href="{M(v["file"])}" data-poster="{M(v["poster"]) if v.get("poster") else ""}" '
+            f'<a class="lite" href="{esc(M(v["file"]))}" data-poster="{esc(M(v["poster"])) if v.get("poster") else ""}" '
             f'aria-label="Play: {esc(title)}">{img}<span class="playbtn">{PLAY_ICON}</span>'
             + (f'<span class="dur">{esc(clock(v.get("seconds")))}</span>' if v.get("seconds") else "")
             + f'</a><div class="rbody"><div class="rtop"><span class="slot">{esc(slot)}</span>'
@@ -707,7 +757,7 @@ def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
             f'<h3 class="moment">{esc(moment(v))}</h3>'
             f'<p class="fight">{seat_line(v, bold=True, small=False)}</p>'
             f'<p class="meta">{esc(short(a))} played {esc(seat)}{" · " + esc(facts) if facts else ""}'
-            + (f' · <a href="{L(bot_route(a))}">{esc(label(a))}</a>' if show_gen else "")
+            + (f' · <a href="{L(bot_route(a))}">{esc(label(a))}</a>' if can_link else "")
             + '</p></div></article>')
 
 
@@ -1663,15 +1713,31 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     """Writes the site to `out` (pretty URLs) and/or the one-file preview to `spa`; returns the routes."""
     rels = sorted((json.loads(p.read_text(encoding="utf-8")) for p in releases.glob("gen-*.json")),
                   key=lambda r: r["generation"])
+    arena_manifests = []
+    for p in sorted(releases.glob("arena-*.json")):
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"warning: skipping malformed Arena replay manifest {p.name}: {exc}", file=sys.stderr)
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("videos"), list):
+            arena_manifests.append(obj)
+        else:
+            print(f"warning: skipping Arena replay manifest {p.name} (missing 'videos' list)", file=sys.stderr)
     entered, rows, aspec = load_arena(arena)
     if out is not None and out.exists():
         shutil.rmtree(out)
     dirs = [d / "media" for d in (out, spa.parent if spa else None) if d is not None]
     for media in dirs:
         media.mkdir(parents=True, exist_ok=True)
-        for r in rels:
-            for v in r["videos"]:
-                for name in (v["file"], Path(v["file"]).with_suffix(".jpg").name):
+        for src_vids in [r["videos"] for r in rels] + [m["videos"] for m in arena_manifests]:
+            for v in src_vids:
+                if not isinstance(v, dict):
+                    continue
+                fname = _safe_media_file(v.get("file"))
+                if not fname:
+                    continue
+                for name in (fname, Path(fname).with_suffix(".jpg").name):
                     if (releases / name).exists() and not (media / name).exists():
                         shutil.copyfile(releases / name, media / name)
     media = dirs[0]
@@ -1681,6 +1747,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     point, ci = ratings(rels)
     res = results(rels)
     vids = games(rels, media)
+    arena_vids = arena_games(arena_manifests, media)
+    all_vids = vids + arena_vids
     by_gen = {house(r["generation"]): r for r in rels}
     owners = {b["name"]: b.get("owner", "") for b in entered}
     board = sorted(point, key=lambda b: -point[b])
@@ -1810,8 +1878,15 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
 
     champ_vids = [v for v in vids if v["bots"][0] == champ and v.get("group") == "featured"]
     latest = (f'<section><div class="sechead"><div><p class="eyebrow">Replays</p><h2>{esc(short(champ))} in action</h2>'
-              f'</div><a class="more" href="{L("/replays/")}">All {len(vids)} replays →</a></div>'
+              f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
               f'{replay_grid(champ_vids, show_gen=False)}</section>') if champ_vids else ""
+    arena_feat = sorted([v for v in arena_vids if v.get("group") == "featured"] or arena_vids,
+                        key=lambda v: (v.get("utc") or "", v["id"]), reverse=True)
+    arena_replays_sec = (
+        f'<section><div class="sechead"><div><p class="eyebrow">Arena replays</p><h2>Arena matches in action</h2>'
+        f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
+        f'{replay_grid(arena_feat[:8], show_gen=False)}</section>'
+    ) if arena_feat else ""
     total_trained = sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
     sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
@@ -1828,7 +1903,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     era_res = results([], rows)
     apt, aci = {}, {}
     if era_res:
-        anchor = min((h for h in house_names if gen_of(h) is not None), key=gen_of, default="")
+        era_rated = {b for i, j, _, _ in era_res for b in (i, j)}
+        anchor = min((h for h in house_names if gen_of(h) is not None and h in era_rated), key=gen_of, default="")
+        if not anchor:
+            anchor = min((h for h in era_rated if gen_of(h) is not None), key=gen_of, default="")
         apt, aci = _fit(era_res, anchor)
         off = point.get(anchor, 0.0) if anchor in apt else 0.0
         apt = {b: v + off for b, v in apt.items()}
@@ -1890,11 +1968,12 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     body = (f'<header class="pagehead arenahead"><div class="headrow"><div class="headtext"><p class="eyebrow">Your Only '
             f'Move Is HUSTLE · bot arena</p><h1>The Arena</h1><p class="lead">{intro}</p></div>'
             f'<div class="btns">{head_btns}</div></div></header>'
-            f'{hero}{arena_ladder}{latest}{cta_cards}')
+            f'{hero}{arena_ladder}{arena_replays_sec}{latest}{cta_cards}')
     routes["/"] = ("Arena", "arena", body)
 
     # a page per bot: for a house generation, its showcase too ---------------------------------------------------
     gens_sorted = [r["generation"] for r in rels]
+    bot_pages = set(board) | set(era_players)
     for b in board + [b for b in era_players if b not in point]:
         opp = {}
         for i, j, s, n in (res if b in point else era_res):
@@ -1907,11 +1986,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                            f'<td class="metercol">{meter(w / n)}</td><td class="num">{n}</td></tr>'
                            for o, (w, n) in sorted(opp.items(), key=lambda kv: -point.get(kv[0], 0)))
         r = by_gen.get(b)
-        own = [v for v in vids if v["bots"][0] == b]
+        own = [v for v in all_vids if v["bots"][0] == b and (not r or not v.get("arena"))]
         feat = [v for v in own if v.get("group") == "featured"]
         cast = [v for v in own if v.get("group") == "cast"]
         rest = [v for v in own if v.get("group") not in ("featured", "cast")]
-        seen = [v for v in vids if v["bots"][1] == b]
+        seen = [v for v in all_vids if v["bots"][1] == b or (r and v.get("arena") and v["bots"][0] == b)]
         entry = next((e for e in entered if e["name"] == b), None)
         facts = []
         if r:
@@ -1975,8 +2054,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 f'<div class="tagrow">{"".join(tags)}</div><p class="small">{esc(" · ".join(facts))}{links}</p>{notes}'
                 f'</div></header><div class="tiles">{tiles}</div>'
                 + (f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
-                   f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
-                   f'comeback and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
+                   + (f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
+                      f'comeback and worst loss' if r else
+                      'Featured Arena matches, replayed in the real game')
+                   + f'</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
                    if feat else "")
                 + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
@@ -1994,7 +2075,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                    + "".join(f'<div class="mu"><span>{esc(k)}</span>{meter(s)}<b>{pct(s)}</b><span class="dim">{n}'
                              f'</span></div>' for k, (s, n) in arena_mu.items()) + '</div></section>' if arena_mu else "")
                 + (f'<details class="panel"><summary>As the opponent · {len(seen)} games</summary>'
-                   f'{replay_grid(seen)}</details>' if seen else ""))
+                   f'{replay_grid(seen, linked_bots=bot_pages)}</details>' if seen else ""))
         routes[bot_route(b)] = (label(b), "hustlebot" if is_house(b) else "arena", body)
 
     # HustleBot: HustleBot's journey ------------------------------------------------------------------------------------------
@@ -2135,13 +2216,31 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     redirects["/history/records/"] = "/hustlebot/records/"
 
     # Replays ----------------------------------------------------------------------------------------------------
-    ordered = sorted(vids, key=lambda v: (-v["gen"], v.get("group") != "featured"))
-    mus = sorted({f"{sides(v)[0]} {'mirror' if sides(v)[0] == sides(v)[1] else 'vs ' + sides(v)[1]}" for v in vids},
+    ordered = (sorted(arena_vids, key=lambda v: (v.get("utc") or "", v["id"]), reverse=True)
+               + sorted(vids, key=lambda v: (-v["gen"], v.get("group") != "featured")))
+    mus = sorted({f"{sides(v)[0]} {'mirror' if sides(v)[0] == sides(v)[1] else 'vs ' + sides(v)[1]}" for v in all_vids},
                  key=lambda m: (m.split()[0] != "Cowboy", "mirror" not in m, m))
     opt = lambda val, text: f'<option value="{esc(val)}">{esc(text)}</option>'  # noqa: E731
+    if arena_vids:
+        arena_bots = list(dict.fromkeys(b for v in arena_vids for b in v["bots"] if not is_house(b)))
+        arena_opts = "".join(opt(f"b:{b}", b) for b in arena_bots)
+        house_opts = "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels))
+        gen_opts = (opt("", "All") + opt("arena", "Arena matches")
+                    + (f'<optgroup label="Arena bots">{arena_opts}</optgroup>' if arena_opts else "")
+                    + (f'<optgroup label="HustleBot">{house_opts}</optgroup>' if house_opts else ""))
+        gen_label = "Bot"
+        replays_lead = (f'{len(all_vids)} games from Arena matches and promotion tests, each replayed in the real game '
+                        f'(with custom bot styles in Arena replays)'
+                        + (f': for every generation its {lead_slot(vids)}, biggest win, best comeback and worst loss, '
+                           f'and {cast_copy(vids)}.' if vids else '.'))
+    else:
+        gen_opts = opt("", "All") + "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels))
+        gen_label = "Generation"
+        replays_lead = (f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
+                        f'{lead_slot(vids)}, biggest win, best comeback and worst loss in the Cowboy mirror, and {cast_copy(vids)}. '
+                        f'Each card says which side the new generation played.')
     filters = (f'<form class="filters" data-filter="rgrid" aria-label="Filter replays">'
-               f'<label><span>Generation</span><select name="gen">{opt("", "All")}'
-               + "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels)) + '</select></label>'
+               f'<label><span>{gen_label}</span><select name="gen">{gen_opts}</select></label>'
                f'<label><span>Matchup</span><select name="mu">{opt("", "All")}'
                + "".join(opt(m, m) for m in mus) + '</select></label>'
                f'<fieldset class="chipset"><legend>Moment</legend>'
@@ -2150,12 +2249,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                f'<fieldset class="chipset"><legend>Result</legend>'
                + "".join(f'<label><input type="radio" name="result" value="{k}"{" checked" if not k else ""}><span>{t}'
                          f'</span></label>' for k, t in (("", "All"), ("win", "Wins"), ("loss", "Losses"))) + '</fieldset>'
-               f'<output class="count" aria-live="polite">{len(vids)} replays</output></form>')
+               f'<output class="count" aria-live="polite">{len(all_vids)} replays</output></form>')
     body = (f'<header class="pagehead"><p class="eyebrow">Replays</p><h1>Every published game</h1><p class="lead">'
-            f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
-            f'{lead_slot(vids)}, biggest win, best comeback and worst loss in the Cowboy mirror, and {cast_copy(vids)}. '
-            f'Each card says which side the new generation played.</p></header>'
-            f'{filters}{replay_grid(ordered)}<p class="small empty nores" hidden>No replays match those filters.</p>')
+            f'{replays_lead}</p></header>'
+            f'{filters}{replay_grid(ordered, linked_bots=bot_pages)}<p class="small empty nores" hidden>No replays match those filters.</p>')
     routes["/replays/"] = ("Replays", "replays", body)
     if cur:
         redirects["/lab/showcase/"] = f"/bots/g{cur['generation']}/"
@@ -2304,7 +2401,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     if spa is not None:
         write_spa(spa, routes, notfound, spa_title, spa_head, redirects)
     print(f"{len(rels)} generations, {len(entered)} entries, {len(board)} rated bots, {len(routes)} routes, "
-          f"{len(redirects)} redirects, {sum(len(r['videos']) for r in rels)} videos -> {out or spa}")
+          f"{len(redirects)} redirects, {len(all_vids)} videos -> {out or spa}")
     return routes
 
 
@@ -2404,7 +2501,12 @@ SCRIPT = r"""<script>
     if (!f) return;
     var q = new FormData(f), n = 0;
     document.querySelectorAll(".rgrid .rcard").forEach(function (c) {
-      var ok = (!q.get("gen") || c.dataset.gen === q.get("gen")) && (!q.get("mu") || c.dataset.mu === q.get("mu"))
+      var g = q.get("gen");
+      var bots = (c.dataset.bots || "").split("|");
+      var okGen = !g || (g === "arena" ? c.dataset.arena === "1"
+        : g.indexOf("b:") === 0 ? (c.dataset.arena === "1" && bots.indexOf(g) !== -1)
+        : (c.dataset.gen === g || (c.dataset.arena === "1" && bots.indexOf("g:" + g) !== -1)));
+      var ok = okGen && (!q.get("mu") || c.dataset.mu === q.get("mu"))
         && (!q.get("slot") || c.dataset.slot === q.get("slot")) && (!q.get("result") || c.dataset.result === q.get("result"));
       c.hidden = !ok; if (ok) n++;
     });
