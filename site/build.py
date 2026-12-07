@@ -31,9 +31,9 @@ hyphens (/hustlebot/records/ is #hustlebot-records; / is #arena); the back and f
 
 Ratings: Bradley-Terry over every head-to-head (the house generations' promotion tests and anchor results from the
 releases, and the Arena's rated matches), Elo-like scale with the oldest generation at 0, 95% intervals from a
-parametric bootstrap (each resample refit from the point estimate until it converges). The hero's video is the longest
-game between the two best bots (by turns when every candidate game records them, else by video length). A change of
-settings preset or candidate set starts a new era.
+parametric bootstrap (each resample refit from the point estimate until it converges). The hero's video is the top bot's
+closest win against the second-best bot (falling back to the longest published game between them by turns, else video
+length, when no closest win exists). A change of settings preset or candidate set starts a new era.
 """
 from __future__ import annotations
 
@@ -319,18 +319,24 @@ def games(rels: list[dict], media: Path) -> list[dict]:
 
 
 def showcase_match(board: list[str], vids: list[dict]) -> tuple[dict | None, str]:
-    """The hero game: the longest game between the two best bots (or, with no game between them, the best bot's
-    longest), and a line saying why it was picked."""
+    """The hero game: the top bot's closest win against the second-best bot (or, if none is published, the longest
+    game between them — or of the top bot), and a line saying why it was picked."""
     if not board or not vids:
         return None, ""
     top = set(board[:2])
     pool = [v for v in vids if set(v["bots"]) == top] if len(top) == 2 else []
-    why = "The longest published replay between the two top-rated bots" if pool else ""
+    between = bool(pool)
     if not pool:
         pool = [v for v in vids if board[0] in v["bots"]]
-        why = "The longest published replay of the top-rated bot"
     if not pool:
         return None, ""
+    closest = [v for v in pool if v.get("slot") == "closest win" and v["bots"][0] == board[0]]
+    if closest:
+        why = ("The closest win between the two top-rated bots" if between
+               else "The closest win of the top-rated bot")
+        return closest[0], why
+    why = ("The longest published replay between the two top-rated bots" if between
+           else "The longest published replay of the top-rated bot")
     if all(v.get("turns") for v in pool):
         return max(pool, key=lambda v: v["turns"]), why
     return max(pool, key=lambda v: v.get("seconds") or 0), why

@@ -115,6 +115,15 @@ def test_the_hero_is_the_longest_game_between_the_top_two(tmp_path):
     assert "gen-3-long.mp4" in hero and "300 turns" in hero and "Showcase match" in hero
 
 
+def test_the_hero_prefers_the_top_bots_closest_win_over_a_longer_game(tmp_path):
+    close = {**vid(3, 2, "close", 224), "slot": "closest win", "why": "Cowboy vs Robot, closest win: won by 2 hp (224 turns)"}
+    longer_loss = {**vid(3, 2, "longloss", 230), "slot": "cast", "group": "cast", "result": "loss"}
+    rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.8, 200, videos=[close, longer_loss])]
+    home = read(site(tmp_path, rels), "/")
+    hero = home[home.index('class="hero"'):home.index("</section>")]
+    assert "gen-3-close.mp4" in hero and "224 turns" in hero and "Win for g3" in hero and "Showcase match" in hero
+
+
 def test_arena_entries_join_the_leaderboard_with_their_own_page(tmp_path):
     rels = [rel(2, 1, 0.6, 200), rel(3, 2, 0.6, 200)]
     rows = [{"a": "gen-3", "b": "someone-v1", "score": 0.2, "games": 100, "utc": "2026-02-01T00:00:00Z"}]
