@@ -45,8 +45,8 @@ These are the same checks the checker runs:
 - the file's size (25 MB at most) and contents, with nothing loaded before it's measured: numeric arrays plus one
   metadata string, loaded with `allow_pickle=False`;
 - that every weight is a finite number and that the value net can score a position;
-- that it isn't one of HustleBot's own nets (checked by its arrays against the house models, published or not: weights
-  are published two generations behind the current best, and entering them as yours is refused);
+- that it isn't one of HustleBot's own nets (checked by its arrays against the house models, published or not: public
+  starter weights stop at `gen-20`, and entering any house net as yours is refused);
 - that its features version is one the Arena accepts (`3` or `4`);
 - if a style is included, that it is a base-game style within size and particle bounds (at most 16 KB as `style.json`,
   no mod modifiers or `ivy_effect`, and no creator name or Steam ID);

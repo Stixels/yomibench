@@ -26,8 +26,8 @@ after N cycles; the default keeps going.
 ### Starting from our weights
 
 The real game is slow: one PC plays tens to low hundreds of games an hour. Starting from scratch takes days before
-the first promotions. To continue from HustleBot's published value net instead (each release's `gen-N.npz`;
-weights are published two generations behind the current best):
+the first promotions. To continue from HustleBot's published starter value net instead (`gen-20.npz` is the
+latest public starter weight; `gen-21` and newer keep their weights private):
 
 ```
 uv run python tools/train_loop.py --out ~/.yomibench/train --candidate-set 7 --start-from gen-N.npz

@@ -192,7 +192,7 @@ def baselines(rels: list[dict]) -> dict[str, list[tuple[int, float, int]]]:
 
 
 # --- ratings ---------------------------------------------------------------------------------------------------
-WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behind the current best
+PUBLIC_WEIGHTS_MAX_GEN = 20  # public starter weights stop at gen-20; gen-21+ keep their weights private
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
 ERA_STARTS = {
@@ -1978,8 +1978,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     cur_era = json.dumps(cur["era"], sort_keys=True) if cur else None
     base_bot = house(rels[0]["generation"]) if rels else None
     champ = board[0] if board else None
-    # HustleBot's weights are published two generations behind the current best: the newest two have none public.
-    weights_lag = {house(r["generation"]) for r in rels[-WEIGHTS_LAG:]}
+    # Public starter weights stop at gen-20; gen-21 and newer keep their weights private.
+    weights_lag = {house(r["generation"]) for r in rels if r["generation"] > PUBLIC_WEIGHTS_MAX_GEN}
     has_play = PLAY_PUBLIC and (docs / "PLAYING.md").exists()
     routes: dict[str, tuple[str, str, str]] = {}  # path -> (title, section, body)
     redirects: dict[str, str] = {"/arena/": "/"}  # path -> the route it moved to
@@ -2513,8 +2513,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
          "everything the Arena pins: the search"
          + (f" ({sname}:VALUE.npz)" if sname else "") + ", the moves, the match settings and the characters. "
          "See the Training guide, \"Test it like the Arena\"."),
-        ("Can I start from HustleBot?", "Yes, from its value net: each release publishes one generation's weights, "
-         "two generations behind the current best" + (f" (g{pub} now)" if pub else "") + ". Fine-tune it with the "
+        ("Can I start from HustleBot?", "Yes, from its published starter value net (up through "
+         + (f"g{pub}" if pub else f"g{PUBLIC_WEIGHTS_MAX_GEN}")
+         + "; newer generations keep their weights private). Fine-tune it with the "
          "training loop's --start-from. HustleBot's own nets, unchanged, are refused as entries."),
         ("Is what I submit public?", "Yes. An entry is a pull request on a public Hugging Face dataset, under your "
          "account. Only the arrays are stored; nothing is run as code."),
