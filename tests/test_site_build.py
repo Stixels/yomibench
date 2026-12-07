@@ -456,6 +456,23 @@ def test_aivat_promotion_section_and_release_passthrough(tmp_path):
     p26 = read(out, "/bots/g26/")
     assert "Promotion score by character (AIVAT)" not in p26
 
+    # When per-cell AIVAT matchups are present, render ONE color-coded 5x5 AIVAT heatmap + Overall column (no separate bar section)
+    card["aivat"]["matchups"] = {
+        f"{a}-{b}": {"mean": 0.58 if a == "Ninja" else 0.52, "se": 0.04, "games": 10}
+        for a in sb.CHARACTERS for b in sb.CHARACTERS
+    }
+    rel_grid, _ = sr.release(card)
+    assert len(rel_grid["gate"]["aivat"]["matchups"]) == 25
+    r27_grid = rel(27, 26, 0.51, 320)
+    r27_grid["gate"]["aivat"] = rel_grid["gate"]["aivat"]
+    gdir = tmp_path / "with-grid"
+    gdir.mkdir()
+    p27g = read(site(gdir, [r26, r27_grid]), "/bots/g27/")
+    assert "Record by character matchup (AIVAT)" in p27g
+    assert '<th scope="col">Overall</th>' in p27g
+    assert "<b>58.4</b>" in p27g and "AIVAT uniform: <b>55.7%</b>" in p27g
+    assert "Promotion score by character (AIVAT)" not in p27g  # zero duplicate tables
+
 
 def test_site_release_passes_the_grid_opponent_through():
     spec = importlib.util.spec_from_file_location("site_release", Path(__file__).resolve().parents[1] / "tools" / "site_release.py")

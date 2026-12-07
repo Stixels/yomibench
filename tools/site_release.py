@@ -59,8 +59,21 @@ def _aivat_stat(d: object) -> dict | None:
     return {"pairs": pairs, "mean": round(float(mean), 5), "se": round(float(se), 5)}
 
 
+def _aivat_cell(d: object) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    games = d.get("games")
+    mean, se = d.get("mean"), d.get("se")
+    if (isinstance(games, bool) or not isinstance(games, int) or games <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    return {"mean": round(float(mean), 5), "se": round(float(se), 5), "games": games}
+
+
 def aivat_block(a: object) -> dict | None:
-    """Sanitize a card's promotion AIVAT summary (overall, optional mirror, per-character stats) for gen-N.json."""
+    """Sanitize a card's promotion AIVAT summary (overall, optional mirror, per-character stats, and per-cell
+    directed matchups) for gen-N.json."""
     base = _aivat_stat(a)
     if base is None or not isinstance(a, dict):
         return None
@@ -76,6 +89,20 @@ def aivat_block(a: object) -> dict | None:
                 chars[c] = st
         if chars:
             base["characters"] = chars
+    raw_mus = a.get("matchups")
+    if isinstance(raw_mus, dict):
+        mus = {}
+        for k, v in raw_mus.items():
+            if not isinstance(k, str):
+                continue
+            norm = k.replace("-", " vs ")
+            a_c, sep, b_c = norm.partition(" vs ")
+            if sep and a_c in AIVAT_CHARS and b_c in AIVAT_CHARS:
+                st = _aivat_cell(v)
+                if st is not None:
+                    mus[f"{a_c} vs {b_c}"] = st
+        if mus:
+            base["matchups"] = mus
     return base
 
 

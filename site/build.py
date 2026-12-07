@@ -801,10 +801,53 @@ def uniform25_score(rel: dict) -> tuple[float, int, int] | None:
     return sum(scores) / len(scores), total, opp
 
 
+def has_aivat_grid(rel: dict) -> bool:
+    """True when `rel["gate"]["aivat"]` carries valid per-cell directed AIVAT matchups."""
+    a = (rel.get("gate") or {}).get("aivat")
+    if not isinstance(a, dict):
+        return False
+    mus = a.get("matchups")
+    if not isinstance(mus, dict) or not mus:
+        return False
+    return any(isinstance(m, dict) and isinstance(m.get("mean"), (int, float))
+               and not isinstance(m.get("mean"), bool) and math.isfinite(m["mean"])
+               and isinstance(m.get("games"), int) and not isinstance(m.get("games"), bool) and m["games"] > 0
+               for m in mus.values())
+
+
 def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
-    """Plain-English caption for `heatmap(rel)`, matching whether a uniform 5x5 directed match or the promotion gate
-    is shown."""
+    """Plain-English caption for `heatmap(rel)`, matching whether per-cell AIVAT, a uniform 5x5 directed match,
+    or the raw promotion gate is shown."""
     me = short(house(rel["generation"]))
+    if has_aivat_grid(rel):
+        opp_g = rel.get("opponent_generation")
+        opp_h = house(opp_g) if opp_g is not None else None
+        opp = (label(opp_h) if full_opp else short(opp_h)) if opp_h else "the previous generation"
+        opp_s = short(opp_h) if opp_h else "opponent"
+        au = aivat_uniform_mean(rel)
+        a = rel["gate"]["aivat"]
+        parts = []
+        if au is not None:
+            u_score, u_se, pairs, is_uni = au
+            if is_uni:
+                parts.append(f"uniform across all 5 characters: {100 * u_score:.1f}%, "
+                             f"overall {100 * float(a['mean']):.1f}% ± {100 * u_se:.1f}%")
+            else:
+                parts.append(f"overall: {100 * u_score:.1f}% ± {100 * u_se:.1f}%")
+            mir = a.get("mirror")
+            if isinstance(mir, dict):
+                mp, mm, mse = mir.get("pairs"), mir.get("mean"), mir.get("se")
+                if (not isinstance(mp, bool) and isinstance(mp, int) and mp > 0
+                        and not isinstance(mm, bool) and isinstance(mm, (int, float)) and math.isfinite(mm)
+                        and not isinstance(mse, bool) and isinstance(mse, (int, float)) and math.isfinite(mse) and mse >= 0):
+                    parts.append(f"mirrors {100 * mm:.1f}% ± {100 * mse:.1f}% ({mp} pairs)")
+            pair_txt = f"{pairs}-pair "
+        else:
+            pair_txt = ""
+        summary = f" ({', '.join(parts)})" if parts else ""
+        return (f"Variance-reduced AIVAT score from its {pair_txt}promotion test against {opp}{summary}: "
+                f"{me}'s character down the side, {opp_s}'s across the top. "
+                f"Hover a cell for its ± SE and game count.")
     dm = (rel["gate"].get("directed_matchups") or {})
     opp_h = house(grid_opponent(rel))
     opp = label(opp_h) if full_opp else short(opp_h)
@@ -910,9 +953,77 @@ def aivat_section(rel: dict) -> str:
 
 
 def heatmap(rel: dict, name: str) -> str:
-    """A generation's score by character pairing, as a table. Prefers the full 5x5 directed grid
-    (`rel["gate"]["directed_matchups"]`: new generation's character on rows x opponent's character on columns)
-    when present; falls back to legacy unordered `rel["gate"]["matchups"]` for older generations."""
+    """A generation's score by character pairing, as a color-coded table.
+    Prefers per-cell AIVAT (`rel["gate"]["aivat"]["matchups"]`, with a right-hand `Overall` character column) when
+    present; next prefers the 5x5 directed grid (`rel["gate"]["directed_matchups"]`); falls back to legacy unordered
+    `rel["gate"]["matchups"]` for older generations."""
+    if has_aivat_grid(rel):
+        a_obj = rel["gate"]["aivat"]
+        mus = {k: m for k, m in a_obj["matchups"].items()
+               if isinstance(m, dict) and isinstance(m.get("mean"), (int, float))
+               and not isinstance(m.get("mean"), bool) and math.isfinite(m["mean"])
+               and isinstance(m.get("games"), int) and not isinstance(m.get("games"), bool) and m["games"] > 0}
+        chars_map = a_obj.get("characters") if isinstance(a_obj.get("characters"), dict) else {}
+        firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
+        seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
+        me = short(house(rel["generation"]))
+        opp_g = rel.get("opponent_generation")
+        opp = short(house(opp_g)) if opp_g is not None else "prev"
+        thin_below = 8
+        any_thin = False
+        has_overall = any(isinstance(chars_map.get(c), dict) and isinstance(chars_map[c].get("mean"), (int, float))
+                          for c in firsts)
+        head = ("".join(f'<th scope="col">{esc(c)}</th>' for c in seconds)
+                + ('<th scope="col">Overall</th>' if has_overall else ""))
+        body = []
+        for a in firsts:
+            cells = []
+            for b in seconds:
+                m = mus.get(f"{a} vs {b}")
+                if not m:
+                    cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                    continue
+                s, n = float(m["mean"]), int(m["games"])
+                se = m.get("se")
+                se_ok = isinstance(se, (int, float)) and not isinstance(se, bool) and math.isfinite(se) and se >= 0
+                is_thin = n < thin_below
+                any_thin = any_thin or is_thin
+                k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))
+                se_txt = f" ± {100 * float(se):.1f}%" if se_ok else ""
+                tip = f"{me} AIVAT {100 * s:.1f}%{se_txt}\n{me} as {a} vs {opp} as {b}\n{n} games"
+                cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
+                cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                             f'<b>{round(100 * s)}</b><small>{n}</small></td>')
+            if has_overall:
+                ov = chars_map.get(a)
+                if (isinstance(ov, dict) and isinstance(ov.get("mean"), (int, float))
+                        and not isinstance(ov.get("mean"), bool) and math.isfinite(ov["mean"])):
+                    om = float(ov["mean"])
+                    ose = ov.get("se")
+                    op = ov.get("pairs")
+                    ok_k = min(100, round(100 * abs(om - 0.5) / 0.3))
+                    ose_txt = (f" ± {100 * float(ose):.1f}%"
+                               if isinstance(ose, (int, float)) and not isinstance(ose, bool) and math.isfinite(ose) and ose >= 0
+                               else "")
+                    op_txt = f"{op} pairs" if isinstance(op, int) and not isinstance(op, bool) and op > 0 else ""
+                    tip = f"{me} as {a} overall AIVAT {100 * om:.1f}%{ose_txt}" + (f"\n{op_txt}" if op_txt else "")
+                    cls = f'hmc {"pos" if om >= 0.5 else "neg"}{" strong" if ok_k >= 55 else ""}'
+                    sub = f"{op}p" if isinstance(op, int) and not isinstance(op, bool) and op > 0 else ""
+                    cells.append(f'<td class="{cls}" style="--k:{ok_k}%" tabindex="0" data-tip="{esc(tip)}">'
+                                 f'<b>{100 * om:.1f}</b><small>{sub}</small></td>')
+                else:
+                    cells.append('<td class="hmc none"><span class="sr">no overall</span></td>')
+            body.append(f'<tr><th scope="row">{esc(a)}</th>{"".join(cells)}</tr>')
+        corner = f'<span class="axes">{esc(me)} ↓ · {esc(opp)} →</span>'
+        thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
+        au = aivat_uniform_mean(rel)
+        u_key = (f'<span class="u25key">{"AIVAT uniform" if au[3] else "AIVAT overall"}: '
+                 f'<b>{100 * au[0]:.1f}%</b></span>') if au is not None else ""
+        legend = (f'<div class="hmlegend"><span>{esc(opp)} better</span><i class="ramp" aria-hidden="true"></i>'
+                  f'<span>{esc(me)} better</span>{thin_key}{u_key}</div>')
+        return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
+                f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
+
     dm = rel["gate"].get("directed_matchups") or {}
     directed = bool(dm.get("matchups"))
     raw = dm.get("matchups") if directed else (rel["gate"].get("matchups") or {})
@@ -2148,9 +2259,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                          if isinstance(st.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", st[k]))
             if sw:
                 tags.append(f'<span class="tag styletag"><span class="swatches">{sw}</span>Custom style</span>')
-        aivat_html = aivat_section(r) if r else ""
-        hm = heatmap(r, f"{short(b)} against g{grid_opponent(r)} by character pairing") \
-            if r and r.get("opponent_generation") is not None and not aivat_html else ""
+        aivat_grid = bool(r and has_aivat_grid(r))
+        aivat_html = aivat_section(r) if (r and not aivat_grid) else ""
+        hm_opp = r.get("opponent_generation") if aivat_grid else (grid_opponent(r) if r else None)
+        hm = heatmap(r, f"{short(b)} against g{hm_opp} by character pairing") \
+            if r and hm_opp is not None and not aivat_html else ""
         crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
@@ -2168,7 +2281,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 + (replay_grid(rest, show_gen=False) if rest else "")
                 + aivat_html
                 + (f'<section><div class="sechead"><h2>'
-                   + ("Record by character matchup" if (r["gate"].get("directed_matchups") or {}).get("source") == "uniform"
+                   + ("Record by character matchup (AIVAT)" if aivat_grid
+                      else "Record by character matchup" if (r["gate"].get("directed_matchups") or {}).get("source") == "uniform"
                       else "Record by matchup in its promotion test")
                    + f'</h2></div><p class="small">{esc(heatmap_caption(r, full_opp=True))}</p>{hm}</section>' if hm else "")
                 + (f'<section><h2>Rating by character</h2><div class="tiles">{by_char}</div></section>' if by_char else "")
