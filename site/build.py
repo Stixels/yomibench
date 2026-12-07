@@ -869,8 +869,10 @@ def heatmap(rel: dict, name: str) -> str:
     corner = (f'<span class="axes">{esc(me)} ↓ · {esc(opp)} →</span>' if directed else
               ("" if cow else '<span class="axes">P1 ↓ · P2 →</span>'))
     thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
-    legend = (f'<div class="hmlegend" aria-hidden="true"><span>{esc(opp)} better</span><i class="ramp"></i>'
-              f'<span>{esc(me)} better</span>{thin_key}</div>')
+    u25 = uniform25_score(rel)
+    u25_key = f'<span class="u25key">Uniform-25: <b>{pct(u25[0])}</b></span>' if u25 is not None else ""
+    legend = (f'<div class="hmlegend"><span>{esc(opp)} better</span><i class="ramp" aria-hidden="true"></i>'
+              f'<span>{esc(me)} better</span>{thin_key}{u25_key}</div>')
     return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
             f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
 
@@ -2041,13 +2043,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         if r:
             g = r["gate"]["pooled"]
             tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")} games')
-            u25 = uniform25_score(r)
-            if u25 is not None:
-                u25_score, u25_games, u25_opp = u25
-                tiles += tile(pct(u25_score), "Uniform-25 win rate",
-                              f"vs g{u25_opp} · {u25_games:,} games · equal weight per pairing")
-            tiles += tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
+                          f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
+                                                            "in its training window")
         elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
