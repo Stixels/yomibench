@@ -186,11 +186,11 @@ def test_ratings_by_character_use_arena_games_and_only_cowboy_gates(tmp_path):
     assert "Rating by character" not in read(out, "/")  # the Arena's format isn't settled: not on the home page
 
 
-def test_the_newest_two_generations_have_no_public_weights(tmp_path):
-    rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200), rel(4, 3, 0.55, 240)]
+def test_public_weights_stop_at_gen_20(tmp_path):
+    rels = [rel(20, 19, 0.7, 200), rel(21, 20, 0.6, 200), rel(22, 21, 0.55, 240)]
     out = site(tmp_path, rels)
-    assert "house bot, weights not public" in read(out, "/bots/g4/") and "house bot, weights not public" in read(out, "/bots/g3/")
-    assert "release and weights" in read(out, "/bots/g2/") and "weights not public" not in read(out, "/bots/g2/")
+    assert "house bot, weights not public" in read(out, "/bots/g22/") and "house bot, weights not public" in read(out, "/bots/g21/")
+    assert "release and weights" in read(out, "/bots/g20/") and "weights not public" not in read(out, "/bots/g20/")
     assert read(out, "/hustlebot/").count("house bot, weights not public") == 2
 
 
