@@ -44,7 +44,11 @@ jobs:
         run: |
           mkdir -p releases
           for tag in $(gh release list --limit 200 --json tagName -q '.[].tagName'); do
-            gh release download "$tag" --dir releases --skip-existing
+            for attempt in 1 2 3 4 5; do
+              gh release download "$tag" --dir releases --skip-existing && break
+              if [ "$attempt" -eq 5 ]; then exit 1; fi
+              sleep $((attempt * 5))
+            done
           done
       - name: Build the site (the project Pages URL is https://OWNER.github.io/REPO)
         env:

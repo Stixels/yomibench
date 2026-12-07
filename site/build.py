@@ -779,6 +779,28 @@ def grid_opponent(rel: dict) -> int:
     return int(og) if isinstance(og, int) and not isinstance(og, bool) else rel["opponent_generation"]
 
 
+def uniform25_score(rel: dict) -> tuple[float, int, int] | None:
+    """Unweighted mean score across all 25 directed character pairings (new generation's character x opponent's
+    character) from `rel["gate"]["directed_matchups"]`, plus total games and the grid's opponent generation.
+    Returns None unless all 25 pairings have a score and at least one game."""
+    dm = (rel.get("gate") or {}).get("directed_matchups") or {}
+    mus = dm.get("matchups") or {}
+    scores = []
+    games_sum = 0
+    for a in CHARACTERS:
+        for b in CHARACTERS:
+            m = mus.get(f"{a} vs {b}")
+            if not m or m.get("score") is None or int(m.get("games") or 0) <= 0:
+                return None
+            scores.append(float(m["score"]))
+            games_sum += int(m["games"])
+    opp = grid_opponent(rel)
+    if opp is None:
+        return None
+    total = int(dm.get("games") or games_sum)
+    return sum(scores) / len(scores), total, opp
+
+
 def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
     """Plain-English caption for `heatmap(rel)`, matching whether a uniform 5x5 directed match or the promotion gate
     is shown."""
@@ -786,13 +808,17 @@ def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
     dm = (rel["gate"].get("directed_matchups") or {})
     opp_h = house(grid_opponent(rel))
     opp = label(opp_h) if full_opp else short(opp_h)
+    u25 = uniform25_score(rel)
+    u25_note = f"; uniform-25: {pct(u25[0])}" if u25 is not None else ""
     if dm.get("matchups"):
         if dm.get("source") == "uniform":
             n = dm.get("games") or sum(int(m.get("games") or 0) for m in dm["matchups"].values())
-            return (f"A uniform {n:,}-game match against {opp} (equal games in all 25 pairings): "
+            return (f"A uniform {n:,}-game match against {opp} (equal games in all 25 pairings{u25_note}): "
                     f"{me}'s character down the side, {short(opp_h)}'s across the top. Hover a cell for its score and "
                     f"game count.")
-        return (f"Its promotion test against {opp}: {me}'s character down the side, {short(opp_h)}'s across the top. "
+        return (f"Its promotion test against {opp}"
+                + (f" (uniform-25: {pct(u25[0])} across all 25 pairings)" if u25 is not None else "")
+                + f": {me}'s character down the side, {short(opp_h)}'s across the top. "
                 f"Hover a cell for its score and game count.")
     if cowboy_gate(rel):
         return (f"It played Cowboy in every game, against {opp}." if full_opp else
@@ -2015,8 +2041,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         if r:
             g = r["gate"]["pooled"]
             tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
-                                                            "in its training window")
+                          f'{g.get("games")} games')
+            u25 = uniform25_score(r)
+            if u25 is not None:
+                u25_score, u25_games, u25_opp = u25
+                tiles += tile(pct(u25_score), "Uniform-25 win rate",
+                              f"vs g{u25_opp} · equal weight across 25 pairings")
+            tiles += tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
         elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
