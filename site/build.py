@@ -829,6 +829,86 @@ def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
             f"the top, each played from both seats. Hover a cell for its games and interval.")
 
 
+def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
+    """Return `(score, se, pairs, is_uniform)` from `rel["gate"]["aivat"]`: equal-weight mean across all 5 characters
+    when all 5 are present (`is_uniform=True`), else the overall AIVAT mean (`is_uniform=False`), or None if absent."""
+    a = (rel.get("gate") or {}).get("aivat")
+    if not isinstance(a, dict):
+        return None
+    pairs = a.get("pairs")
+    mean, se = a.get("mean"), a.get("se")
+    if (isinstance(pairs, bool) or not isinstance(pairs, int) or pairs <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        c_means = []
+        for c in CHARACTERS:
+            cv = raw_chars.get(c)
+            if not isinstance(cv, dict):
+                break
+            cp, cm = cv.get("pairs"), cv.get("mean")
+            if isinstance(cp, bool) or not isinstance(cp, int) or cp <= 0 or isinstance(cm, bool) or not isinstance(cm, (int, float)) or not math.isfinite(cm):
+                break
+            c_means.append(float(cm))
+        if len(c_means) == len(CHARACTERS):
+            return sum(c_means) / len(CHARACTERS), float(se), pairs, True
+    return float(mean), float(se), pairs, False
+
+
+def promotion_tile(rel: dict) -> str:
+    """Single headline Promotion test tile: AIVAT uniform across all 5 characters when present, else pooled raw."""
+    opp = rel.get("opponent_generation")
+    g = (rel.get("gate") or {}).get("pooled") or {}
+    au = aivat_uniform_mean(rel)
+    if au is not None:
+        score, _se, pairs, is_uni = au
+        kind = "AIVAT uniform" if is_uni else "AIVAT"
+        games_n = g.get("games") or (2 * pairs)
+        return tile(f"{100 * score:.1f}%", "Promotion test", f"{kind} · vs g{opp} · {games_n} games")
+    return tile(pct(g.get("score")), "Promotion test", f'vs g{opp} · {g.get("games")} games')
+
+
+def aivat_section(rel: dict) -> str:
+    """Single clean per-character AIVAT promotion-test section for /bots/gN/ (replaces the noisy raw gate grid)."""
+    au = aivat_uniform_mean(rel)
+    if au is None:
+        return ""
+    u_score, u_se, pairs, is_uni = au
+    a = rel["gate"]["aivat"]
+    opp = rel.get("opponent_generation")
+    vs = f" against g{opp}" if opp is not None else ""
+    mir = a.get("mirror")
+    mir_note = ""
+    if isinstance(mir, dict):
+        mp, mm, mse = mir.get("pairs"), mir.get("mean"), mir.get("se")
+        if (not isinstance(mp, bool) and isinstance(mp, int) and mp > 0
+                and not isinstance(mm, bool) and isinstance(mm, (int, float)) and math.isfinite(mm)
+                and not isinstance(mse, bool) and isinstance(mse, (int, float)) and math.isfinite(mse) and mse >= 0):
+            mir_note = f", mirrors {100 * mm:.1f}% ± {100 * mse:.1f}% ({mp} pairs)"
+    cards = []
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        for c in CHARACTERS:
+            cv = raw_chars.get(c)
+            if not isinstance(cv, dict):
+                continue
+            cp, cm, cse = cv.get("pairs"), cv.get("mean"), cv.get("se")
+            if (not isinstance(cp, bool) and isinstance(cp, int) and cp > 0
+                    and not isinstance(cm, bool) and isinstance(cm, (int, float)) and math.isfinite(cm)
+                    and not isinstance(cse, bool) and isinstance(cse, (int, float)) and math.isfinite(cse) and cse >= 0):
+                cards.append(tile(f"{100 * cm:.1f}%", f"as {c}", f"±{100 * cse:.1f}% · {cp} pairs"))
+    if not cards:
+        return ""
+    summary = (f"uniform across all 5 characters: {100 * u_score:.1f}%, overall {100 * float(a['mean']):.1f}% ± {100 * u_se:.1f}%"
+               if is_uni else f"overall: {100 * u_score:.1f}% ± {100 * u_se:.1f}%")
+    return (f'<section><div class="sechead"><h2>Promotion score by character (AIVAT)</h2></div>'
+            f'<p class="small">Variance-reduced score from its {pairs}-pair promotion test{vs} ({summary}{mir_note}). '
+            f'AIVAT removes opening and matchup luck so small samples reflect true strength.</p>'
+            f'<div class="tiles">{"".join(cards)}</div></section>')
+
+
 def heatmap(rel: dict, name: str) -> str:
     """A generation's score by character pairing, as a table. Prefers the full 5x5 directed grid
     (`rel["gate"]["directed_matchups"]`: new generation's character on rows x opponent's character on columns)
@@ -1812,10 +1892,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     if champ:
         cr = by_gen.get(champ)
         if cr:
-            g = cr["gate"]["pooled"]
             facts = [tile(f"{point[champ]:.0f}", "Rating", "from promotion tests"),
-                     tile(pct(g.get("score")), "Promotion test",
-                          f'vs g{cr.get("opponent_generation")} · {g.get("games")} games')]
+                     promotion_tile(cr)]
             lead = (f'Learned from {kcount(cr.get("games_trained"))} games against itself. Best since '
                     f'{esc(day(cr.get("promoted_utc")))}.')
         else:
@@ -2041,10 +2119,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         tiles += (tile(f"{apt[b]:.0f}", "Arena rating", f"{aci[b][0]:.0f} to {aci[b][1]:.0f} · {era}", b not in point)
                   if b in apt else tile("—", "Arena rating", "no rated games yet", True) if b not in point else "")
         if r:
-            g = r["gate"]["pooled"]
-            tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
-                                                            "in its training window")
+            tiles += promotion_tile(r) + tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
         elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
@@ -2073,8 +2148,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                          if isinstance(st.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", st[k]))
             if sw:
                 tags.append(f'<span class="tag styletag"><span class="swatches">{sw}</span>Custom style</span>')
+        aivat_html = aivat_section(r) if r else ""
         hm = heatmap(r, f"{short(b)} against g{grid_opponent(r)} by character pairing") \
-            if r and r.get("opponent_generation") is not None else ""
+            if r and r.get("opponent_generation") is not None and not aivat_html else ""
         crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
@@ -2090,6 +2166,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
+                + aivat_html
                 + (f'<section><div class="sechead"><h2>'
                    + ("Record by character matchup" if (r["gate"].get("directed_matchups") or {}).get("source") == "uniform"
                       else "Record by matchup in its promotion test")
