@@ -448,7 +448,7 @@ def test_aivat_promotion_section_and_release_passthrough(tmp_path):
     p27 = read(out, "/bots/g27/")
     assert "55.7%" in p27 and "AIVAT uniform · vs g26 · 320 games" in p27
     assert "Promotion score by character (AIVAT)" in p27
-    assert "uniform across all 5 characters: 55.7% ± 1.4%" in p27
+    assert "uniform across all 5 characters: 55.7%, overall 55.6% ± 1.4%" in p27
     assert "mirrors 53.5% ± 2.6% (29 pairs)" in p27
     assert "Record by matchup in its promotion test" not in p27  # single clean view: no duplicate raw gate grid
     for c, s in (("Cowboy", "54.8%"), ("Ninja", "58.4%"), ("Wizard", "54.6%"), ("Mutant", "53.7%"), ("Robot", "57.1%")):

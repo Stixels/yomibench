@@ -901,7 +901,7 @@ def aivat_section(rel: dict) -> str:
                 cards.append(tile(f"{100 * cm:.1f}%", f"as {c}", f"±{100 * cse:.1f}% · {cp} pairs"))
     if not cards:
         return ""
-    summary = (f"uniform across all 5 characters: {100 * u_score:.1f}% ± {100 * u_se:.1f}%"
+    summary = (f"uniform across all 5 characters: {100 * u_score:.1f}%, overall {100 * float(a['mean']):.1f}% ± {100 * u_se:.1f}%"
                if is_uni else f"overall: {100 * u_score:.1f}% ± {100 * u_se:.1f}%")
     return (f'<section><div class="sechead"><h2>Promotion score by character (AIVAT)</h2></div>'
             f'<p class="small">Variance-reduced score from its {pairs}-pair promotion test{vs} ({summary}{mir_note}). '
