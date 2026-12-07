@@ -108,20 +108,19 @@ def test_the_one_file_preview_holds_every_route_under_its_hash(tmp_path):
     assert "hashchange" in page and (tmp_path / "spa" / "style.css").exists() and out.exists()
 
 
-def test_the_hero_is_the_longest_game_between_the_top_two(tmp_path):
-    rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.8, 200, videos=[vid(3, 2, "short", 120), vid(3, 2, "long", 300)])]
-    home = read(site(tmp_path, rels), "/")
-    hero = home[home.index('class="hero"'):home.index("</section>")]
-    assert "gen-3-long.mp4" in hero and "300 turns" in hero and "Showcase match" in hero
-
-
-def test_the_hero_prefers_the_top_bots_closest_win_over_a_longer_game(tmp_path):
+def test_the_hero_is_the_top_bots_closest_win(tmp_path):
     close = {**vid(3, 2, "close", 224), "slot": "closest win", "why": "Cowboy vs Robot, closest win: won by 2 hp (224 turns)"}
     longer_loss = {**vid(3, 2, "longloss", 230), "slot": "cast", "group": "cast", "result": "loss"}
     rels = [rel(2, 1, 0.7, 200), rel(3, 2, 0.8, 200, videos=[close, longer_loss])]
     home = read(site(tmp_path, rels), "/")
     hero = home[home.index('class="hero"'):home.index("</section>")]
     assert "gen-3-close.mp4" in hero and "224 turns" in hero and "Win for g3" in hero and "Showcase match" in hero
+
+    # Without a closest win, no hero video is shown (never falls back to longest or a loss).
+    no_close_dir = tmp_path / "no-close"
+    no_close_dir.mkdir()
+    no_close = read(site(no_close_dir, [rel(2, 1, 0.7, 200), rel(3, 2, 0.8, 200, videos=[longer_loss])]), "/")
+    assert 'class="hero novid"' in no_close and "gen-3-longloss.mp4" not in no_close
 
 
 def test_arena_entries_join_the_leaderboard_with_their_own_page(tmp_path):
@@ -290,7 +289,7 @@ def test_playing_the_cast_renders_beside_older_cowboy_vs_the_cast_releases(tmp_p
 def test_replay_labels_follow_the_seats_not_the_generations(tmp_path):
     """User, 11/25: each side's label is in its seat's in-game colour, P1 (left) first, so a seat-swapped game reads
     the way it plays. g3 played P2 (Cowboy) against g2's Wizard on P1: g2 Wizard is the P1 label, g3 Cowboy the P2."""
-    swapped = {**vid(3, 2, "cast", 80), "group": "cast", "matchup": "Wizard vs Cowboy", "new_side": "right, P2"}
+    swapped = {**vid(3, 2, "cast", 80), "slot": "closest win", "group": "cast", "matchup": "Wizard vs Cowboy", "new_side": "right, P2"}
     assert sb.by_seat({**swapped, "bots": ("gen-3", "gen-2")}) == [("p1", "gen-2", "Wizard"), ("p2", "gen-3", "Cowboy")]
     assert sb.by_seat({**vid(3, 2, "a"), "bots": ("gen-3", "gen-2")}) == [("p1", "gen-3", "Cowboy"), ("p2", "gen-2", "Cowboy")]
     out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.55, 800, videos=[swapped])])
