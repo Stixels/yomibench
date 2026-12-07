@@ -409,6 +409,54 @@ def test_uniform25_win_rate_on_grid_only(tmp_path):
     assert "Uniform-25:" not in p25 and "uniform-25:" not in p25
 
 
+def test_aivat_promotion_section_and_release_passthrough(tmp_path):
+    """site_release.release() passes sanitized gate.aivat from a card, and build.py renders the Overall + 5-character
+    AIVAT section on /bots/gN/ (and omits it when absent)."""
+    spec = importlib.util.spec_from_file_location("site_release", ROOT / "tools" / "site_release.py")
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    card = {"checkpoint": "r3-g27", "opponent": "generation 26 (r3-g26)", "promoted": "2026-12-07T13:50:00Z",
+            "model": "x.npz", "settings": "ranked", "candidate_set": 7, "games_trained": {"total": 1000},
+            "vs_opponent": {"pooled": {"score": 0.51, "games": 320}},
+            "aivat": {
+                "pairs": 160, "mean": 0.55627, "se": 0.01363,
+                "mirror": {"pairs": 29, "mean": 0.53489, "se": 0.02571},
+                "characters": {
+                    "Cowboy": {"pairs": 93, "mean": 0.54777, "se": 0.01651},
+                    "Ninja": {"pairs": 45, "mean": 0.58434, "se": 0.02783},
+                    "Wizard": {"pairs": 45, "mean": 0.54598, "se": 0.03227},
+                    "Mutant": {"pairs": 45, "mean": 0.53677, "se": 0.02053},
+                    "Robot": {"pairs": 45, "mean": 0.57143, "se": 0.02616},
+                    "UnknownChar": {"pairs": 10, "mean": 0.9, "se": 0.1},
+                },
+            }}
+    rel_, _ = sr.release(card)
+    assert rel_["gate"]["aivat"]["pairs"] == 160
+    assert "UnknownChar" not in rel_["gate"]["aivat"]["characters"]
+    assert len(rel_["gate"]["aivat"]["characters"]) == 5
+
+    r26 = rel(26, 25, 0.55, 320)
+    r27 = rel(27, 26, 0.51, 320)
+    r27["gate"]["aivat"] = rel_["gate"]["aivat"]
+    r27["gate"]["directed_matchups"] = {
+        "source": "gate", "games": 320,
+        "matchups": {f"{a} vs {b}": {"score": 0.5, "games": 10} for a in sb.CHARACTERS for b in sb.CHARACTERS},
+    }
+    out = site(tmp_path, [r26, r27])
+    home = read(out, "/")
+    assert "55.7%" in home and "AIVAT uniform · vs g26 · 320 games" in home
+    p27 = read(out, "/bots/g27/")
+    assert "55.7%" in p27 and "AIVAT uniform · vs g26 · 320 games" in p27
+    assert "Promotion score by character (AIVAT)" in p27
+    assert "uniform across all 5 characters: 55.7% ± 1.4%" in p27
+    assert "mirrors 53.5% ± 2.6% (29 pairs)" in p27
+    assert "Record by matchup in its promotion test" not in p27  # single clean view: no duplicate raw gate grid
+    for c, s in (("Cowboy", "54.8%"), ("Ninja", "58.4%"), ("Wizard", "54.6%"), ("Mutant", "53.7%"), ("Robot", "57.1%")):
+        assert f"as {c}" in p27 and s in p27
+    p26 = read(out, "/bots/g26/")
+    assert "Promotion score by character (AIVAT)" not in p26
+
+
 def test_site_release_passes_the_grid_opponent_through():
     spec = importlib.util.spec_from_file_location("site_release", Path(__file__).resolve().parents[1] / "tools" / "site_release.py")
     sr = importlib.util.module_from_spec(spec)

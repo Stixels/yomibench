@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -43,6 +44,41 @@ def video(v: dict, n: int, prev: int | None, folder: str) -> dict:
             "new_side": {"p1": "left, P1", "p2": "right, P2"}.get(seat), "opponent_generation": prev, "group": folder}
 
 
+AIVAT_CHARS = ("Cowboy", "Ninja", "Wizard", "Mutant", "Robot")
+
+
+def _aivat_stat(d: object) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    pairs = d.get("pairs") if "pairs" in d else d.get("n")
+    mean, se = d.get("mean"), d.get("se")
+    if (isinstance(pairs, bool) or not isinstance(pairs, int) or pairs <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    return {"pairs": pairs, "mean": round(float(mean), 5), "se": round(float(se), 5)}
+
+
+def aivat_block(a: object) -> dict | None:
+    """Sanitize a card's promotion AIVAT summary (overall, optional mirror, per-character stats) for gen-N.json."""
+    base = _aivat_stat(a)
+    if base is None or not isinstance(a, dict):
+        return None
+    mir = _aivat_stat(a.get("mirror"))
+    if mir is not None:
+        base["mirror"] = mir
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        chars = {}
+        for c in AIVAT_CHARS:
+            st = _aivat_stat(raw_chars.get(c))
+            if st is not None:
+                chars[c] = st
+        if chars:
+            base["characters"] = chars
+    return base
+
+
 def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
     n = int(str(card["checkpoint"]).split("-g")[-1])
     prev = gen_of(card.get("opponent"))
@@ -71,6 +107,8 @@ def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
     }
     if dm_rel is not None:
         gate_obj["directed_matchups"] = dm_rel
+    if (aivat_rel := aivat_block(card.get("aivat"))) is not None:
+        gate_obj["aivat"] = aivat_rel
     rel = {
         "generation": n, "promoted_utc": card.get("promoted"), "opponent_generation": prev,
         "era": {"settings": card.get("settings"), "candidate_set": card.get("candidate_set")},
