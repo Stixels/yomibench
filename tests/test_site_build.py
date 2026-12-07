@@ -402,7 +402,7 @@ def test_uniform25_win_rate_tile_and_caption_on_generation_page(tmp_path):
     r25["gate"]["directed_matchups"] = {"source": "gate", "games": 330, "matchups": dm_partial}
     out = site(tmp_path, [r25, r26])
     p26 = read(out, "/bots/g26/")
-    assert "Uniform-25 win rate" in p26 and "52%" in p26 and "vs g25 · equal weight across 25 pairings" in p26
+    assert "Uniform-25 win rate" in p26 and "52%" in p26 and "vs g25 · 340 games · equal weight per pairing" in p26
     assert "uniform-25: 52% across all 25 pairings" in p26
     p25 = read(out, "/bots/g25/")
     assert "Uniform-25 win rate" not in p25

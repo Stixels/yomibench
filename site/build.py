@@ -2046,7 +2046,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             if u25 is not None:
                 u25_score, u25_games, u25_opp = u25
                 tiles += tile(pct(u25_score), "Uniform-25 win rate",
-                              f"vs g{u25_opp} · equal weight across 25 pairings")
+                              f"vs g{u25_opp} · {u25_games:,} games · equal weight per pairing")
             tiles += tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
         elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
