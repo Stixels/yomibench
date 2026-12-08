@@ -618,6 +618,9 @@ def test_arena_replay_dropdown_and_homepage_cap(tmp_path):
     assert 'data-rp-pane="rp-gen-26-0">' in p26
     assert 'data-rp-pane="rp-gen-26-1" hidden>' in p26
     assert 'data-rp-pane="rp-gen-26-2" hidden>' in p26
+    # House bot Arena cards preserve clickable links to the credited Arena bot
+    p26_ar = p26.split("<h2>Arena matches</h2>", 1)[1].split("</section>", 1)[0]
+    assert 'href="../../bots/alpha-bot/"' in p26_ar and 'href="../../bots/beta-bot/"' in p26_ar
 
 
 def test_site_release_passes_the_grid_opponent_through():

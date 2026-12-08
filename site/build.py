@@ -885,7 +885,8 @@ _SLOT_ORDER = {"closest win": 0, "comeback": 1, "biggest win": 2, "worst loss": 
 
 def pick_home_arena_replays(vs, limit: int = 4):
     """Pick up to `limit` Arena replays for the homepage, rotating across distinct pairings
-    (newest pairing first, preferring closest win / comeback first within each pairing)."""
+    (newest pairing first; within each pairing, newest timestamp first, breaking timestamp
+    ties by closest win / comeback / biggest win / worst loss)."""
     if not vs or limit <= 0:
         return []
     by_pair: dict[tuple[str, str], list[dict]] = {}
@@ -905,7 +906,8 @@ def pick_home_arena_replays(vs, limit: int = 4):
     return picked
 
 
-def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bool = False) -> tuple[str, str]:
+def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bool = False,
+                       show_gen: bool = False) -> tuple[str, str]:
     """Group a bot's Arena replays by opponent. When there are multiple opponents, return a
     compact opponent `<select>` and one toggleable pane per opponent (only the first visible)."""
     if not vs:
@@ -918,7 +920,7 @@ def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bo
                     key=lambda kv: (rating_of(kv[0]), max((x.get("utc") or "") for x in kv[1]), kv[0]),
                     reverse=True)
     if len(groups) == 1:
-        return "", replay_grid(groups[0][1], show_gen=False, feature=feature, linked_bots=linked_bots)
+        return "", replay_grid(groups[0][1], show_gen=show_gen, feature=feature, linked_bots=linked_bots)
     slug_b = re.sub(r"[^a-z0-9]+", "-", bot.lower()).strip("-") or "bot"
     opts, panes = [], []
     for idx_o, (opp, ovs) in enumerate(groups):
@@ -926,7 +928,7 @@ def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bo
         opts.append(f'<option value="{pid}">vs {esc(short(opp))} ({len(ovs)})</option>')
         hid = " hidden" if idx_o > 0 else ""
         panes.append(f'<div data-rp-pane="{pid}"{hid}>'
-                     f'{replay_grid(ovs, show_gen=False, feature=feature, linked_bots=linked_bots)}</div>')
+                     f'{replay_grid(ovs, show_gen=show_gen, feature=feature, linked_bots=linked_bots)}</div>')
     picker = (f'<label class="opp-pick"><span>Opponent</span>'
               f'<select data-rp-select aria-label="Filter replays by opponent">{"".join(opts)}</select></label>')
     return picker, "".join(panes)
@@ -2473,7 +2475,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                             f'game count.</p>{"".join(pane_html)}</section>')
         opp_rating = lambda o: apt.get(o, point.get(o, -1e9))  # noqa: E731
         ar_picker, ar_panes = arena_replay_panes(b, arena_vids_for_b, rating_of=opp_rating,
-                                                 linked_bots=bot_pages, feature=(r is None))
+                                                 linked_bots=bot_pages, feature=(r is None), show_gen=(r is not None))
         in_action_sec = (
             f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
             f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
