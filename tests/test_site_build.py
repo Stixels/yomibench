@@ -535,8 +535,92 @@ def test_arena_h2h_matrix_heatmap_switcher_and_house_arena_opponents(tmp_path):
     assert '<th scope="col">Overall</th>' in p26
 
     pbeta = read(out, "/bots/beta-bot/")
-    assert "<h2>Arena matches</h2>" in pbeta and "arena-alpha-bot-vs-beta-bot-closest-win.mp4" in pbeta
+    assert "<h2>beta-bot in action</h2>" in pbeta and "arena-alpha-bot-vs-beta-bot-closest-win.mp4" in pbeta
+    assert "<select data-rp-select" not in pbeta  # single opponent needs no dropdown
     assert 'aria-label="Arena opponent"' in pbeta and '<div class="mus">' not in pbeta
+
+    palpha = read(out, "/bots/alpha-bot/")
+    assert "<h2>alpha-bot in action</h2>" in palpha
+    assert "<h2>Arena matches</h2>" not in palpha  # unified into one section
+    assert "<select data-rp-select" in palpha and "vs g26 (1)" in palpha and "vs beta-bot (1)" in palpha
+    assert 'data-rp-pane="rp-alpha-bot-0">' in palpha and 'data-rp-pane="rp-alpha-bot-1" hidden>' in palpha
+
+
+def test_arena_replay_dropdown_and_homepage_cap(tmp_path):
+    """Homepage Arena section caps at 4 cards (round-robin across pairings) and bot pages
+    show one opponent at a time via a dropdown when a bot has replays against multiple opponents."""
+    arena = tmp_path / "arena"
+    (arena / "results").mkdir(parents=True)
+    spec = {"format": 1, "evaluation": "2.1.0", "candidate_set": 7, "search": "full",
+            "characters": list(sb.CHARACTERS), "match_settings": {"stage_width": 600}}
+    (arena / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    sh = sb.spec_hash(spec)
+    (arena / "house.json").write_text(json.dumps(["gen-26"]), encoding="utf-8")
+    (arena / "bots.json").write_text(json.dumps([
+        {"name": name, "owner": "tester", "entered_utc": "2026-12-07T00:00:00Z"}
+        for name in ("alpha-bot", "beta-bot", "gamma-bot")
+    ]), encoding="utf-8")
+    rel26 = rel(26, 25, 0.58, 320)
+    rows = [
+        {"a": "gen-26", "b": "alpha-bot", "score": 0.70, "games": 200, "spec": sh},
+        {"a": "gen-26", "b": "beta-bot", "score": 0.80, "games": 200, "spec": sh},
+        {"a": "gen-26", "b": "gamma-bot", "score": 0.60, "games": 200, "spec": sh},
+        {"a": "alpha-bot", "b": "beta-bot", "score": 0.65, "games": 200, "spec": sh},
+    ]
+    (arena / "results" / "ranked.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    src = tmp_path / "releases"
+    src.mkdir()
+    (src / "gen-26.json").write_text(json.dumps(rel26), encoding="utf-8")
+    for v in rel26["videos"]:
+        (src / v["file"]).write_bytes(b"mp4")
+    # 3 pairings against gen-26 + 1 bot-vs-bot pairing, 2 replays each = 8 total Arena replays
+    am_vids = []
+    for idx, (a, b, ts) in enumerate([
+        ("alpha-bot", "gen-26", "2026-12-07T10:00:00Z"),
+        ("beta-bot", "gen-26", "2026-12-07T11:00:00Z"),
+        ("gamma-bot", "gen-26", "2026-12-07T12:00:00Z"),
+        ("alpha-bot", "beta-bot", "2026-12-07T13:00:00Z"),
+    ]):
+        for slot in ("closest win", "biggest win"):
+            fname = f"arena-{a}-vs-{b}-{slot.replace(' ', '-')}.mp4"
+            am_vids.append({
+                "file": fname, "bot": a, "opponent": b, "slot": slot,
+                "why": f"Cowboy mirror, {slot}", "matchup": "Cowboy vs Cowboy",
+                "result": "win", "turns": 100 + idx, "new_side": "left, P1",
+                "group": "featured", "spec": sh, "utc": ts,
+            })
+            (src / fname).write_bytes(b"mp4")
+    (src / "arena-replays.json").write_text(json.dumps({"format": 1, "videos": am_vids}), encoding="utf-8")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for k, t in DOCS.items():
+        (docs / k).write_text(t, encoding="utf-8")
+    out = tmp_path / "_site"
+    sb.build(src, docs, out, arena=arena)
+
+    home = read(out, "/")
+    ar_sec = home.split("<h2>Arena matches in action</h2>", 1)[1].split("</section>", 1)[0]
+    assert ar_sec.count('class="rcard') == 4
+    # All 4 distinct pairings should appear once on the homepage (closest win from each)
+    for fname in (
+        "arena-alpha-bot-vs-beta-bot-closest-win.mp4",
+        "arena-gamma-bot-vs-gen-26-closest-win.mp4",
+        "arena-beta-bot-vs-gen-26-closest-win.mp4",
+        "arena-alpha-bot-vs-gen-26-closest-win.mp4",
+    ):
+        assert fname in ar_sec
+
+    # House bot g26 has 3 Arena opponents -> dropdown with 3 options, only first pane visible
+    p26 = read(out, "/bots/g26/")
+    assert "<h2>Arena matches</h2>" in p26
+    assert 'data-rp-select' in p26
+    assert "vs gamma-bot (2)" in p26 and "vs alpha-bot (2)" in p26 and "vs beta-bot (2)" in p26
+    assert 'data-rp-pane="rp-gen-26-0">' in p26
+    assert 'data-rp-pane="rp-gen-26-1" hidden>' in p26
+    assert 'data-rp-pane="rp-gen-26-2" hidden>' in p26
+    # House bot Arena cards preserve clickable links to the credited Arena bot
+    p26_ar = p26.split("<h2>Arena matches</h2>", 1)[1].split("</section>", 1)[0]
+    assert 'href="../../bots/alpha-bot/"' in p26_ar and 'href="../../bots/beta-bot/"' in p26_ar
 
 
 def test_site_release_passes_the_grid_opponent_through():
