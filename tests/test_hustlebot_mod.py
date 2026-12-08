@@ -85,11 +85,19 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "func _stop_detail(why):" in botplay
     assert "lost sync with the game" in botplay
     assert "match settings didn't match ranked" in botplay
+    assert 'bot.engine_cpu_mode = ("full" if mode != "light" else "light")' in botplay
+    assert "WSBOT_SCRIPT.env_unsupported_reason()" in botplay
+    assert "notice.autowrap = true" in botplay
+    assert "static func env_unsupported_reason():" in wsbot
+    assert 'ui.get_node("%P1TurnTimer' not in wsbot
+    assert 'ui.get_node("%P2TurnTimer' not in wsbot
 
 
 def test_authored_docs_have_no_draft_or_internal_wording():
     readme = (MOD / "README.txt").read_text(encoding="utf-8")
     assert "No record of your games is kept." in readme
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "two generations behind" not in root_readme.lower()
     for p in sorted(MOD.iterdir()):
         if not p.is_file():
             continue

@@ -206,15 +206,9 @@ static func is_character_mod(m):
 	return false
 
 
-static func unsupported_reason(md):
+static func env_unsupported_reason():
 	if str(Global.VERSION) != GAME_VERSION:
 		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
-	var sc = md.get("selected_characters", {}) if typeof(md) == TYPE_DICTIONARY else {}
-	for id in [1, 2]:
-		var c = sc.get(id, sc.get(str(id), {}))
-		var n = str(c.get("name", "")) if typeof(c) == TYPE_DICTIONARY else ""
-		if not n in CHARACTERS:
-			return BASE_ONLY
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
 	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
@@ -225,6 +219,19 @@ static func unsupported_reason(md):
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
 				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+	return ""
+
+
+static func unsupported_reason(md):
+	var env_why = env_unsupported_reason()
+	if env_why != "":
+		return env_why
+	var sc = md.get("selected_characters", {}) if typeof(md) == TYPE_DICTIONARY else {}
+	for id in [1, 2]:
+		var c = sc.get(id, sc.get(str(id), {}))
+		var n = str(c.get("name", "")) if typeof(c) == TYPE_DICTIONARY else ""
+		if not n in CHARACTERS:
+			return BASE_ONLY
 	return ""
 
 
@@ -820,8 +827,10 @@ func _take_clock():
 			t.disconnect("timeout", ui, "_on_turn_timer_timeout")
 		if not t.is_connected("timeout", self, "_on_clock_timeout"):
 			t.connect("timeout", self, "_on_clock_timeout", [id])
-	ui.get_node("%P1TurnTimerLabel").show()
-	ui.get_node("%P2TurnTimerLabel").show()
+	for node_path in ["%P1TurnTimerLabel", "%P2TurnTimerLabel"]:
+		var n = ui.get_node_or_null(node_path)
+		if n != null:
+			n.show()
 
 
 func _release_clock(stop_timers = false):
@@ -870,8 +879,10 @@ func _clock_turn_start():
 				t.start(ui.MIN_TURN_TIME)
 	ui.p1_turn_timer.paused = false
 	ui.p2_turn_timer.paused = false
-	ui.get_node("%P1TurnTimerBar").show()
-	ui.get_node("%P2TurnTimerBar").show()
+	for node_path in ["%P1TurnTimerBar", "%P2TurnTimerBar"]:
+		var n = ui.get_node_or_null(node_path)
+		if n != null:
+			n.show()
 
 
 func _on_clock_timeout(id):

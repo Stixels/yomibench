@@ -53,8 +53,8 @@ More: [docs/METHODOLOGY.md](docs/METHODOLOGY.md).
   Nothing from the game is included here; headless copies are made from your install, on your PC.
 - **Speed:** the real game is slow to simulate. One PC plays tens to low hundreds of games an hour.
 - **HustleBot's nets** were trained with a private fast simulator that isn't part of this repository. They're
-  offered as starter weights, so you can continue from them instead of starting from scratch. Weights are
-  published two generations behind the current best: the newest two generations' nets stay private.
+  offered as starter weights, so you can continue from them instead of starting from scratch. Starter weights are
+  published through `gen-20`; `gen-21` and newer keep their weights private.
 - **Never use bots online.** The HustleBot mod is strictly offline singleplayer only: it refuses online matches,
   lobbies, direct connect, spectating, and replays.
 

@@ -13,8 +13,9 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 2. **Start the game from Steam** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
 3. **Pick the fighters and options:**
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
-   - **Bot mode:** *Full* (default; keeps searching deeper while you decide and answers nearly immediately when you lock
-     in) or *Light* (stops after its quick base search and idles near 0% CPU while you choose).
+   - **Bot mode:** *Full* (default; keeps searching deeper while you decide using up to 4 threads — extra thinking
+     threads run at low priority and cores are reserved for the game — and answers nearly immediately when you lock in)
+     or *Light* (stops after its quick base search on 1 low-priority thread and idles near 0% CPU while you choose).
    - **Bot style:** *Unpredictable* (default; plays its mixed equilibrium strategy so it cannot be read) or *Strongest
      move* (plays its highest-probability move while keeping Burst mixed).
    - **Show bot's win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the bottom
@@ -28,8 +29,10 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
   stays hidden until you lock in yours. HustleBot never sees your queued move — it only learns *that* you locked in, and
   receives both players' inputs after the turn plays out.
 - **Self-contained offline engine:** On Windows and Linux / Steam Deck, the Workshop package bundles a local compiled
-  engine that starts in under a second, runs at below-normal priority outside the game loop so the game stays at full
-  frame rate, sleeps automatically about a minute after your last HustleBot match, and exits when the game closes.
+  engine that starts in under a second, runs outside the game loop (reserving cores for the game, with extra thinking
+  threads at low priority in Full mode and the whole engine at low priority on 1 thread in Light mode) so the game stays
+  at full frame rate, sleeps automatically about a minute after your last HustleBot match, and exits when the game
+  closes.
 - **Strictly singleplayer & local-only:** HustleBot refuses to run in online matches, Steam lobbies, direct connect,
   spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are never touched.
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
@@ -45,7 +48,7 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 | What you see | What to do |
 |---|---|
 | No **Singleplayer (HustleBot)** in the main menu | Make sure mods are enabled in the game's mod settings and restart the game. |
-| Engine blocked by security software | Allow `hustlebot-engine.exe` in `%APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\engine\` in your antivirus and restart the game. |
+| Engine blocked by security software | Open **Windows Security → Virus & threat protection → Protection history → Allow on device** (or exclude `%APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\`), then reopen HustleBot's panel. |
 | Refused: another gameplay mod / custom character | HustleBot only plays the five base characters without gameplay-altering mods active. |
 | Refused: online session / Steam lobby | Leave the lobby or online session; HustleBot is strictly offline singleplayer only. |
 
