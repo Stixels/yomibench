@@ -104,6 +104,9 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func version_supported(ver):" in wsbot
     assert "static func _base_game_version(ver):" in wsbot
     assert "static func _split_folders(raw):" in wsbot
+    assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
+    assert "static func _mod_folders(ml, m):" in wsbot
+    assert 'ml._readMetadata(mod_folder + "/_metadata")' in wsbot
     for guard_field in (
         "relay_spectating",
         "relay_spectate_pending",
@@ -119,12 +122,19 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         assert f'"{guard_field}"' in wsbot, f"WsBot.gd must guard {guard_field}"
     for screen_path in (
         "UILayer/FileManagerInterace",
+        "UILayer/Window",
+        "UILayer/ModLoaderCredits",
         "UILayer/ModOptionsWindow",
         "UILayer/OnlineWarningScreen",
         "UILayer/ModIOLayer",
         "UILayer/ModIOAuthLayer",
     ):
         assert f'"{screen_path}"' in botplay, f"BotPlay._other_screen_open must check {screen_path}"
+    assert "or starting or _other_screen_open(main):" in botplay
+    host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    assert 'const GAME_VERSION = "1.11.0"' in host
+    assert 'r.get("game_version", "")' in host
+    assert "FAIL_GAME_VERSION" in host
     assert "static func has_other_active_mods():" in wsbot
     assert "static func state_mod_name(st):" in wsbot
     assert "func _scan_modded_states():" in wsbot

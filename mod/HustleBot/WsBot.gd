@@ -30,6 +30,8 @@ const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
 const VANILLA_SCRIPT_PREFIX = "res://characters/"
+const VANILLA_GAMEPLAY_PREFIXES = ["characters/", "mechanics/", "obj/", "projectile/", "lib/"]
+const VANILLA_GAMEPLAY_FILES = ["game.gd", "objectstate.gd", "global.gd"]
 const MAX_ERRORS = 20
 
 # Match state
@@ -240,6 +242,76 @@ static func _split_folders(raw):
 	return out
 
 
+static func _zip_entries(ml, zip_path):
+	if ml == null or zip_path == "":
+		return null
+	var cache = ml.get("_manifest_cache")
+	if typeof(cache) != TYPE_DICTIONARY or not cache.has(zip_path):
+		return null
+	var rec = cache[zip_path]
+	if typeof(rec) != TYPE_DICTIONARY or typeof(rec.get("entries")) != TYPE_ARRAY:
+		return null
+	return rec["entries"]
+
+
+static func _zip_replaces_vanilla(ml, meta):
+	var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
+	if entries == null:
+		return (not bool(meta.get("client_side", false))) or bool(meta.get("overwrites", false))
+	for raw in entries:
+		var p = str(raw).replace("\\", "/").to_lower()
+		while p.begins_with("/"):
+			p = p.substr(1)
+		if p.begins_with("res://"):
+			p = p.substr(6)
+		if p in VANILLA_GAMEPLAY_FILES:
+			return true
+		for pref in VANILLA_GAMEPLAY_PREFIXES:
+			if p.begins_with(pref):
+				return true
+	return false
+
+
+static func _mod_folders(ml, m):
+	var folders = []
+	for x in m:
+		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
+			var f = "res://" + x.resource_path.substr(6).split("/")[0]
+			if not (f in folders):
+				folders.append(f)
+	if not folders.empty():
+		return folders
+	var meta = m[m.size() - 1] if m.size() > 0 else null
+	if typeof(meta) == TYPE_DICTIONARY and ml != null:
+		var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
+		if entries != null and ml.has_method("_readMetadata"):
+			var want_name = str(meta.get("name", ""))
+			var want_id = str(meta.get("id", ""))
+			var seen = {}
+			for raw in entries:
+				var seg = str(raw).replace("\\", "/").split("/")[0]
+				if seg == "" or seen.has(seg):
+					continue
+				seen[seg] = true
+				var cand = "res://" + seg
+				var md = ml._readMetadata(cand + "/_metadata")
+				if typeof(md) == TYPE_DICTIONARY:
+					if str(md.get("name", "")) == want_name and (want_id == "" or str(md.get("id", "")) == want_id):
+						folders.append(cand)
+			if not folders.empty():
+				return folders
+	var root = Engine.get_main_loop().root
+	var net = root.get_node_or_null("Network")
+	var h2f = net.get("hash_to_folder") if net != null else null
+	for x in m:
+		if typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
+			var split = _split_folders(h2f[x])
+			# Only fall back to hash_to_folder when the ZIP holds a single folder (avoids conflating multi-mod ZIP siblings).
+			if split.size() == 1 and not (split[0] in folders):
+				folders.append(split[0])
+	return folders
+
+
 # Character mods (registered in ModLoader.charFolders) may stay installed; modded fighters are still
 # refused for the match itself (BASE_ONLY), and any non-client-side gameplay mod disables HustleBot.
 static func is_character_mod(m):
@@ -249,16 +321,7 @@ static func is_character_mod(m):
 	var ml = root.get_node_or_null("ModLoader")
 	if ml == null or typeof(ml.get("charFolders")) != TYPE_ARRAY or ml.charFolders.empty():
 		return false
-	var net = root.get_node_or_null("Network")
-	var h2f = net.get("hash_to_folder") if net != null else null
-	var folders = []
-	for x in m:
-		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
-			folders.append("res://" + x.resource_path.substr(6).split("/")[0])
-		elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
-			for f in _split_folders(h2f[x]):
-				folders.append(f)
-	for f in folders:
+	for f in _mod_folders(ml, m):
 		if f in ml.charFolders:
 			return true
 	return false
@@ -277,11 +340,11 @@ static func env_unsupported_reason():
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
 				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
-	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; refuse if one overwrites vanilla files.
+	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; inspect archive entries for vanilla gameplay collisions.
 	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
 		for m in ml.inactive_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
-			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and bool(meta.get("overwrites", false)):
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and _zip_replaces_vanilla(ml, meta):
 				return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
 	return ""
 
@@ -321,23 +384,16 @@ static func state_mod_name(st):
 		return ""
 	var root = Engine.get_main_loop().root
 	var ml = root.get_node_or_null("ModLoader")
-	var net = root.get_node_or_null("Network")
-	var h2f = net.get("hash_to_folder") if net != null else null
+	if ml != null and ml.has_method("_readMetadata"):
+		var direct = ml._readMetadata(mod_folder + "/_metadata")
+		if typeof(direct) == TYPE_DICTIONARY:
+			return str(direct.get("friendly_name", direct.get("name", mod_folder.substr(6))))
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			if typeof(m) != TYPE_ARRAY or m.empty():
 				continue
 			var meta = m[m.size() - 1]
-			var matched = false
-			for x in m:
-				if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
-					if "res://" + x.resource_path.substr(6).split("/")[0] == mod_folder:
-						matched = true
-						break
-				elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x) and mod_folder in _split_folders(h2f[x]):
-					matched = true
-					break
-			if matched and typeof(meta) == TYPE_DICTIONARY:
+			if mod_folder in _mod_folders(ml, m) and typeof(meta) == TYPE_DICTIONARY:
 				return str(meta.get("friendly_name", meta.get("name", mod_folder.substr(6))))
 	return mod_folder.substr(6)
 
