@@ -104,7 +104,9 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func version_supported(ver):" in wsbot
     assert "static func _base_game_version(ver):" in wsbot
     assert "static func _split_folders(raw):" in wsbot
+    assert "static func _zip_path_replaces_vanilla(ml, zip_path):" in wsbot
     assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
+    assert '"_modZipFiles"' in wsbot
     assert "const VANILLA_ROOT_DIRS =" in wsbot
     assert "const VANILLA_ROOT_EXTS =" in wsbot
     assert '".remap"' in wsbot and '".import"' in wsbot

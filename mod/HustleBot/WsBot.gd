@@ -33,7 +33,7 @@ const VANILLA_SCRIPT_PREFIX = "res://characters/"
 const VANILLA_ROOT_DIRS = [
 	"addons", "android", "assets", "bin", "bordermanager", "characters", "clumsy", "cl_port",
 	"filemanager", "framework", "fx", "lib", "mechanics", "modloader", "networking", "obj",
-	"projectile", "sound", "soupmodoptions", "supporter", "ui",
+	"projectile", "sound", "supporter", "ui",
 ]
 const VANILLA_ROOT_EXTS = [".gd", ".gdc", ".tscn", ".scn", ".tres", ".res", ".remap", ".import", ".cfg", ".dll", ".so", ".dylib", ".godot"]
 const IMPORT_MEDIA_EXTS = [".stex", ".md5", ".mp3str", ".oggstr", ".sample", ".fontdata", ".ctex", ".s3tc"]
@@ -259,8 +259,8 @@ static func _zip_entries(ml, zip_path):
 	return rec["entries"]
 
 
-static func _zip_replaces_vanilla(ml, meta):
-	var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
+static func _zip_path_replaces_vanilla(ml, zip_path):
+	var entries = _zip_entries(ml, str(zip_path))
 	# Fail closed when mounted archive entries are unavailable.
 	if entries == null:
 		return true
@@ -289,6 +289,10 @@ static func _zip_replaces_vanilla(ml, meta):
 			if not ok_media:
 				return true
 	return false
+
+
+static func _zip_replaces_vanilla(ml, meta):
+	return _zip_path_replaces_vanilla(ml, str(meta.get("zip_path", "")))
 
 
 static func _mod_folders(ml, m):
@@ -353,16 +357,28 @@ static func env_unsupported_reason():
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
 	var ml = root.get_node_or_null("ModLoader")
-	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; inspect archive entries for vanilla collisions.
+	# Every mounted ZIP (active, disabled, or duplicate-skipped) is loaded with replace_files=true in 1.11.
+	var checked_zips = {}
 	var inactive_folders = {}
 	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
 		for m in ml.inactive_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot":
+				var zp = str(meta.get("zip_path", ""))
+				if zp != "":
+					checked_zips[zp] = true
 				if _zip_replaces_vanilla(ml, meta):
 					return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
 				for f in _mod_folders(ml, m):
 					inactive_folders[f] = true
+	if ml != null and typeof(ml.get("_modZipFiles")) == TYPE_ARRAY:
+		for zp in ml._modZipFiles:
+			var s = str(zp)
+			if s == "" or checked_zips.has(s):
+				continue
+			checked_zips[s] = true
+			if _zip_path_replaces_vanilla(ml, s):
+				return "a mounted mod archive overwrites game files (%s)" % s.get_file()
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
