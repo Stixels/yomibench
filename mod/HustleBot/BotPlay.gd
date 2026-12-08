@@ -229,7 +229,7 @@ func _maybe_begin_match(main, g):
 	bot.engine = engine_host
 	bot.engine_style = style
 	bot.engine_use_think_time = (mode != "light")
-	bot.engine_cpu_mode = "light"
+	bot.engine_cpu_mode = ("full" if mode != "light" else "light")
 	bot.engine_show_estimate = show_est
 	bot.engine_cap_s = ENGINE_CAP_S
 	match_over_seen = false
@@ -296,21 +296,25 @@ func _refused(main, why):
 
 func _menu_frame(main):
 	if panel.visible and opts.has("engine"):
+		var env_why = WSBOT_SCRIPT.env_unsupported_reason()
 		var et = ""
-		var can_play = engine_host.can_start()
-		match engine_host.state:
-			ENGINE_HOST_SCRIPT.STATE_READY:
-				et = "Engine ready"
-			ENGINE_HOST_SCRIPT.STATE_FAILED:
-				if can_play:
-					et = "Restarting HustleBot's engine..."
-					engine_host.ensure_started()
-				else:
-					et = "Engine unavailable: " + engine_host.panel_reason()
-			ENGINE_HOST_SCRIPT.STATE_OFF:
-				et = "Engine: starts with the match"
-			_:
-				et = engine_host.status_text()
+		var can_play = env_why == "" and engine_host.can_start()
+		if env_why != "":
+			et = "HustleBot is off: " + env_why
+		else:
+			match engine_host.state:
+				ENGINE_HOST_SCRIPT.STATE_READY:
+					et = "Engine ready"
+				ENGINE_HOST_SCRIPT.STATE_FAILED:
+					if engine_host.can_start():
+						et = "Restarting HustleBot's engine..."
+						engine_host.ensure_started()
+					else:
+						et = "Engine unavailable: " + engine_host.panel_reason()
+				ENGINE_HOST_SCRIPT.STATE_OFF:
+					et = "Engine: starts with the match"
+				_:
+					et = engine_host.status_text()
 		if opts.engine.text != et:
 			opts.engine.text = et
 		opts.start.disabled = not can_play
@@ -408,8 +412,9 @@ func _open_panel(main):
 	_fill_panel()
 	panel.show()
 	opts.start.grab_focus()
-	engine_host.retry_if_blocked()
-	engine_host.ensure_started()
+	if WSBOT_SCRIPT.env_unsupported_reason() == "":
+		engine_host.retry_if_blocked()
+		engine_host.ensure_started()
 
 
 func _close_panel(main = null):
@@ -469,7 +474,7 @@ func _make_ui():
 	opts["p1"] = _row(box, "You:", CHARS + [RANDOM], "Your fighter (or Random).")
 	opts["p2"] = _row(box, "HustleBot:", CHARS + [RANDOM], "HustleBot's fighter (or Random).")
 	opts["mode"] = _row(box, "Bot mode:", MODE_NAMES,
-		"Full: keeps searching deeper\nwhile you decide (~1 CPU core).\nLight: stops after ~0.4 s and\nidles (lower CPU / battery).")
+		"Full: keeps searching deeper\nwhile you decide (up to 4 threads).\nLight: stops after ~0.4 s and\nidles (1 thread, low CPU/battery).")
 	opts["style"] = _row(box, "Bot style:", STYLE_NAMES,
 		"Unpredictable: mixes its moves.\nStrongest move: picks its top\nmove (Burst stays mixed).")
 	opts["show_estimate"] = CheckBox.new()
@@ -585,6 +590,11 @@ func _on_start_pressed():
 	prefs.show_estimate = opts.show_estimate.pressed
 	_save_cfg()
 	var main = get_tree().current_scene
+	var env_why = WSBOT_SCRIPT.env_unsupported_reason()
+	if env_why != "":
+		if is_instance_valid(main) and main.has_method("_on_match_ready"):
+			_refused(main, env_why)
+		return
 	if not engine_host.can_start():
 		return
 	var why = online_reason(null, false)
@@ -602,6 +612,11 @@ func _on_start_pressed():
 # and HustleBot's P2 style before emitting match_ready.
 func _start(main):
 	if starting or online_reason(null, false) != "":
+		return
+	var env_why = WSBOT_SCRIPT.env_unsupported_reason()
+	if env_why != "":
+		if is_instance_valid(main) and main.has_method("_on_match_ready"):
+			_refused(main, env_why)
 		return
 	if not engine_host.can_start():
 		if is_instance_valid(main) and main.has_method("_on_match_ready"):
@@ -814,14 +829,16 @@ func _notice(main, text):
 	notice.anchor_right = 0.5
 	notice.anchor_top = 1.0
 	notice.anchor_bottom = 1.0
-	notice.margin_top = -94
-	notice.margin_bottom = -80
-	notice.margin_left = -150
-	notice.margin_right = 150
+	notice.margin_top = -108
+	notice.margin_bottom = -68
+	notice.margin_left = -220
+	notice.margin_right = 220
+	notice.autowrap = true
 	notice.align = Label.ALIGN_CENTER
+	notice.valign = Label.VALIGN_BOTTOM
 	notice.text = text
 	notice.visible = true
-	notice_until = OS.get_ticks_msec() + 4000
+	notice_until = OS.get_ticks_msec() + 8000
 
 
 func _make_label(main, name):

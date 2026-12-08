@@ -8,8 +8,8 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   aura, and electric hitsparks; no DLC required). Your fighter's look is not changed.
 - Panel options (saved in user://hustlebot.cfg):
   - Bot mode: Full (default; keeps searching deeper while you decide, up to its ranked-clock budget, and stops when you
-    lock in — deeper lookahead, ~1 CPU core while you choose) or Light (stops right after its ~0.4 s base search and
-    idles at ~0% CPU while you decide — much lower CPU/battery use).
+    lock in — deeper lookahead, up to 4 low-priority threads while leaving cores free for the game) or Light (stops
+    right after its ~0.4 s base search and idles at ~0% CPU on 1 thread — much lower CPU/battery use).
   - Bot style: Unpredictable (default; mixes its moves so it can't be read) or Strongest move (plays its top move,
     while keeping Burst mixed).
   - Show bot's win estimate (off by default): shows HustleBot's estimated win chance from the previous turn (est. NN%)
@@ -38,9 +38,10 @@ responding or hits an error, HustleBot hands its seat back to you. No script of 
 
 Its engine (Windows and Linux / Steam Deck): HustleBot thinks with a compiled engine bundled in the Workshop package
 (engine/, see NOTICE-engine.txt). It starts in the background when you open HustleBot's panel, in about 0.2 s, with no
-setup wait (the first time, it is copied to the game's user folder in a moment). It always runs politely at low priority
-so your game and other apps come first, uses about one CPU core while it thinks (or idles near 0% in Light mode) and
-typically 50-100 MB of memory (briefly up to about 300 MB on its deepest thinking), talks only to the game on this PC
+setup wait (the first time, it is copied to the game's user folder in a moment). Its background thinking workers run at low priority
+so your game and other apps come first (Full mode uses up to 4 threads while you decide, leaving cores free for the
+game; Light mode stays on 1 thread at low priority and idles near 0% CPU), typically using 50-100 MB of memory
+(briefly up to about 300 MB on its deepest thinking), talks only to the game on this PC
 (127.0.0.1, never the network), goes to sleep about a minute after the last HustleBot match (it starts again by itself
 when you play), and exits when the game exits. The game itself stays smooth while HustleBot thinks.
 Windows Security note: if antivirus blocks hustlebot-engine.exe, open Windows Security -> Virus & threat protection ->
