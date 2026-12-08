@@ -599,17 +599,132 @@ def ci_text(bot, ci, base_bot) -> str:
 
 def arena_matchups(rows: list[dict], bot: str) -> dict[str, tuple[float, int]]:
     """A bot's record by character matchup in the Arena's rows, its own character first: {"X vs Y": (score, games)}."""
-    acc: dict[str, list[float]] = {}
+    return arena_matchups_by_opp(rows, bot)[0]
+
+
+def arena_matchups_by_opp(rows: list[dict], bot: str) -> tuple[dict[str, tuple[float, int]], dict[str, dict[str, tuple[float, int]]]]:
+    """Return `(all_matchups, by_opponent)` for `bot` in Arena `rows`, `bot`'s character first."""
+    acc_all: dict[str, list[float]] = {}
+    acc_opp: dict[str, dict[str, list[float]]] = {}
     for r in rows:
         if bot not in (r["a"], r["b"]):
             continue
+        opp = r["b"] if r["a"] == bot else r["a"]
+        bo = acc_opp.setdefault(opp, {})
         for k, m in (r.get("matchups") or {}).items():
             x, _, y = k.partition(" vs ")
             key, s = (k, m["score"]) if r["a"] == bot else (f"{y} vs {x}", 1 - m["score"])
-            a = acc.setdefault(key, [0.0, 0])
-            a[0] += s * m["games"]
-            a[1] += m["games"]
-    return {k: (w / n, n) for k, (w, n) in sorted(acc.items()) if n}
+            g = int(m.get("games") or 0)
+            if g <= 0:
+                continue
+            for target in (acc_all, bo):
+                a = target.setdefault(key, [0.0, 0])
+                a[0] += s * g
+                a[1] += g
+    all_map = {k: (w / n, int(n)) for k, (w, n) in sorted(acc_all.items()) if n}
+    opp_maps = {
+        o: {k: (w / n, int(n)) for k, (w, n) in sorted(d.items()) if n}
+        for o, d in sorted(acc_opp.items(), key=lambda kv: (-sum(v[1] for v in kv[1].values()), kv[0]))
+        if any(v[1] for v in d.values())
+    }
+    return all_map, opp_maps
+
+
+def arena_heatmap(mus: dict[str, tuple[float, int]], me: str, opp_label: str, name: str) -> str:
+    """5x5 color-coded heatmap + right-hand Overall column for a bot's Arena character matchups."""
+    if not mus:
+        return ""
+    firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
+    seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
+    if not firsts or not seconds:
+        return ""
+    thin_below = 8
+    any_thin = False
+    head = "".join(f'<th scope="col">{esc(c)}</th>' for c in seconds) + '<th scope="col">Overall</th>'
+    body = []
+    all25 = []
+    for a in firsts:
+        cells = []
+        row_w, row_n = 0.0, 0
+        for b in seconds:
+            m = mus.get(f"{a} vs {b}")
+            if not m:
+                cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                continue
+            s, n = float(m[0]), int(m[1])
+            row_w += s * n
+            row_n += n
+            all25.append(s)
+            is_thin = n < thin_below
+            any_thin = any_thin or is_thin
+            k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))
+            tip = f"{me} scored {pct(s)}\n{me} as {a} vs {opp_label} as {b}\n{n} games"
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
+            cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                         f'<b>{round(100 * s)}</b><small>{n}</small></td>')
+        if row_n:
+            rs = row_w / row_n
+            rk = min(100, round(100 * abs(rs - 0.5) / 0.3))
+            rtip = f"{me} as {a} overall {100 * rs:.1f}% vs {opp_label}\n{row_n} games"
+            rcls = f'hmc {"pos" if rs >= 0.5 else "neg"}{" strong" if rk >= 55 else ""}'
+            cells.append(f'<td class="{rcls}" style="--k:{rk}%" tabindex="0" data-tip="{esc(rtip)}">'
+                         f'<b>{100 * rs:.1f}</b><small>{row_n}</small></td>')
+        else:
+            cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+        body.append(f'<tr><th scope="row">{esc(a)}</th>{"".join(cells)}</tr>')
+    corner = f'<span class="axes">{esc(me)} ↓ · {esc(opp_label)} →</span>'
+    thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
+    u25_key = (f'<span class="u25key">Uniform-25: <b>{pct(sum(all25) / 25)}</b></span>'
+               if len(all25) == 25 else "")
+    legend = (f'<div class="hmlegend"><span>{esc(opp_label)} better</span><i class="ramp" aria-hidden="true"></i>'
+              f'<span>{esc(me)} better</span>{thin_key}{u25_key}</div>')
+    return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
+            f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
+
+
+def arena_h2h_matrix(era_board: list[str], era_res: list[tuple[str, str, float, int]]) -> str:
+    """Compact N x N color-coded head-to-head matrix for rated Arena bots on the Arena home page."""
+    if len(era_board) < 2 or not era_res:
+        return ""
+    acc: dict[tuple[str, str], list[float]] = {}
+    for a, b, s, n in era_res:
+        if n <= 0:
+            continue
+        t1 = acc.setdefault((a, b), [0.0, 0])
+        t1[0] += s * n
+        t1[1] += n
+        t2 = acc.setdefault((b, a), [0.0, 0])
+        t2[0] += (1 - s) * n
+        t2[1] += n
+    bots = [b for b in era_board if any(acc.get((b, o), [0, 0])[1] > 0 for o in era_board if o != b)]
+    if len(bots) < 2:
+        return ""
+    head = "".join(f'<th scope="col">{esc(short(b))}</th>' for b in bots)
+    body = []
+    for a in bots:
+        cells = []
+        for b in bots:
+            if a == b:
+                cells.append('<td class="hmc none" aria-label="same bot">—</td>')
+                continue
+            w, n = acc.get((a, b), [0.0, 0])
+            if not n:
+                cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                continue
+            s = w / n
+            k = min(100, round(100 * abs(s - 0.5) / 0.3))
+            tip = f"{short(a)} scored {pct(s)} vs {short(b)}\n{int(n):,} Arena games"
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" strong" if k >= 55 else ""}'
+            cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                         f'<b>{round(100 * s)}</b><small>{int(n)}</small></td>')
+        body.append(f'<tr><th scope="row">{esc(short(a))}</th>{"".join(cells)}</tr>')
+    legend = ('<div class="hmlegend"><span>Column better</span><i class="ramp" aria-hidden="true"></i>'
+              '<span>Row better</span></div>')
+    return (f'<section class="h2h"><div class="sechead"><div><p class="eyebrow">Head-to-head</p>'
+            f'<h2>Arena matchup matrix</h2></div><span class="small">Row bot\'s score against column bot across '
+            f'rated Arena games</span></div><div class="hm-wrap"><table class="hm" aria-label="Arena head-to-head '
+            f'matrix"><thead><tr><th><span class="axes">Row ↓ · Opp →</span></th>{head}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>{legend}</div></section>')
 
 
 CHARACTERS = ("Cowboy", "Ninja", "Wizard", "Mutant", "Robot")
@@ -2182,32 +2297,45 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
            f'games, the quickest knockouts, the narrowest promotions.</span></a>')
         + f'<a class="card" href="{L("/hustlebot/")}">{ICONS["chart"]}<b>HustleBot\'s journey</b><span>Every generation, '
         f'its rating and the test that promoted it.</span></a></section>')
+    arena_h2h = arena_h2h_matrix(ranked, era_res)
     body = (f'<header class="pagehead arenahead"><div class="headrow"><div class="headtext"><p class="eyebrow">Your Only '
             f'Move Is HUSTLE · bot arena</p><h1>The Arena</h1><p class="lead">{intro}</p></div>'
             f'<div class="btns">{head_btns}</div></div></header>'
-            f'{hero}{arena_ladder}{arena_replays_sec}{latest}{cta_cards}')
+            f'{hero}{arena_ladder}{arena_h2h}{arena_replays_sec}{latest}{cta_cards}')
     routes["/"] = ("Arena", "arena", body)
 
     # a page per bot: for a house generation, its showcase too ---------------------------------------------------
     gens_sorted = [r["generation"] for r in rels]
     bot_pages = set(board) | set(era_players)
     for b in board + [b for b in era_players if b not in point]:
-        opp = {}
+        opp: dict[tuple[str, bool], list[float]] = {}
         for i, j, s, n in (res if b in point else era_res):
             if b in (i, j):
                 o, sc = (j, s) if i == b else (i, 1 - s)
-                t = opp.setdefault(o, [0.0, 0])
+                t = opp.setdefault((o, b not in point), [0.0, 0])
                 t[0] += sc * n
                 t[1] += n
-        opp_rows = "".join(f'<tr><th scope="row">{bot_link(o)}</th><td class="num">{pct(w / n)}</td>'
-                           f'<td class="metercol">{meter(w / n)}</td><td class="num">{n}</td></tr>'
-                           for o, (w, n) in sorted(opp.items(), key=lambda kv: -point.get(kv[0], 0)))
+        if b in point:
+            for i, j, s, n in era_res:
+                if b in (i, j):
+                    o, sc = (j, s) if i == b else (i, 1 - s)
+                    t = opp.setdefault((o, True), [0.0, 0])
+                    t[0] += sc * n
+                    t[1] += n
+        opp_rows = "".join(
+            f'<tr><th scope="row">{bot_link(o)}'
+            + (' <span class="era">Arena</span>' if (is_ar and b in point) else "")
+            + f'</th><td class="num">{pct(w / n)}</td>'
+            f'<td class="metercol">{meter(w / n)}</td><td class="num">{int(n)}</td></tr>'
+            for (o, is_ar), (w, n) in sorted(opp.items(), key=lambda kv: (kv[0][1], -point.get(kv[0][0], apt.get(kv[0][0], 0))))
+        )
         r = by_gen.get(b)
         own = [v for v in all_vids if v["bots"][0] == b and (not r or not v.get("arena"))]
         feat = [v for v in own if v.get("group") == "featured"]
         cast = [v for v in own if v.get("group") == "cast"]
         rest = [v for v in own if v.get("group") not in ("featured", "cast")]
-        seen = [v for v in all_vids if v["bots"][1] == b or (r and v.get("arena") and v["bots"][0] == b)]
+        arena_vids_for_b = [v for v in all_vids if v.get("arena") and b in v["bots"] and (r or v["bots"][1] == b)]
+        seen = [v for v in all_vids if not v.get("arena") and v["bots"][1] == b]
         entry = next((e for e in entered if e["name"] == b), None)
         facts = []
         if r:
@@ -2217,7 +2345,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             facts = [f'by {entry.get("owner", "")}', f'entered {day(entry.get("entered_utc"))}']
         elif is_house(b):
             facts = ["An early generation without a release of its own, rated from its results against later ones"]
-        arena_mu = arena_matchups(rows, b)
+        arena_mu, arena_mu_by_opp = arena_matchups_by_opp(rows, b)
         mine = [(c, char_rt[c][b]) for c in CHARACTERS if b in char_rt[c] and char_rt[c][b][3] >= CHAR_TILE_GAMES]
         by_char = ("".join(tile(f"{th:.0f}", f"as {c}", f"{lo:.0f} to {hi:.0f} · {n} games"
                                 + (" · provisional" if prov else "")) for c, (th, lo, hi, n, prov) in mine))
@@ -2265,6 +2393,33 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         hm = heatmap(r, f"{short(b)} against g{hm_opp} by character pairing") \
             if r and hm_opp is not None and not aivat_html else ""
         crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
+        arena_mu_sec = ""
+        if arena_mu:
+            slug_b = re.sub(r"[^a-z0-9]+", "-", b.lower()).strip("-") or "bot"
+            panes = [("all", "All opponents", arena_mu, "Opponents")]
+            if len(arena_mu_by_opp) > 1:
+                for o_name, o_mus in arena_mu_by_opp.items():
+                    panes.append((re.sub(r"[^a-z0-9]+", "-", o_name.lower()).strip("-") or "opp",
+                                  short(o_name), o_mus, short(o_name)))
+            switcher = ""
+            if len(panes) > 1:
+                radios = []
+                for idx_p, (pkey, plabel, _pmus, _popp) in enumerate(panes):
+                    rid = f"am-{slug_b}-{pkey}"
+                    chk = " checked" if idx_p == 0 else ""
+                    radios.append(f'<input type="radio" name="am-{slug_b}" id="{rid}" data-am-target="{rid}"{chk}>'
+                                  f'<label for="{rid}">{esc(plabel)}</label>')
+                switcher = f'<div class="seg" role="radiogroup" aria-label="Arena opponent">{"".join(radios)}</div>'
+            pane_html = []
+            for idx_p, (pkey, plabel, pmus, popp) in enumerate(panes):
+                rid = f"am-{slug_b}-{pkey}"
+                hid = " hidden" if idx_p > 0 else ""
+                hm_a = arena_heatmap(pmus, short(b), popp, f"{short(b)} vs {plabel} in the Arena")
+                pane_html.append(f'<div data-am-pane="{rid}"{hid}>{hm_a}</div>')
+            arena_mu_sec = (f'<section class="am-sec"><div class="sechead"><h2>Record by matchup in the Arena</h2>'
+                            f'{switcher}</div><p class="small">{esc(short(b))}\'s character down the side, opponent\'s '
+                            f'across the top; each pairing is played from both seats. Hover a cell for its score and '
+                            f'game count.</p>{"".join(pane_html)}</section>')
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
                 f'{"The house bot" if is_house(b) else "Arena entry"}</p><h1>{esc(label(b))}</h1>'
@@ -2279,6 +2434,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
+                + (f'<section><div class="sechead"><h2>Arena matches</h2>'
+                   f'<span class="small">Featured Arena replays involving {esc(short(b))}</span></div>'
+                   f'{replay_grid(arena_vids_for_b, linked_bots=bot_pages)}</section>' if arena_vids_for_b else "")
                 + aivat_html
                 + (f'<section><div class="sechead"><h2>'
                    + ("Record by character matchup (AIVAT)" if aivat_grid
@@ -2289,10 +2447,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 + f'<section><h2>Results by opponent</h2><div class="tablewrap"><table><thead><tr><th>Opponent</th>'
                 f'<th class="num">Score</th><th class="metercol"><span class="sr">Score bar</span></th>'
                 f'<th class="num">Games</th></tr></thead><tbody>{opp_rows}</tbody></table></div></section>'
-                + (f'<section><h2>Record by matchup in the Arena</h2><p class="small">Its character first, from its '
-                   f'own games in the Arena; each pairing is played from both seats.</p><div class="mus">'
-                   + "".join(f'<div class="mu"><span>{esc(k)}</span>{meter(s)}<b>{pct(s)}</b><span class="dim">{n}'
-                             f'</span></div>' for k, (s, n) in arena_mu.items()) + '</div></section>' if arena_mu else "")
+                + arena_mu_sec
                 + (f'<details class="panel"><summary>As the opponent · {len(seen)} games</summary>'
                    f'{replay_grid(seen, linked_bots=bot_pages)}</details>' if seen else ""))
         routes[bot_route(b)] = (label(b), "hustlebot" if is_house(b) else "arena", body)
@@ -2733,7 +2888,16 @@ SCRIPT = r"""<script>
     var o = f.querySelector(".count"); if (o) o.textContent = n + (n === 1 ? " replay" : " replays");
     var none = document.querySelector(".nores"); if (none) none.hidden = n > 0;
   }
-  document.addEventListener("change", function (e) { if (e.target.closest("form.filters")) filter(); });
+  document.addEventListener("change", function (e) {
+    if (e.target.closest("form.filters")) filter();
+    var am = e.target.closest("input[data-am-target]");
+    if (am) {
+      var sec = am.closest(".am-sec");
+      if (sec) sec.querySelectorAll("[data-am-pane]").forEach(function (p) {
+        p.hidden = p.getAttribute("data-am-pane") !== am.getAttribute("data-am-target");
+      });
+    }
+  });
   document.addEventListener("submit", function (e) { if (e.target.closest("form.filters")) e.preventDefault(); });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", window.yomiInit);
   else window.yomiInit();
