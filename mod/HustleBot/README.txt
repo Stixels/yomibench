@@ -26,13 +26,15 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
 
-Singleplayer only. It refuses to run in online matches, lobbies, direct connect, spectating and replays, and it
-stops without another move if one of those starts. It plays the five base characters, on game version 1.10.0-steam.
+Singleplayer only. It refuses to run in online matches, lobbies, crossplay/LAN rooms, direct connect, spectating and
+replays, and it stops without another move if one of those starts. It plays the five base characters, on game version
+1.11.0.
 Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
 stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
 ("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
-(a mod that may change the base characters). Your move: HustleBot only learns THAT you locked in; your move itself is
-used only after the turn plays out, never for its own choice.
+(or a disabled mod overwrites game files). Avoid keeping both a local mods/HustleBot.zip and the Workshop copy
+installed at the same time. Your move: HustleBot only learns THAT you locked in; your move itself is used only after
+the turn plays out, never for its own choice.
 
 It plays only through the game's own action panel, with the same moves a person could pick. If the engine stops
 responding or hits an error, HustleBot hands its seat back to you. No script of the game is replaced or extended.

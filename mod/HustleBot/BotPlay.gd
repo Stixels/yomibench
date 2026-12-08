@@ -384,10 +384,18 @@ func _menu_frame(main):
 func _other_screen_open(main):
 	for n in ["%CharacterSelect", "UILayer/OptionsContainer", "UILayer/Lobby", "UILayer/SteamLobbyList",
 			"UILayer/SteamLobby", "UILayer/DirectConnectLobby", "UILayer/Credits", "UILayer/ReplayWindow",
-			"UILayer/CustomizationScreen"]:
+			"UILayer/CustomizationScreen", "UILayer/FileManagerInterace", "UILayer/ModOptionsWindow",
+			"UILayer/OnlineWarningScreen"]:
 		var node = main.get_node_or_null(n)
-		if node != null and node.is_visible_in_tree():
+		if node != null and node is CanvasItem and node.is_visible_in_tree():
 			return true
+	# ModIOLayer and ModIOAuthLayer are CanvasLayers (no is_visible_in_tree); check their active child UIs.
+	for layer_path in ["UILayer/ModIOLayer", "UILayer/ModIOAuthLayer"]:
+		var layer = main.get_node_or_null(layer_path)
+		if layer != null:
+			for c in layer.get_children():
+				if c is CanvasItem and c.is_visible_in_tree():
+					return true
 	return false
 
 

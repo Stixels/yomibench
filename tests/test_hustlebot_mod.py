@@ -36,6 +36,7 @@ def test_metadata_is_client_side_and_release_clean():
     assert meta["name"] == "HustleBot"
     assert meta["client_side"] is True
     assert meta["overwrites"] is False
+    assert meta["version"] == "0.4.0"
     assert "test" not in meta["version"].lower()
     assert "TEST BUILD" not in meta["description"]
 
@@ -99,6 +100,31 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     # In a match the notice sits above the game's 156 px BottomBar (action panels), not over it.
     assert 'var bottom = -160 if is_instance_valid(main.get("game")) else -68' in botplay
     assert "static func env_unsupported_reason():" in wsbot
+    assert 'const GAME_VERSION = "1.11.0"' in wsbot
+    assert "static func version_supported(ver):" in wsbot
+    assert "static func _base_game_version(ver):" in wsbot
+    assert "static func _split_folders(raw):" in wsbot
+    for guard_field in (
+        "relay_spectating",
+        "relay_spectate_pending",
+        "relay_room_code",
+        "lan_room_active",
+        "multiplayer_client",
+        "pending_start",
+        "match_live",
+        "relay_replay_challenge_pending",
+        "replay_challenge",
+        "inactive_mods",
+    ):
+        assert f'"{guard_field}"' in wsbot, f"WsBot.gd must guard {guard_field}"
+    for screen_path in (
+        "UILayer/FileManagerInterace",
+        "UILayer/ModOptionsWindow",
+        "UILayer/OnlineWarningScreen",
+        "UILayer/ModIOLayer",
+        "UILayer/ModIOAuthLayer",
+    ):
+        assert f'"{screen_path}"' in botplay, f"BotPlay._other_screen_open must check {screen_path}"
     assert "static func has_other_active_mods():" in wsbot
     assert "static func state_mod_name(st):" in wsbot
     assert "func _scan_modded_states():" in wsbot

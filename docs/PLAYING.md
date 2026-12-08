@@ -1,7 +1,7 @@
 # Play against HustleBot
 
 Play an offline singleplayer match against **HustleBot** inside your own Steam copy of *Your Only Move Is HUSTLE*
-(version 1.10.0) on **Windows** or **Linux / Steam Deck**.
+(version 1.11.0) on **Windows** or **Linux / Steam Deck**.
 
 > **Coming to Steam Workshop.** The mod's MIT-licensed GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/);
 > the complete packaged mod (with its bundled offline engine) will be published on the Steam Workshop.
@@ -33,12 +33,14 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
   threads at low priority in Full mode and the whole engine at low priority on 1 thread in Light mode) so the game stays
   at full frame rate, sleeps automatically about a minute after your last HustleBot match, and exits when the game
   closes.
-- **Strictly singleplayer & local-only:** HustleBot refuses to run in online matches, Steam lobbies, direct connect,
-  spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are never touched.
+- **Strictly singleplayer & local-only:** HustleBot refuses to run in online matches, Steam lobbies, crossplay/LAN
+  rooms, direct connect, spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are
+  never touched.
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
-- **Characters & other mods:** Plays the five base characters on game version 1.10.0-steam. Client-side mods (menus,
+- **Characters & other mods:** Plays the five base characters on game version 1.11.0. Client-side mods (menus,
   stages, Character Codex Library) and custom character mods can stay installed; HustleBot turns itself off while
-  another gameplay mod is active.
+  another gameplay mod is active (or a disabled mod overwrites game files). Avoid keeping both a local
+  `mods/HustleBot.zip` and the Steam Workshop copy installed at the same time.
 - **Open front-end:** The mod's GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/) under the MIT license.
   The compiled engine binary is distributed inside the Workshop package under [mod/HustleBot/NOTICE-engine.txt](../mod/HustleBot/NOTICE-engine.txt)
   with Ivy Sly's permission.

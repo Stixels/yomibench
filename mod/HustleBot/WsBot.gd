@@ -25,7 +25,7 @@ const ENGINE_MATCH_S = 15.0
 const ENGINE_GRACE_S = 6.0
 const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout never races watchdog Continue
 const ENGINE_THINK = "ranked"
-const GAME_VERSION = "1.10.0-steam"
+const GAME_VERSION = "1.11.0"
 const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
@@ -182,16 +182,62 @@ static func refuse_reason(tree, main_ = null, with_replay = true):
 	var net = tree.root.get_node_or_null("Network")
 	if tree.network_peer != null:
 		return "a network session is open"
-	if net != null and (net.get("multiplayer_active") or net.get("steam") or net.get("direct_connect")):
-		return "a multiplayer session is open"
+	if net != null:
+		if net.get("multiplayer_active") or net.get("steam") or net.get("direct_connect"):
+			return "a multiplayer session is open"
+		if net.get("lan_room_active") or net.get("pending_start") or net.get("match_live") or net.get("multiplayer_client") != null:
+			return "a multiplayer session is open"
+		var room_code = net.get("relay_room_code")
+		if typeof(room_code) == TYPE_STRING and room_code != "":
+			return "a crossplay room is open"
+		if net.get("relay_spectating") or net.get("relay_spectate_pending"):
+			return "spectating a match"
+		if net.get("relay_replay_challenge_pending"):
+			return "a replay challenge is active"
 	var lobby = tree.root.get_node_or_null("SteamLobby")
 	if lobby != null and ((lobby.get("LOBBY_ID") != null and lobby.LOBBY_ID != 0) or lobby.get("SPECTATING")):
 		return "a Steam lobby is open"
-	if main_ != null and is_instance_valid(main_) and not main_.get("singleplayer"):
-		return "not a singleplayer match"
+	if main_ != null and is_instance_valid(main_):
+		if not main_.get("singleplayer"):
+			return "not a singleplayer match"
+		var g = main_.get("game")
+		if is_instance_valid(g):
+			if g.get("spectating"):
+				return "spectating a match"
+			var md = g.get("match_data")
+			if typeof(md) == TYPE_DICTIONARY:
+				if md.get("spectating"):
+					return "spectating a match"
+				if md.get("replay_challenge"):
+					return "a replay challenge is active"
+				if with_replay and md.has("replay"):
+					return "a replay is playing"
 	if with_replay and (ReplayManager.playback or ReplayManager.get("replaying_ingame")):
 		return "a replay is playing"
 	return ""
+
+
+static func _base_game_version(ver):
+	var parts = str(ver).split("-")
+	if parts.size() > 1:
+		var last = parts[parts.size() - 1]
+		if last.length() > 0 and last.length() <= 10 and last.is_valid_hex_number():
+			parts.remove(parts.size() - 1)
+	return PoolStringArray(parts).join("-")
+
+
+static func version_supported(ver):
+	var base = _base_game_version(ver)
+	return base == GAME_VERSION or base == GAME_VERSION + "-steam"
+
+
+static func _split_folders(raw):
+	var out = []
+	for part in str(raw).split(","):
+		var s = part.strip_edges()
+		if s != "":
+			out.append(s)
+	return out
 
 
 # Character mods (registered in ModLoader.charFolders) may stay installed; modded fighters are still
@@ -210,7 +256,8 @@ static func is_character_mod(m):
 		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
 			folders.append("res://" + x.resource_path.substr(6).split("/")[0])
 		elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
-			folders.append(str(h2f[x]))
+			for f in _split_folders(h2f[x]):
+				folders.append(f)
 	for f in folders:
 		if f in ml.charFolders:
 			return true
@@ -218,7 +265,7 @@ static func is_character_mod(m):
 
 
 static func env_unsupported_reason():
-	if str(Global.VERSION) != GAME_VERSION:
+	if not version_supported(Global.VERSION):
 		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
@@ -230,6 +277,12 @@ static func env_unsupported_reason():
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
 				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; refuse if one overwrites vanilla files.
+	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
+		for m in ml.inactive_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and bool(meta.get("overwrites", false)):
+				return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
 	return ""
 
 
@@ -281,7 +334,7 @@ static func state_mod_name(st):
 					if "res://" + x.resource_path.substr(6).split("/")[0] == mod_folder:
 						matched = true
 						break
-				elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x) and str(h2f[x]) == mod_folder:
+				elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x) and mod_folder in _split_folders(h2f[x]):
 					matched = true
 					break
 			if matched and typeof(meta) == TYPE_DICTIONARY:
