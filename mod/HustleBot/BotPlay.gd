@@ -474,7 +474,7 @@ func _make_ui():
 	opts["p1"] = _row(box, "You:", CHARS + [RANDOM], "Your fighter (or Random).")
 	opts["p2"] = _row(box, "HustleBot:", CHARS + [RANDOM], "HustleBot's fighter (or Random).")
 	opts["mode"] = _row(box, "Bot mode:", MODE_NAMES,
-		"Full: keeps searching deeper\nwhile you decide (up to 4 threads).\nLight: stops after ~0.4 s and\nidles (1 thread, low CPU/battery).")
+		"Full: searches deeper while you\ndecide (up to 4 threads).\nLight: stops after ~0.4 s and\nidles (1 thread, lower CPU).")
 	opts["style"] = _row(box, "Bot style:", STYLE_NAMES,
 		"Unpredictable: mixes its moves.\nStrongest move: picks its top\nmove (Burst stays mixed).")
 	opts["show_estimate"] = CheckBox.new()
