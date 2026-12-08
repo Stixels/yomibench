@@ -474,6 +474,71 @@ def test_aivat_promotion_section_and_release_passthrough(tmp_path):
     assert "Promotion score by character (AIVAT)" not in p27g  # zero duplicate tables
 
 
+def test_arena_h2h_matrix_heatmap_switcher_and_house_arena_opponents(tmp_path):
+    """Arena home shows the N x N H2H matrix; bot pages (including house bots like g26) show Arena opponents,
+    Arena showcase replays on both participants' pages, and a 5x5 colored Arena heatmap + Overall column with
+    an opponent switcher when multiple Arena opponents exist."""
+    rels = [rel(25, 24, 0.57, 320), rel(26, 25, 0.59, 320)]
+    arena = tmp_path / "arena"
+    (arena / "results").mkdir(parents=True)
+    spec = {"format": 1, "evaluation": "2.1.0", "candidate_set": 7, "search": "full",
+            "characters": list(sb.CHARACTERS), "match_settings": {"stage_width": 600}}
+    (arena / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    sh = sb.spec_hash(spec)
+    (arena / "bots.json").write_text(json.dumps([
+        {"name": "alpha-bot", "owner": "alice", "entered_utc": "2026-12-07T00:00:00Z"},
+        {"name": "beta-bot", "owner": "bob", "entered_utc": "2026-12-07T00:00:00Z"},
+    ]), encoding="utf-8")
+    mus_25 = {f"{a} vs {b}": {"score": 0.6 if a == "Ninja" else 0.5, "games": 8}
+              for a in sb.CHARACTERS for b in sb.CHARACTERS}
+    rows = [
+        {"a": "gen-26", "b": "alpha-bot", "score": 0.70, "games": 200, "spec": sh, "matchups": mus_25},
+        {"a": "gen-26", "b": "beta-bot", "score": 0.80, "games": 200, "spec": sh, "matchups": mus_25},
+        {"a": "alpha-bot", "b": "beta-bot", "score": 0.65, "games": 200, "spec": sh, "matchups": mus_25},
+    ]
+    (arena / "results" / "ranked.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    src = tmp_path / "releases"
+    src.mkdir()
+    for r in rels:
+        (src / f"gen-{r['generation']}.json").write_text(json.dumps(r), encoding="utf-8")
+        for v in r["videos"]:
+            (src / v["file"]).write_bytes(b"mp4")
+    am = {"format": 1, "videos": [
+        {"file": "arena-alpha-bot-vs-gen-26-closest-win.mp4", "bot": "alpha-bot", "opponent": "gen-26",
+         "slot": "closest win", "why": "Cowboy mirror, closest win: won by 10 hp (100 turns)",
+         "matchup": "Cowboy vs Cowboy", "result": "win", "turns": 100, "new_side": "left, P1",
+         "group": "featured", "spec": sh, "utc": "2026-12-07T14:00:00Z"},
+        {"file": "arena-alpha-bot-vs-beta-bot-closest-win.mp4", "bot": "alpha-bot", "opponent": "beta-bot",
+         "slot": "closest win", "why": "Ninja mirror, closest win: won by 25 hp (120 turns)",
+         "matchup": "Ninja vs Ninja", "result": "win", "turns": 120, "new_side": "left, P1",
+         "group": "featured", "spec": sh, "utc": "2026-12-07T14:05:00Z"},
+    ]}
+    (src / "arena-replays.json").write_text(json.dumps(am), encoding="utf-8")
+    for v in am["videos"]:
+        (src / v["file"]).write_bytes(b"mp4")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for k, t in DOCS.items():
+        (docs / k).write_text(t, encoding="utf-8")
+    out = tmp_path / "_site"
+    sb.build(src, docs, out, arena=arena)
+
+    home = read(out, "/")
+    assert "Arena matchup matrix" in home and 'aria-label="Arena head-to-head matrix"' in home
+    assert "alpha-bot scored 65% vs beta-bot" in home
+
+    p26 = read(out, "/bots/g26/")
+    assert "alpha-bot" in p26 and "beta-bot" in p26 and '<span class="era">Arena</span>' in p26
+    assert "<h2>Arena matches</h2>" in p26 and "arena-alpha-bot-vs-gen-26-closest-win.mp4" in p26
+    assert '<div class="mus">' not in p26
+    assert 'aria-label="Arena opponent"' in p26 and "All opponents" in p26
+    assert '<th scope="col">Overall</th>' in p26
+
+    pbeta = read(out, "/bots/beta-bot/")
+    assert "<h2>Arena matches</h2>" in pbeta and "arena-alpha-bot-vs-beta-bot-closest-win.mp4" in pbeta
+    assert 'aria-label="Arena opponent"' in pbeta and '<div class="mus">' not in pbeta
+
+
 def test_site_release_passes_the_grid_opponent_through():
     spec = importlib.util.spec_from_file_location("site_release", Path(__file__).resolve().parents[1] / "tools" / "site_release.py")
     sr = importlib.util.module_from_spec(spec)
@@ -561,9 +626,9 @@ def test_arena_replays_render_on_bot_pages_home_and_replays_with_anchor_fix(tmp_
     assert "Featured Arena matches, replayed in the real game" in bot_page
     assert "arena-sh4d0w_v1-vs-gen-4-loss.mp4" in bot_page
 
-    # House bot's page shows Arena matches under 'As the opponent'
+    # House bot's page shows Arena matches in its own visible 'Arena matches' section
     g4_page = read(out, "/bots/g4/")
-    assert "As the opponent" in g4_page and "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in g4_page
+    assert "Arena matches" in g4_page and "arena-sh4d0w_v1-vs-gen-4-closest.mp4" in g4_page
 
     # Homepage shows Arena matches section but keeps hero showcase on HustleBot
     home = read(out, "/")
