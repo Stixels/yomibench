@@ -592,8 +592,9 @@ func _on_start_pressed():
 	var main = get_tree().current_scene
 	var env_why = WSBOT_SCRIPT.env_unsupported_reason()
 	if env_why != "":
-		if is_instance_valid(main) and main.has_method("_on_match_ready"):
-			_refused(main, env_why)
+		# The panel's engine line already shows why (and Start is disabled); a notice would sit behind the panel.
+		last_refusal = env_why
+		refusals += 1
 		return
 	if not engine_host.can_start():
 		return
@@ -829,8 +830,10 @@ func _notice(main, text):
 	notice.anchor_right = 0.5
 	notice.anchor_top = 1.0
 	notice.anchor_bottom = 1.0
-	notice.margin_top = -108
-	notice.margin_bottom = -68
+	# In a match the game's BottomBar (both action panels) fills the bottom 156 px, so sit just above it there.
+	var bottom = -160 if is_instance_valid(main.get("game")) else -68
+	notice.margin_top = bottom - 40
+	notice.margin_bottom = bottom
 	notice.margin_left = -220
 	notice.margin_right = 220
 	notice.autowrap = true

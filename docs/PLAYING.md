@@ -48,7 +48,7 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 | What you see | What to do |
 |---|---|
 | No **Singleplayer (HustleBot)** in the main menu | Make sure mods are enabled in the game's mod settings and restart the game. |
-| Engine blocked by security software | Open **Windows Security → Virus & threat protection → Protection history → Allow on device** (or exclude `%APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\`), then reopen HustleBot's panel. |
+| Engine blocked by security software | Open **Windows Security → Virus & threat protection → Protection history → Allow on device** (or exclude `%APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\engine\`), then reopen HustleBot's panel. |
 | Refused: another gameplay mod / custom character | HustleBot only plays the five base characters without gameplay-altering mods active. |
 | Refused: online session / Steam lobby | Leave the lobby or online session; HustleBot is strictly offline singleplayer only. |
 

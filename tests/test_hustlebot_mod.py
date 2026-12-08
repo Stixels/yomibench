@@ -88,6 +88,8 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert 'bot.engine_cpu_mode = ("full" if mode != "light" else "light")' in botplay
     assert "WSBOT_SCRIPT.env_unsupported_reason()" in botplay
     assert "notice.autowrap = true" in botplay
+    # In a match the notice sits above the game's 156 px BottomBar (action panels), not over it.
+    assert 'var bottom = -160 if is_instance_valid(main.get("game")) else -68' in botplay
     assert "static func env_unsupported_reason():" in wsbot
     assert 'ui.get_node("%P1TurnTimer' not in wsbot
     assert 'ui.get_node("%P2TurnTimer' not in wsbot
@@ -105,6 +107,11 @@ def test_authored_docs_have_no_draft_or_internal_wording():
     assert "No record of your games is kept." in readme
     root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "two generations behind" not in root_readme.lower()
+    # Antivirus guidance names only the engine folder, never the whole user://hustlebot/ folder.
+    for p in (MOD / "README.txt", MOD / "EngineHost.gd", ROOT / "docs" / "PLAYING.md"):
+        text = p.read_text(encoding="utf-8").replace("\\\\", "\\")
+        assert "YourOnlyMoveIsHUSTLE\\hustlebot\\engine\\" in text, p.name
+        assert not re.search(r"YourOnlyMoveIsHUSTLE\\hustlebot\\(?!engine\\)", text), p.name
     for p in sorted(MOD.iterdir()):
         if not p.is_file():
             continue
