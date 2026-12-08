@@ -536,7 +536,7 @@ func public_reason():
 # Longer wrapped text for the HustleBot setup panel (`opts.engine`, which has autowrap).
 func panel_reason():
 	if fail_code == FAIL_BLOCKED and OS.get_name() == "Windows":
-		return "hustlebot-engine.exe was probably blocked by antivirus. Open Windows Security -> Virus & threat protection -> Protection history -> Allow on device (or exclude %APPDATA%\\YourOnlyMoveIsHUSTLE\\hustlebot\\), then reopen this panel."
+		return "hustlebot-engine.exe was probably blocked by antivirus. Open Windows Security -> Virus & threat protection -> Protection history -> Allow on device (or exclude %APPDATA%\\YourOnlyMoveIsHUSTLE\\hustlebot\\engine\\), then reopen this panel."
 	return public_reason()
 
 
