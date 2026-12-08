@@ -105,7 +105,11 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func _base_game_version(ver):" in wsbot
     assert "static func _split_folders(raw):" in wsbot
     assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
+    assert "const VANILLA_ROOT_DIRS =" in wsbot
+    assert "const VANILLA_ROOT_EXTS =" in wsbot
     assert "static func _mod_folders(ml, m):" in wsbot
+    assert 'want_author = str(meta.get("author", ""))' in wsbot
+    assert '"normal_folders"' in wsbot
     assert 'ml._readMetadata(mod_folder + "/_metadata")' in wsbot
     for guard_field in (
         "relay_spectating",

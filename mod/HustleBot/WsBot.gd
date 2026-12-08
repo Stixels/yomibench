@@ -30,8 +30,12 @@ const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
 const VANILLA_SCRIPT_PREFIX = "res://characters/"
-const VANILLA_GAMEPLAY_PREFIXES = ["characters/", "mechanics/", "obj/", "projectile/", "lib/"]
-const VANILLA_GAMEPLAY_FILES = ["game.gd", "objectstate.gd", "global.gd"]
+const VANILLA_ROOT_DIRS = [
+	"addons", "android", "assets", "bin", "bordermanager", "characters", "clumsy", "cl_port",
+	"filemanager", "framework", "fx", "lib", "mechanics", "modloader", "networking", "obj",
+	"projectile", "sound", "soupmodoptions", "supporter", "ui",
+]
+const VANILLA_ROOT_EXTS = [".gd", ".gdc", ".tscn", ".scn", ".tres", ".res", ".dll", ".so", ".dylib", ".godot"]
 const MAX_ERRORS = 20
 
 # Match state
@@ -256,19 +260,25 @@ static func _zip_entries(ml, zip_path):
 
 static func _zip_replaces_vanilla(ml, meta):
 	var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
+	# Fail closed when mounted archive entries are unavailable.
 	if entries == null:
-		return (not bool(meta.get("client_side", false))) or bool(meta.get("overwrites", false))
+		return true
 	for raw in entries:
 		var p = str(raw).replace("\\", "/").to_lower()
 		while p.begins_with("/"):
 			p = p.substr(1)
 		if p.begins_with("res://"):
 			p = p.substr(6)
-		if p in VANILLA_GAMEPLAY_FILES:
+		if p == "" or p.ends_with("/"):
+			continue
+		if not ("/" in p):
+			for ext in VANILLA_ROOT_EXTS:
+				if p.ends_with(ext):
+					return true
+			continue
+		var seg = p.split("/")[0]
+		if seg in VANILLA_ROOT_DIRS:
 			return true
-		for pref in VANILLA_GAMEPLAY_PREFIXES:
-			if p.begins_with(pref):
-				return true
 	return false
 
 
@@ -285,8 +295,9 @@ static func _mod_folders(ml, m):
 	if typeof(meta) == TYPE_DICTIONARY and ml != null:
 		var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
 		if entries != null and ml.has_method("_readMetadata"):
+			# Match name/author (never id: ModLoader._editMetaData rewrites in-memory id to "12345" in standalone builds).
 			var want_name = str(meta.get("name", ""))
-			var want_id = str(meta.get("id", ""))
+			var want_author = str(meta.get("author", ""))
 			var seen = {}
 			for raw in entries:
 				var seg = str(raw).replace("\\", "/").split("/")[0]
@@ -296,7 +307,7 @@ static func _mod_folders(ml, m):
 				var cand = "res://" + seg
 				var md = ml._readMetadata(cand + "/_metadata")
 				if typeof(md) == TYPE_DICTIONARY:
-					if str(md.get("name", "")) == want_name and (want_id == "" or str(md.get("id", "")) == want_id):
+					if str(md.get("name", "")) == want_name and (want_author == "" or str(md.get("author", "")) == want_author):
 						folders.append(cand)
 			if not folders.empty():
 				return folders
@@ -332,20 +343,29 @@ static func env_unsupported_reason():
 		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
-	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
-		return "another gameplay mod is on"
 	var ml = root.get_node_or_null("ModLoader")
+	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; inspect archive entries for vanilla collisions.
+	var inactive_folders = {}
+	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
+		for m in ml.inactive_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot":
+				if _zip_replaces_vanilla(ml, meta):
+					return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+				for f in _mod_folders(ml, m):
+					inactive_folders[f] = true
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
 				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
-	# Disabled mods are still mounted into res:// with replace_files=true in 1.11; inspect archive entries for vanilla gameplay collisions.
-	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
-		for m in ml.inactive_mods:
-			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
-			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and _zip_replaces_vanilla(ml, meta):
-				return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+	# Check per-folder server mods reported by CharacterSelect, ignoring non-overwriting disabled siblings in a shared ZIP.
+	if net != null and typeof(net.get("normal_folders")) == TYPE_ARRAY:
+		for nf in net.normal_folders:
+			if not inactive_folders.has(str(nf)):
+				return "another gameplay mod is on"
+	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
+		return "another gameplay mod is on"
 	return ""
 
 
