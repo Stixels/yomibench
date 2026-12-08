@@ -35,7 +35,8 @@ const VANILLA_ROOT_DIRS = [
 	"filemanager", "framework", "fx", "lib", "mechanics", "modloader", "networking", "obj",
 	"projectile", "sound", "soupmodoptions", "supporter", "ui",
 ]
-const VANILLA_ROOT_EXTS = [".gd", ".gdc", ".tscn", ".scn", ".tres", ".res", ".dll", ".so", ".dylib", ".godot"]
+const VANILLA_ROOT_EXTS = [".gd", ".gdc", ".tscn", ".scn", ".tres", ".res", ".remap", ".import", ".cfg", ".dll", ".so", ".dylib", ".godot"]
+const IMPORT_MEDIA_EXTS = [".stex", ".md5", ".mp3str", ".oggstr", ".sample", ".fontdata", ".ctex", ".s3tc"]
 const MAX_ERRORS = 20
 
 # Match state
@@ -279,6 +280,14 @@ static func _zip_replaces_vanilla(ml, meta):
 		var seg = p.split("/")[0]
 		if seg in VANILLA_ROOT_DIRS:
 			return true
+		if seg == ".import":
+			var ok_media = false
+			for mext in IMPORT_MEDIA_EXTS:
+				if p.ends_with(mext):
+					ok_media = true
+					break
+			if not ok_media:
+				return true
 	return false
 
 

@@ -107,6 +107,8 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
     assert "const VANILLA_ROOT_DIRS =" in wsbot
     assert "const VANILLA_ROOT_EXTS =" in wsbot
+    assert '".remap"' in wsbot and '".import"' in wsbot
+    assert "const IMPORT_MEDIA_EXTS =" in wsbot
     assert "static func _mod_folders(ml, m):" in wsbot
     assert 'want_author = str(meta.get("author", ""))' in wsbot
     assert '"normal_folders"' in wsbot
