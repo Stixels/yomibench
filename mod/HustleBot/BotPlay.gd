@@ -187,7 +187,7 @@ func _process(_delta):
 		return
 	_menu_frame(main)
 	var g = main.get("game")
-	if is_instance_valid(notice) and OS.get_ticks_msec() > notice_until:
+	if is_instance_valid(notice) and notice_until > 0 and OS.get_ticks_msec() > notice_until:
 		notice.visible = false
 	if bot_active:
 		_bar_frame(main, g)
@@ -243,7 +243,14 @@ func _make_bot():
 	add_child(bot)
 	bot.setup()
 	bot.connect("match_done", self, "_on_match_done")
+	bot.connect("match_notice", self, "_on_match_notice")
 	return true
+
+
+func _on_match_notice(text):
+	var main = get_tree().current_scene
+	if main != null and main.has_method("_on_match_ready"):
+		_notice(main, text, 8000)
 
 
 func _stop_detail(why):
@@ -255,7 +262,23 @@ func _stop_detail(why):
 			w = w.substr(prefix.length())
 			break
 	w = w.strip_edges()
+	if w.begins_with("modded move: "):
+		var rest = w.substr("modded move: ".length()).strip_edges()
+		var lp = rest.find_last(" (")
+		if lp > 0 and rest.ends_with(")"):
+			var mv = rest.substr(0, lp)
+			var md = rest.substr(lp + 2, rest.length() - lp - 3)
+			return "%s comes from %s and HustleBot can't run it" % [mv, md]
+		return "%s comes from another mod and HustleBot can't run it" % rest
+	if w.begins_with("it lost sync at turn "):
+		var t_str = w.substr("it lost sync at turn ".length()).strip_edges()
+		var msg = "lost sync with the game at turn %s" % t_str
+		if _maybe_mod_conflict():
+			return msg + "; another active mod may have changed a move"
+		return msg
 	if w.begins_with("it lost sync"):
+		if _maybe_mod_conflict():
+			return "lost sync with the game; another active mod may have changed a move"
 		return "lost sync with the game"
 	if w.begins_with("it refused the match") or w.find("plays the ranked settings only") >= 0:
 		return "match settings didn't match ranked"
@@ -273,7 +296,13 @@ func _stop_detail(why):
 		return "engine error"
 	if w == "" or w == "the engine stopped" or w == "it stopped":
 		return "it stopped"
-	return w if w.length() <= 48 else w.substr(0, 45) + "..."
+	return w if w.length() <= 160 else w.substr(0, 157) + "..."
+
+
+func _maybe_mod_conflict():
+	if bot != null and (not bot.modded_states[0].empty() or not bot.modded_states[1].empty()):
+		return true
+	return WSBOT_SCRIPT.has_other_active_mods()
 
 
 func _on_match_done(summary):
@@ -282,7 +311,7 @@ func _on_match_done(summary):
 		var main = get_tree().current_scene
 		if main != null and main.has_method("_on_match_ready"):
 			var detail = _stop_detail(why)
-			_notice(main, "HustleBot's engine stopped (%s). Its seat is yours to play." % detail)
+			_notice(main, "HustleBot stopped (%s). Its seat is yours to play." % detail, 0)
 	bot.finish_match()
 
 
@@ -821,7 +850,7 @@ func _on_main_menu_pressed():
 
 # --- notices ------------------------------------------------------------------------------------------------------
 
-func _notice(main, text):
+func _notice(main, text, duration_ms = 8000):
 	if not is_instance_valid(notice) or notice.get_parent() == null:
 		notice = _make_label(main, "HustleBotNotice")
 	if notice == null:
@@ -832,16 +861,17 @@ func _notice(main, text):
 	notice.anchor_bottom = 1.0
 	# In a match the game's BottomBar (both action panels) fills the bottom 156 px, so sit just above it there.
 	var bottom = -160 if is_instance_valid(main.get("game")) else -68
-	notice.margin_top = bottom - 40
+	notice.margin_top = bottom - 56
 	notice.margin_bottom = bottom
-	notice.margin_left = -220
-	notice.margin_right = 220
+	notice.margin_left = -240
+	notice.margin_right = 240
 	notice.autowrap = true
+	notice.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	notice.align = Label.ALIGN_CENTER
 	notice.valign = Label.VALIGN_BOTTOM
 	notice.text = text
 	notice.visible = true
-	notice_until = OS.get_ticks_msec() + 8000
+	notice_until = OS.get_ticks_msec() + duration_ms if duration_ms > 0 else 0
 
 
 func _make_label(main, name):

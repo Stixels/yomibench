@@ -8,6 +8,7 @@ extends Node
 #   5. On any engine failure or desync, cleanly restores panels and hands the seat back to the player.
 
 signal match_done(summary)
+signal match_notice(text)
 
 const PHASE_IDLE = "idle"
 const PHASE_STARTING = "starting"
@@ -27,6 +28,8 @@ const ENGINE_THINK = "ranked"
 const GAME_VERSION = "1.10.0-steam"
 const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
+const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
+const VANILLA_SCRIPT_PREFIX = "res://characters/"
 const MAX_ERRORS = 20
 
 # Match state
@@ -57,6 +60,9 @@ var refused = ""
 var watchdogs = 0
 var panel_saved = [null, null]
 var panels_restored = false
+var vanilla_states = [null, null]
+var modded_states = [{}, {}]
+var mod_notice_count = 0
 
 # Compiled engine state (EngineHost.gd)
 var engine = null
@@ -97,6 +103,9 @@ func begin_match(main_, seats_):
 	panels = [null, null]
 	panel_saved = [null, null]
 	panels_restored = false
+	vanilla_states = [null, null]
+	modded_states = [{}, {}]
+	mod_notice_count = 0
 	phase = PHASE_STARTING
 	refused = ""
 	game = null
@@ -161,6 +170,8 @@ func _attach():
 		if sel.is_connected("pressed", p, "_on_submit_pressed"):
 			sel.disconnect("pressed", p, "_on_submit_pressed")
 		p.modulate = Color("b3b3b3")
+	_scan_modded_states()
+	_hide_modded_buttons()
 	_take_clock()
 	phase = PHASE_PLAYING
 
@@ -233,6 +244,137 @@ static func unsupported_reason(md):
 		if not n in CHARACTERS:
 			return BASE_ONLY
 	return ""
+
+
+# Returns the mod's friendly name if a CharacterState belongs to a non-vanilla mod script/scene,
+# or "" if it is a vanilla base-character state under res://characters/.
+static func state_mod_name(st):
+	if st == null or not is_instance_valid(st):
+		return ""
+	var paths = []
+	var sc = st.get_script()
+	if sc != null and typeof(sc.get("resource_path")) == TYPE_STRING and sc.resource_path != "":
+		paths.append(sc.resource_path)
+	if typeof(st.get("filename")) == TYPE_STRING and st.filename != "":
+		paths.append(st.filename)
+	var mod_folder = ""
+	for p in paths:
+		if p.begins_with("res://") and not p.begins_with(VANILLA_SCRIPT_PREFIX):
+			var seg = p.substr(6).split("/")[0]
+			if seg != "":
+				mod_folder = "res://" + seg
+				break
+	if mod_folder == "":
+		return ""
+	var root = Engine.get_main_loop().root
+	var ml = root.get_node_or_null("ModLoader")
+	var net = root.get_node_or_null("Network")
+	var h2f = net.get("hash_to_folder") if net != null else null
+	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
+		for m in ml.active_mods:
+			if typeof(m) != TYPE_ARRAY or m.empty():
+				continue
+			var meta = m[m.size() - 1]
+			var matched = false
+			for x in m:
+				if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
+					if "res://" + x.resource_path.substr(6).split("/")[0] == mod_folder:
+						matched = true
+						break
+				elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x) and str(h2f[x]) == mod_folder:
+					matched = true
+					break
+			if matched and typeof(meta) == TYPE_DICTIONARY:
+				return str(meta.get("friendly_name", meta.get("name", mod_folder.substr(6))))
+	return mod_folder.substr(6)
+
+
+# True when any third-party mod besides HustleBot is active (including client-side mods).
+static func has_other_active_mods():
+	var root = Engine.get_main_loop().root
+	var ml = root.get_node_or_null("ModLoader")
+	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
+		for m in ml.active_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot":
+				return true
+	return false
+
+
+func _scan_modded_states():
+	if not is_instance_valid(game):
+		return
+	for s in range(2):
+		var f = _fighter(s)
+		if f == null or not is_instance_valid(f) or f.get("state_machine") == null:
+			continue
+		var smap = f.state_machine.get("states_map")
+		if typeof(smap) != TYPE_DICTIONARY:
+			continue
+		for k in smap:
+			var name = str(k)
+			if name == "" or name in SENTINEL_ACTIONS:
+				continue
+			var mn = state_mod_name(smap[k])
+			if mn != "":
+				modded_states[s][name] = mn
+			elif vanilla_states[s] != null and not vanilla_states[s].has(name):
+				if not modded_states[s].has(name):
+					modded_states[s][name] = "another mod"
+	_maybe_emit_mod_notice()
+
+
+func _maybe_emit_mod_notice():
+	var total = 0
+	var mods = []
+	for s in range(2):
+		if seats[s] or modded_states[s].empty():
+			continue
+		var p = panels[s]
+		if p == null or not is_instance_valid(p):
+			continue
+		var btns = p.get("buttons")
+		if typeof(btns) != TYPE_ARRAY:
+			continue
+		var cont = p.get("continue_button")
+		for b in btns:
+			if not is_instance_valid(b) or b == cont:
+				continue
+			var aname = str(b.get("action_name"))
+			if aname != "" and modded_states[s].has(aname):
+				total += 1
+				var mn = str(modded_states[s][aname])
+				if mn != "" and not (mn in mods):
+					mods.append(mn)
+	if total > mod_notice_count:
+		mod_notice_count = total
+		var src = PoolStringArray(mods).join(", ") if not mods.empty() else "another mod"
+		var noun = "move" if total == 1 else "moves"
+		var verb = "is" if total == 1 else "are"
+		emit_signal("match_notice", "%d %s from %s %s hidden for this match." % [total, noun, src, verb])
+
+
+# Hides modded ActionButton controls on human panels; ActionButtons._process reverts any hidden
+# selection to Continue and update_buttons() restores visibility when panels are handed back.
+func _hide_modded_buttons():
+	for s in range(2):
+		if seats[s] or modded_states[s].empty():
+			continue
+		var p = panels[s]
+		if p == null or not is_instance_valid(p):
+			continue
+		var btns = p.get("buttons")
+		if typeof(btns) != TYPE_ARRAY:
+			continue
+		var cont = p.get("continue_button")
+		for b in btns:
+			if not is_instance_valid(b) or b == cont:
+				continue
+			var aname = str(b.get("action_name"))
+			if aname == "" or aname in SENTINEL_ACTIONS:
+				continue
+			if modded_states[s].has(aname) and b.visible:
+				b.visible = false
 
 
 # State snapshot sent on the wire in `decision` and `end` messages (sync check compares every key and type).
@@ -314,6 +456,7 @@ func _play_frame():
 		var u = panels[s].get_node_or_null("%UndoButton")
 		if u != null and u.visible:
 			u.hide()
+	_hide_modded_buttons()
 	if game.game_paused and game.is_waiting_on_player() and game.p1_turn and game.p2_turn and game.current_tick != decision_tick:
 		_decision()
 	# Backfill any turn inputs missed by signals from ReplayManager once the turn starts executing.
@@ -470,6 +613,20 @@ func _on_input(_action, _data, _extra, id):
 	if engine_mode and engine_wait and not seats[id - 1] and engine_sent_tick == t and engine != null:
 		engine.notify({"type": "locked_in", "turn": engine_turn - 1})
 	var f = _fighter(id - 1)
+	var qa = str(f.queued_action)
+	if phase == PHASE_PLAYING and qa != "" and not (qa in SENTINEL_ACTIONS):
+		var s_idx = id - 1
+		var is_modded = modded_states[s_idx].has(qa) or (vanilla_states[s_idx] != null and not vanilla_states[s_idx].has(qa))
+		if not is_modded and f.get("state_machine") != null:
+			var qst = f.state_machine.get_state(qa)
+			var qmn = state_mod_name(qst)
+			if qmn != "":
+				modded_states[s_idx][qa] = qmn
+				is_modded = true
+		if is_modded:
+			var mod_label = str(modded_states[s_idx].get(qa, "another mod"))
+			_engine_lost("modded move: %s (%s)" % [qa, mod_label])
+			return
 	if not inputs_at.has(t):
 		inputs_at[t] = [null, null]
 	inputs_at[t][id - 1] = {"action": f.queued_action, "data": _dup(f.queued_data), "extra": _dup(f.queued_extra)}
@@ -554,6 +711,8 @@ func match_summary():
 func _restore_panels():
 	for s in range(2):
 		var p = panels[s]
+		if not seats[s] and not modded_states[s].empty() and p != null and is_instance_valid(p) and is_instance_valid(p.get("fighter")) and p.get("active") and p.has_method("update_buttons"):
+			p.update_buttons(false)
 		if panel_saved[s] == null or p == null or not is_instance_valid(p):
 			continue
 		p.set_process_input(true)
@@ -571,6 +730,9 @@ func _restore_panels():
 
 func finish_match():
 	_restore_panels()
+	modded_states = [{}, {}]
+	vanilla_states = [null, null]
+	mod_notice_count = 0
 	phase = PHASE_IDLE
 
 
@@ -684,6 +846,16 @@ func _on_engine_match(r):
 		_engine_lost("a malformed reply to the match start")
 		return
 	engine_match = EMATCH_OK
+	var st_lists = r.get("states")
+	if typeof(st_lists) == TYPE_ARRAY and st_lists.size() == 2:
+		for s in range(2):
+			if typeof(st_lists[s]) == TYPE_ARRAY:
+				var allow = {}
+				for nm in st_lists[s]:
+					allow[str(nm)] = true
+				vanilla_states[s] = allow
+		_scan_modded_states()
+		_hide_modded_buttons()
 
 
 func _parse_pick_reply(r):
@@ -753,7 +925,16 @@ func _on_engine_pick(r):
 				fallbacks += 1
 	if r.get("desynced", false):
 		engine_stats.desynced += 1
-		_engine_lost("it lost sync with the game")
+		var st = r.get("stop")
+		if typeof(st) == TYPE_DICTIONARY and str(st.get("code", "")) == "unknown_action":
+			var act = str(st.get("action", "?"))
+			var s_idx = int(st.get("seat", 0))
+			var mod_label = str(modded_states[s_idx].get(act, "another mod")) if s_idx in [0, 1] else "another mod"
+			_engine_lost("modded move: %s (%s)" % [act, mod_label])
+		elif typeof(st) == TYPE_DICTIONARY and str(st.get("code", "")) == "desync" and st.has("turn"):
+			_engine_lost("it lost sync at turn %d" % int(st.turn))
+		else:
+			_engine_lost("it lost sync with the game")
 
 
 func _on_engine_ignored(_r):

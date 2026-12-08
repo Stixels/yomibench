@@ -88,9 +88,34 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert 'bot.engine_cpu_mode = ("full" if mode != "light" else "light")' in botplay
     assert "WSBOT_SCRIPT.env_unsupported_reason()" in botplay
     assert "notice.autowrap = true" in botplay
+    # Engine-stop notices persist (duration_ms = 0), grow upward away from action panels,
+    # and don't clip normal stop details at 48 chars.
+    assert "notice_until > 0 and OS.get_ticks_msec() > notice_until" in botplay
+    assert "notice.grow_vertical = Control.GROW_DIRECTION_BEGIN" in botplay
+    assert 'w.begins_with("modded move: ")' in botplay
+    assert "w.substr(0, 45)" not in botplay
+    assert 'bot.connect("match_notice", self, "_on_match_notice")' in botplay
+    assert "func _maybe_mod_conflict():" in botplay
     # In a match the notice sits above the game's 156 px BottomBar (action panels), not over it.
     assert 'var bottom = -160 if is_instance_valid(main.get("game")) else -68' in botplay
     assert "static func env_unsupported_reason():" in wsbot
+    assert "static func has_other_active_mods():" in wsbot
+    assert "static func state_mod_name(st):" in wsbot
+    assert "func _scan_modded_states():" in wsbot
+    assert "func _hide_modded_buttons():" in wsbot
+    assert 'const VANILLA_SCRIPT_PREFIX = "res://characters/"' in wsbot
+    assert '"ContinueAuto"' in wsbot
+    assert "phase == PHASE_PLAYING and qa !=" in wsbot
+    # ActionButton extends Control (no .disabled property; use visible or get_disabled/set_disabled).
+    assert "b.disabled" not in wsbot
+    assert 'r.get("states")' in wsbot
+    assert 'r.get("stop")' in wsbot
+    assert 'signal match_notice(text)' in wsbot
+    # Guard against Godot 4-only string methods in Godot 3.5 scripts.
+    for gd in sorted(MOD.glob("*.gd")):
+        txt = gd.read_text(encoding="utf-8")
+        assert ".rfind(" not in txt, f"{gd.name} uses Godot 4 .rfind(); use .find_last()"
+        assert not re.search(r'"[^"]*"\.join\(', txt), f"{gd.name} uses Godot 4 String.join(); use PoolStringArray().join()"
     assert 'ui.get_node("%P1TurnTimer' not in wsbot
     assert 'ui.get_node("%P2TurnTimer' not in wsbot
     # Keep panel tooltips compact (<= 4 lines, <= 33 chars/line) so none clip on 640x360.
