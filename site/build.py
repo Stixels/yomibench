@@ -880,6 +880,58 @@ def replay_grid(vs, **kw) -> str:
     return f'<div class="rgrid">{"".join(replay_card(v, **kw) for v in vs)}</div>'
 
 
+_SLOT_ORDER = {"closest win": 0, "comeback": 1, "biggest win": 2, "worst loss": 3}
+
+
+def pick_home_arena_replays(vs, limit: int = 4):
+    """Pick up to `limit` Arena replays for the homepage, rotating across distinct pairings
+    (newest pairing first, preferring closest win / comeback first within each pairing)."""
+    if not vs or limit <= 0:
+        return []
+    by_pair: dict[tuple[str, str], list[dict]] = {}
+    for v in sorted(vs, key=lambda x: (x.get("utc") or "", -_SLOT_ORDER.get(x.get("slot") or "", 4), x["id"]),
+                    reverse=True):
+        a, b = v["bots"][0], v["bots"][1]
+        by_pair.setdefault((a, b) if a <= b else (b, a), []).append(v)
+    ordered = sorted(by_pair.items(),
+                     key=lambda kv: (max((x.get("utc") or "") for x in kv[1]), kv[0]),
+                     reverse=True)
+    queues = [list(items) for _, items in ordered]
+    picked = []
+    while len(picked) < limit and any(queues):
+        for q in queues:
+            if q and len(picked) < limit:
+                picked.append(q.pop(0))
+    return picked
+
+
+def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bool = False) -> tuple[str, str]:
+    """Group a bot's Arena replays by opponent. When there are multiple opponents, return a
+    compact opponent `<select>` and one toggleable pane per opponent (only the first visible)."""
+    if not vs:
+        return "", ""
+    by_opp: dict[str, list[dict]] = {}
+    for v in vs:
+        o = v["bots"][1] if v["bots"][0] == bot else v["bots"][0]
+        by_opp.setdefault(o, []).append(v)
+    groups = sorted(by_opp.items(),
+                    key=lambda kv: (rating_of(kv[0]), max((x.get("utc") or "") for x in kv[1]), kv[0]),
+                    reverse=True)
+    if len(groups) == 1:
+        return "", replay_grid(groups[0][1], show_gen=False, feature=feature, linked_bots=linked_bots)
+    slug_b = re.sub(r"[^a-z0-9]+", "-", bot.lower()).strip("-") or "bot"
+    opts, panes = [], []
+    for idx_o, (opp, ovs) in enumerate(groups):
+        pid = f"rp-{slug_b}-{idx_o}"
+        opts.append(f'<option value="{pid}">vs {esc(short(opp))} ({len(ovs)})</option>')
+        hid = " hidden" if idx_o > 0 else ""
+        panes.append(f'<div data-rp-pane="{pid}"{hid}>'
+                     f'{replay_grid(ovs, show_gen=False, feature=feature, linked_bots=linked_bots)}</div>')
+    picker = (f'<label class="opp-pick"><span>Opponent</span>'
+              f'<select data-rp-select aria-label="Filter replays by opponent">{"".join(opts)}</select></label>')
+    return picker, "".join(panes)
+
+
 # --- the matchup heatmap ---------------------------------------------------------------------------------------
 CHAR_TILE_GAMES = 10  # a bot page shows its rating as a character from this many games on
 THIN = 20  # cells with fewer games than this are hatched: too few to read much into
@@ -2212,12 +2264,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     latest = (f'<section><div class="sechead"><div><p class="eyebrow">Replays</p><h2>{esc(short(champ))} in action</h2>'
               f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
               f'{replay_grid(champ_vids, show_gen=False)}</section>') if champ_vids else ""
-    arena_feat = sorted([v for v in arena_vids if v.get("group") == "featured"] or arena_vids,
-                        key=lambda v: (v.get("utc") or "", v["id"]), reverse=True)
+    arena_feat = pick_home_arena_replays([v for v in arena_vids if v.get("group") == "featured"] or arena_vids, limit=4)
     arena_replays_sec = (
         f'<section><div class="sechead"><div><p class="eyebrow">Arena replays</p><h2>Arena matches in action</h2>'
         f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
-        f'{replay_grid(arena_feat[:8], show_gen=False)}</section>'
+        f'{replay_grid(arena_feat, show_gen=False)}</section>'
     ) if arena_feat else ""
     total_trained = sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
@@ -2330,11 +2381,11 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             for (o, is_ar), (w, n) in sorted(opp.items(), key=lambda kv: (kv[0][1], -point.get(kv[0][0], apt.get(kv[0][0], 0))))
         )
         r = by_gen.get(b)
-        own = [v for v in all_vids if v["bots"][0] == b and (not r or not v.get("arena"))]
+        own = [v for v in all_vids if v["bots"][0] == b and not v.get("arena")]
         feat = [v for v in own if v.get("group") == "featured"]
         cast = [v for v in own if v.get("group") == "cast"]
         rest = [v for v in own if v.get("group") not in ("featured", "cast")]
-        arena_vids_for_b = [v for v in all_vids if v.get("arena") and b in v["bots"] and (r or v["bots"][1] == b)]
+        arena_vids_for_b = [v for v in all_vids if v.get("arena") and b in v["bots"]]
         seen = [v for v in all_vids if not v.get("arena") and v["bots"][1] == b]
         entry = next((e for e in entered if e["name"] == b), None)
         facts = []
@@ -2420,23 +2471,35 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                             f'{switcher}</div><p class="small">{esc(short(b))}\'s character down the side, opponent\'s '
                             f'across the top; each pairing is played from both seats. Hover a cell for its score and '
                             f'game count.</p>{"".join(pane_html)}</section>')
+        opp_rating = lambda o: apt.get(o, point.get(o, -1e9))  # noqa: E731
+        ar_picker, ar_panes = arena_replay_panes(b, arena_vids_for_b, rating_of=opp_rating,
+                                                 linked_bots=bot_pages, feature=(r is None))
+        in_action_sec = (
+            f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
+            f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
+            f'comeback and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
+            if (r and feat) else
+            f'<section id="in-action" class="rp-sec"><div class="sechead"><div><h2>{esc(short(b))} in action</h2>'
+            f'<span class="small">Featured Arena matches, replayed in the real game</span></div>'
+            f'{ar_picker}</div>{ar_panes}</section>'
+            if (not r and arena_vids_for_b) else ""
+        )
+        house_arena_sec = (
+            f'<section class="rp-sec"><div class="sechead"><div><h2>Arena matches</h2>'
+            f'<span class="small">Featured Arena replays involving {esc(short(b))}</span></div>'
+            f'{ar_picker}</div>{ar_panes}</section>'
+            if (r and arena_vids_for_b) else ""
+        )
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
                 f'{"The house bot" if is_house(b) else "Arena entry"}</p><h1>{esc(label(b))}</h1>'
                 f'<div class="tagrow">{"".join(tags)}</div><p class="small">{esc(" · ".join(facts))}{links}</p>{notes}'
                 f'</div></header><div class="tiles">{tiles}</div>'
-                + (f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
-                   + (f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
-                      f'comeback and worst loss' if r else
-                      'Featured Arena matches, replayed in the real game')
-                   + f'</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
-                   if feat else "")
+                + in_action_sec
                 + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
-                + (f'<section><div class="sechead"><h2>Arena matches</h2>'
-                   f'<span class="small">Featured Arena replays involving {esc(short(b))}</span></div>'
-                   f'{replay_grid(arena_vids_for_b, linked_bots=bot_pages)}</section>' if arena_vids_for_b else "")
+                + house_arena_sec
                 + aivat_html
                 + (f'<section><div class="sechead"><h2>'
                    + ("Record by character matchup (AIVAT)" if aivat_grid
@@ -2895,6 +2958,15 @@ SCRIPT = r"""<script>
       var sec = am.closest(".am-sec");
       if (sec) sec.querySelectorAll("[data-am-pane]").forEach(function (p) {
         p.hidden = p.getAttribute("data-am-pane") !== am.getAttribute("data-am-target");
+      });
+    }
+    var rp = e.target.closest("select[data-rp-select]");
+    if (rp) {
+      var rsec = rp.closest(".rp-sec");
+      if (rsec) rsec.querySelectorAll("[data-rp-pane]").forEach(function (p) {
+        var hide = p.getAttribute("data-rp-pane") !== rp.value;
+        if (hide) p.querySelectorAll("video").forEach(function (v) { v.pause(); });
+        p.hidden = hide;
       });
     }
   });
