@@ -106,6 +106,7 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func _split_folders(raw):" in wsbot
     assert "static func _zip_path_replaces_vanilla(ml, zip_path):" in wsbot
     assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
+    assert "if entries == null or entries.empty():" in wsbot
     assert '"_modZipFiles"' in wsbot
     assert "const VANILLA_ROOT_DIRS =" in wsbot
     assert "const VANILLA_ROOT_EXTS =" in wsbot

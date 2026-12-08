@@ -261,8 +261,8 @@ static func _zip_entries(ml, zip_path):
 
 static func _zip_path_replaces_vanilla(ml, zip_path):
 	var entries = _zip_entries(ml, str(zip_path))
-	# Fail closed when mounted archive entries are unavailable.
-	if entries == null:
+	# Fail closed when mounted archive entries are unavailable or empty (e.g. .pck packs gdunzip cannot list).
+	if entries == null or entries.empty():
 		return true
 	for raw in entries:
 		var p = str(raw).replace("\\", "/").to_lower()
