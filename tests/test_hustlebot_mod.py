@@ -91,6 +91,13 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func env_unsupported_reason():" in wsbot
     assert 'ui.get_node("%P1TurnTimer' not in wsbot
     assert 'ui.get_node("%P2TurnTimer' not in wsbot
+    # Keep panel tooltips compact (<= 4 lines, <= 33 chars/line) so none clip on 640x360.
+    for tip in re.findall(r'hint_tooltip\s*=\s*"((?:\\.|[^"\\])*)"', botplay):
+        lines = tip.replace("\\n", "\n").splitlines()
+        assert len(lines) <= 4 and all(len(ln) <= 33 for ln in lines), lines
+    for tip in re.findall(r'_row\([^\n]*,\s*\n?\s*"((?:\\.|[^"\\])*)"\)', botplay):
+        lines = tip.replace("\\n", "\n").splitlines()
+        assert len(lines) <= 4 and all(len(ln) <= 33 for ln in lines), lines
 
 
 def test_authored_docs_have_no_draft_or_internal_wording():
