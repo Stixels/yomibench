@@ -17,12 +17,15 @@ file's checksum). It is not covered by the MIT licence in LICENSE-HustleBot.txt.
    decompile or disassemble it, except where the law allows this despite this notice; redistribute it on its own;
    remove this notice.
 
-4. What it does on your PC. HustleBot starts it when you open its panel; it is ready in about 0.2 s. Its background
-   thinking workers run at below-normal priority (Light mode runs the whole engine at below-normal priority on one
-   thread; typically 50-100 MB of memory, briefly up to about 300 MB on its deepest thinking), starts no other program, opens no window, talks only to the game on this PC (127.0.0.1), goes to sleep
-   (exits) about a minute after the last HustleBot match, and exits when the game exits. It writes only to the game's
-   user folder (user://hustlebot/: a copy of itself, its status files and small logs). It keeps no record of your games,
-   sends nothing anywhere, and downloads nothing. Delete user://hustlebot/ to remove everything it made.
+4. What it does on your PC. HustleBot starts it when you open its panel; it is ready in about 0.2 s. In Full mode, its
+   main thread runs at normal priority on Windows and its extra thinking threads run at below-normal priority (up to 4
+   threads total, leaving cores free for the game; on Linux / Steam Deck it stays at low priority). In Light mode, the
+   whole engine runs at below-normal priority on one thread. It typically uses 50-100 MB of memory (briefly up to about
+   300 MB on its deepest thinking), starts no other program, opens no window, talks only to the game on this PC
+   (127.0.0.1), goes to sleep (exits) about a minute after the last HustleBot match, and exits when the game exits. It
+   writes only to the game's user folder (user://hustlebot/: a copy of itself, its status files and small logs). It
+   keeps no record of your games, sends nothing anywhere, and downloads nothing. Delete user://hustlebot/ to remove
+   everything it made.
 
 5. No warranty. It is provided "as is", without warranty of any kind. In no event shall the authors be liable for any
    claim, damages or other liability arising from its use.
