@@ -1,6 +1,6 @@
 {
   "candidate_set": "5",
-  "comment": "Candidate set 5 generation rules: candidate set 4's rules unchanged, plus four Cowboy additions, each behind its own switch in `set5` (yomisim docs/CANDIDATE_SET_5.md). With every switch off the lists equal set 4's. Angles in degrees, counterclockwise from toward the opponent, screen y down (y = -sin).",
+  "comment": "Candidate set 5 generation rules: candidate set 4's rules unchanged, plus four Cowboy additions, each behind its own switch in `set5`. With every switch off the lists equal set 4's. Angles in degrees, counterclockwise from toward the opponent, screen y down (y = -sin).",
   "xy_angles": [
     0,
     45,

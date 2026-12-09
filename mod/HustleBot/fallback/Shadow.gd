@@ -546,7 +546,7 @@ func resync_co(ui_game):
 	m._copy_real_to(own_real)
 	m.real = own_real
 	# the screen's fighters may hold a person's locked-in move for this turn: never kept in the copy (each preview
-	# submits its own candidates and nothing reads these before that; owner 12/1: the bot knows only THAT a person
+	# submits its own candidates and nothing reads these before that; the bot knows only THAT a person
 	# locked in, never what)
 	for f in [own_real.p1, own_real.p2]:
 		f.queued_action = null
