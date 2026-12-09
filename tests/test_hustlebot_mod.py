@@ -18,6 +18,20 @@ EXPECTED_FILES = {
     "README.txt",
     "LICENSE-HustleBot.txt",
     "NOTICE-engine.txt",
+    "fallback/Candidates.gd",
+    "fallback/CoGen.gd",
+    "fallback/FallbackHost.gd",
+    "fallback/Features.gd",
+    "fallback/Legality.gd",
+    "fallback/Nash.gd",
+    "fallback/Nn.gd",
+    "fallback/PolicyV1.gd",
+    "fallback/PyCompat.gd",
+    "fallback/Shadow.gd",
+    "fallback/SparseDO.gd",
+    "fallback/ValueNet.gd",
+    "fallback/YomiMatch.gd",
+    "fallback/candidate_rules_v5.json",
 }
 
 
@@ -25,7 +39,9 @@ def test_mod_contains_only_expected_frontend_files():
     actual = {
         p.relative_to(MOD).as_posix()
         for p in MOD.rglob("*")
-        if p.is_file() and not p.relative_to(MOD).as_posix().startswith("engine/")
+        if p.is_file()
+        and not p.relative_to(MOD).as_posix().startswith("engine/")
+        and not p.relative_to(MOD).as_posix().startswith("fallback/weights/")
     }
     assert actual == EXPECTED_FILES
 
@@ -48,7 +64,7 @@ def test_mod_main_does_not_extend_game_scripts():
 
 
 def test_process_and_network_apis_confined_to_engine_host_localhost():
-    for gd in sorted(MOD.glob("*.gd")):
+    for gd in sorted(MOD.rglob("*.gd")):
         text = gd.read_text(encoding="utf-8")
         for forbidden in ("HTTPRequest", "HTTPClient", "PacketPeerUDP", "WebSocketClient"):
             assert forbidden not in text, f"{gd.name} must not use {forbidden}"
@@ -165,7 +181,7 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert 'r.get("stop")' in wsbot
     assert 'signal match_notice(text)' in wsbot
     # Guard against Godot 4-only string methods in Godot 3.5 scripts.
-    for gd in sorted(MOD.glob("*.gd")):
+    for gd in sorted(MOD.rglob("*.gd")):
         txt = gd.read_text(encoding="utf-8")
         assert ".rfind(" not in txt, f"{gd.name} uses Godot 4 .rfind(); use .find_last()"
         assert not re.search(r'"[^"]*"\.join\(', txt), f"{gd.name} uses Godot 4 String.join(); use PoolStringArray().join()"
@@ -251,3 +267,35 @@ def test_docs_describe_difficulty_not_bot_style():
         assert "Bot style" not in text and "Strongest move" not in text, p.name
         for n in ("HustleBot", "Hard", "Intermediate", "Casual", "Beginner"):
             assert n in text, (p.name, n)
+
+
+def test_builtin_fallback_host_and_wiring():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    fb_host = (MOD / "fallback" / "FallbackHost.gd").read_text(encoding="utf-8")
+    sdo = (MOD / "fallback" / "SparseDO.gd").read_text(encoding="utf-8")
+    ym = (MOD / "fallback" / "YomiMatch.gd").read_text(encoding="utf-8")
+
+    # BotPlay wires FallbackHost only when EngineHost cannot start, capping tiers to Intermediate..Beginner.
+    assert 'preload("res://HustleBot/fallback/FallbackHost.gd")' in botplay
+    assert "func _using_fallback():" in botplay
+    assert "func _active_host():" in botplay
+    assert "func _sync_difficulty_items(use_fb):" in botplay
+    assert "set_item_disabled(i, dis)" in botplay
+
+    # FallbackHost verifies weights manifest (size + SHA-256), caps at Intermediate, enables carry_dirty & cogen.
+    assert 'const MAX_DIFFICULTY = "intermediate"' in fb_host
+    assert 'const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]' in fb_host
+    assert "get_sha256(" in fb_host
+    assert "_sh.m.carry_dirty = true" in fb_host
+    assert "_sh.cogen = true" in fb_host
+    assert "_locked_turn" in fb_host
+
+    # SparseDO v3 invariants: SeedFix (min_rank_n = seed_k), floor_mixed_strategy, no strongest style,
+    # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards.
+    assert "func floor_mixed_strategy(" in sdo
+    assert "strongest" not in sdo
+    assert "FRESH_COPY_SLICE_US" in sdo
+    assert "func _alive():" in sdo
+    assert "host.get(\"human_locked\") == true" in sdo
+    assert "_rank_co(state, seat, my_c, pool_k, us, seed_k)" in sdo
+    assert "var carry_dirty = false" in ym

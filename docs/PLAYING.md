@@ -30,11 +30,13 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 - **Simultaneous hidden turns:** Just like an online match, both sides choose at the same time and HustleBot's move
   stays hidden until you lock in yours. HustleBot never sees your queued move — it only learns *that* you locked in, and
   receives both players' inputs after the turn plays out.
-- **Self-contained offline engine:** On Windows and Linux / Steam Deck, the Workshop package bundles a local compiled
+- **Self-contained offline engine (with built-in fallback):** On Windows and Linux / Steam Deck, the Workshop package bundles a local compiled
   engine that starts in under a second, runs outside the game loop (reserving cores for the game, with extra thinking
   threads at low priority in Full mode and the whole engine at low priority on 1 thread in Light mode) so the game stays
   at full frame rate, sleeps automatically about a minute after your last HustleBot match, and exits when the game
-  closes.
+  closes. If the compiled engine is unavailable or blocked (for example on macOS, Android, or restricted PCs), HustleBot
+  automatically switches to its built-in GDScript mode (up to **Intermediate**, plus **Casual** and **Beginner**) with
+  zero external binaries.
 - **Strictly singleplayer & local-only:** HustleBot refuses to run in online matches, Steam lobbies, crossplay/LAN
   rooms, direct connect, spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are
   never touched.
