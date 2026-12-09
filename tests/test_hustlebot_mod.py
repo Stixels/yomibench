@@ -253,7 +253,7 @@ def test_difficulty_ladder_panel_wire_and_labels():
     assert 'opts.card_title.text = _bot_label() + " vs you"' in botplay
     assert 'return "HustleBot" if i <= 0 else "HustleBot (%s)" % DIFFICULTY_NAMES[i]' in botplay
     longest = max(len(f"HustleBot ({n}) vs you") for n in names[1:])
-    assert longest <= 40  # bottom-row half is 300 px on the 640x360 UI
+    assert longest <= 32  # status-bar half is 196 px on the 640x360 UI (31 chars measured 156 px)
     # Wire: match_start carries the difficulty; style stays "unpredictable" for older engines.
     assert 'var engine_difficulty = "hustlebot"' in wsbot
     assert '"difficulty": engine_difficulty,' in wsbot
@@ -261,34 +261,22 @@ def test_difficulty_ladder_panel_wire_and_labels():
     assert "engine_style" not in wsbot
 
 
-def test_status_bar_moves_to_top_strip_when_111_options_bar_is_open():
+def test_status_bar_sits_in_fixed_top_strip():
     botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
-    # Bottom row (OptionsBar hidden, collapsed or absent) keeps the original 640x360 geometry.
-    assert "const BAR_BOTTOM_L = Rect2(4, 346, 300, 12)" in botplay
-    assert "const BAR_BOTTOM_R = Rect2(336, 346, 300, 12)" in botplay
-    # Top strip (1.11 OptionsBar open): y=4 above the health bars, a 24 px centre gap, clear of the fighter names
-    # (P1 name text ends near x=101, P2's starts near x=537 at 640x360).
-    m_l = re.search(r"const BAR_TOP_L = Rect2\((\d+), (\d+), (\d+), (\d+)\)", botplay)
-    m_r = re.search(r"const BAR_TOP_R = Rect2\((\d+), (\d+), (\d+), (\d+)\)", botplay)
-    assert m_l and m_r
-    lx, ly, lw, lh = map(int, m_l.groups())
-    rx, ry, rw, rh = map(int, m_r.groups())
-    assert ly == ry == 4 and lh == rh == 12
-    assert lx >= 108 and rx + rw <= 532
-    assert lx + lw < 320 < rx
-    # Measured in Steam 1.11.0 at 640x360 the worst-case strings are 156 px / 146 px wide.
-    assert lw >= 160 and rw >= 150
-    # The bar no longer hides just because OptionsBar is visible; it picks a row instead.
-    assert "if ob != null and ob.is_visible_in_tree():\n\t\treturn false" not in botplay
-    assert "func _options_bar_open(main):" in botplay
-    assert 'str(c.name) != "BottomCollapseButton"' in botplay
-    assert "var top = _options_bar_open(main)" in botplay
-    assert "_place_bar(top, -1.0 if top else _bottom_obstacle_x(main))" in botplay
-    assert "status_l.align = Label.ALIGN_RIGHT if top else Label.ALIGN_LEFT" in botplay
-    assert "status_r.align = Label.ALIGN_LEFT if top else Label.ALIGN_RIGHT" in botplay
+    # One fixed place: the empty strip above the health bars at y=4, a 24 px centre gap, clear of the fighter names
+    # (P1 name text ends near x=101, P2's starts near x=537 at 640x360). Never the bottom row, where 1.11's options
+    # bar sits by default.
+    assert "status_l.rect_position = Vector2(112, 4)" in botplay
+    assert "status_l.rect_size = Vector2(196, 12)" in botplay
+    assert "status_l.align = Label.ALIGN_RIGHT" in botplay
+    assert "status_r.rect_position = Vector2(332, 4)" in botplay
+    assert "status_r.rect_size = Vector2(196, 12)" in botplay
+    assert "status_r.align" not in botplay
+    assert "346" not in botplay and "_place_bar" not in botplay and "OptionsBar" not in botplay
+    # Measured in Steam 1.11.0 at 640x360 the worst-case strings are 156 px / 146 px wide, inside 196 px.
     # Still hidden under the HustleBot panel/card/start cover, Pause and 1.11 modals, and with the HUD hidden.
     assert "if panel.visible or card.visible or start_cover.visible:" in botplay
-    assert 'if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:' in botplay
+    assert "if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:" in botplay
     for modal in ("%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
                   "%ModWarningWindow"):
         assert f'"{modal}"' in botplay

@@ -587,10 +587,15 @@ func _make_ui():
 	opts.back.connect("pressed", self, "_on_back_pressed")
 	row.add_child(opts.back)
 	panel.hide()
-	# Status bar: bottom row by default; _place_bar() moves it to the top-center strip when 1.11's OptionsBar is open.
+	# Status bar: the empty top strip above the health bars (640x360 UI), split 24 px either side of the centre and
+	# clear of both fighter names. It stays there whether the game's bottom options bar is open or collapsed.
 	status_l = Label.new()
+	status_l.rect_position = Vector2(112, 4)
+	status_l.rect_size = Vector2(196, 12)
+	status_l.align = Label.ALIGN_RIGHT
 	status_r = Label.new()
-	_place_bar(false, -1.0)
+	status_r.rect_position = Vector2(332, 4)
+	status_r.rect_size = Vector2(196, 12)
 	for l in [status_l, status_r]:
 		l.clip_text = true
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -857,16 +862,9 @@ func _char_button(css, name):
 
 # --- in-match status bar and post-match result card ---------------------------------------------------------------
 
-# 640x360 UI. Bottom row: split around the 1.10 bottom-center "^" button. Top row (1.11, OptionsBar open along the
-# bottom): the empty strip above the health bars, split 24 px either side of the centre, clear of both fighter names.
-const BAR_BOTTOM_L = Rect2(4, 346, 300, 12)
-const BAR_BOTTOM_R = Rect2(336, 346, 300, 12)
-const BAR_TOP_L = Rect2(112, 4, 196, 12)
-const BAR_TOP_R = Rect2(332, 4, 196, 12)
 # 1.11 modals that cover the match; the status bar hides under them like it does under Pause.
 const BAR_MODALS = ["%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
 		"%ModWarningWindow"]
-var bar_key = ""
 
 
 func _bar_room(main):
@@ -882,52 +880,10 @@ func _bar_room(main):
 	return true
 
 
-# True while 1.11's OptionsBar shows its buttons along the bottom row. Collapsed, only BottomCollapseButton is left.
-func _options_bar_open(main):
-	var ob = main.get_node_or_null("%OptionsBar")
-	if ob == null or not ob.is_visible_in_tree():
-		return false
-	for c in ob.get_children():
-		if c is Control and c.visible and str(c.name) != "BottomCollapseButton":
-			return true
-	return false
-
-
-# Left edge of a visible collapsed-bar button on the bottom row, so the right label ends before it; -1 if none.
-func _bottom_obstacle_x(main):
-	var cb = main.get_node_or_null("%BottomCollapseButton")
-	if cb == null or not cb.is_visible_in_tree():
-		return -1.0
-	var r = cb.get_global_rect()
-	if r.end.y < BAR_BOTTOM_R.position.y or r.position.x > BAR_BOTTOM_R.end.x or r.end.x < BAR_BOTTOM_R.position.x:
-		return -1.0
-	return r.position.x
-
-
-func _place_bar(top, avoid_x):
-	var key = "%s:%d" % [str(top), int(avoid_x)]
-	if key == bar_key:
-		return
-	bar_key = key
-	var rl = BAR_TOP_L if top else BAR_BOTTOM_L
-	var rr = BAR_TOP_R if top else BAR_BOTTOM_R
-	if not top and avoid_x >= 0.0:
-		rr.size.x = clamp(avoid_x - 4.0 - rr.position.x, 0.0, rr.size.x)
-	status_l.rect_position = rl.position
-	status_l.rect_size = rl.size
-	status_r.rect_position = rr.position
-	status_r.rect_size = rr.size
-	# Top row: both halves hug the centre gap; bottom row: each half hugs its screen edge.
-	status_l.align = Label.ALIGN_RIGHT if top else Label.ALIGN_LEFT
-	status_r.align = Label.ALIGN_LEFT if top else Label.ALIGN_RIGHT
-
-
 func _bar_frame(main, g):
 	if not _bar_room(main):
 		_bar("", "")
 		return
-	var top = _options_bar_open(main)
-	_place_bar(top, -1.0 if top else _bottom_obstacle_x(main))
 	var right = bot.status_text()
 	var show_est = bool(session.get("show_estimate", prefs.show_estimate))
 	if show_est and bot.shown_win_est != null and is_instance_valid(g) and not g.game_finished:

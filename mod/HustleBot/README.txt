@@ -22,9 +22,8 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   that only changes the preview.
 - The status bar says what it is doing: "HustleBot: thinking...", "HustleBot: locked in" (it has chosen; you won't see
   what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
-  chosen and waits for you, its clock is stopped. The status bar sits along the bottom of the screen, or across the
-  top between the fighter names while the game's bottom options bar (Predictions, Nudge, Playback...) is open, and
-  hides automatically when Pause is open or the HUD is hidden.
+  chosen and waits for you, its clock is stopped. The status bar sits across the top of the screen between the
+  fighter names, and hides automatically when Pause is open or the HUD is hidden.
 - After the match: Rematch (the same choices again), Change settings (returns directly to HustleBot's panel), Main menu,
   or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
