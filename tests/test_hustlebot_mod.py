@@ -18,6 +18,20 @@ EXPECTED_FILES = {
     "README.txt",
     "LICENSE-HustleBot.txt",
     "NOTICE-engine.txt",
+    "fallback/Candidates.gd",
+    "fallback/CoGen.gd",
+    "fallback/FallbackHost.gd",
+    "fallback/Features.gd",
+    "fallback/Legality.gd",
+    "fallback/Nash.gd",
+    "fallback/Nn.gd",
+    "fallback/PolicyV1.gd",
+    "fallback/PyCompat.gd",
+    "fallback/Shadow.gd",
+    "fallback/SparseDO.gd",
+    "fallback/ValueNet.gd",
+    "fallback/YomiMatch.gd",
+    "fallback/candidate_rules_v5.json",
 }
 
 
@@ -25,7 +39,9 @@ def test_mod_contains_only_expected_frontend_files():
     actual = {
         p.relative_to(MOD).as_posix()
         for p in MOD.rglob("*")
-        if p.is_file() and not p.relative_to(MOD).as_posix().startswith("engine/")
+        if p.is_file()
+        and not p.relative_to(MOD).as_posix().startswith("engine/")
+        and not p.relative_to(MOD).as_posix().startswith("fallback/weights/")
     }
     assert actual == EXPECTED_FILES
 
@@ -47,7 +63,7 @@ def test_mod_main_does_not_extend_game_scripts():
 
 
 def test_process_and_network_apis_confined_to_engine_host_localhost():
-    for gd in sorted(MOD.glob("*.gd")):
+    for gd in sorted(MOD.rglob("*.gd")):
         text = gd.read_text(encoding="utf-8")
         for forbidden in ("HTTPRequest", "HTTPClient", "PacketPeerUDP", "WebSocketClient"):
             assert forbidden not in text, f"{gd.name} must not use {forbidden}"
@@ -113,7 +129,7 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert 'r.get("stop")' in wsbot
     assert 'signal match_notice(text)' in wsbot
     # Guard against Godot 4-only string methods in Godot 3.5 scripts.
-    for gd in sorted(MOD.glob("*.gd")):
+    for gd in sorted(MOD.rglob("*.gd")):
         txt = gd.read_text(encoding="utf-8")
         assert ".rfind(" not in txt, f"{gd.name} uses Godot 4 .rfind(); use .find_last()"
         assert not re.search(r'"[^"]*"\.join\(', txt), f"{gd.name} uses Godot 4 String.join(); use PoolStringArray().join()"
@@ -199,3 +215,86 @@ def test_docs_describe_difficulty_not_bot_style():
         assert "Bot style" not in text and "Strongest move" not in text, p.name
         for n in ("HustleBot", "Hard", "Intermediate", "Casual", "Beginner"):
             assert n in text, (p.name, n)
+
+
+def test_builtin_fallback_host_and_wiring():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    fb_host = (MOD / "fallback" / "FallbackHost.gd").read_text(encoding="utf-8")
+    sdo = (MOD / "fallback" / "SparseDO.gd").read_text(encoding="utf-8")
+    ym = (MOD / "fallback" / "YomiMatch.gd").read_text(encoding="utf-8")
+
+    # BotPlay wires FallbackHost only when EngineHost cannot start, capping tiers to Intermediate..Beginner,
+    # keeping saved native prefs.difficulty intact, and isolating _stop_detail() from native engine errors.
+    assert 'preload("res://HustleBot/fallback/FallbackHost.gd")' in botplay
+    assert "func _using_fallback():" in botplay
+    assert "func _active_host():" in botplay
+    assert "func _sync_difficulty_items(use_fb):" in botplay
+    assert "set_item_disabled(i, dis)" in botplay
+    assert "if not _forced_fb_diff:" in botplay
+    assert "elif engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:" in botplay
+    assert "engine_host.retry_if_blocked()" in botplay
+    assert botplay.index("engine_host.retry_if_blocked()") < botplay.index("_fill_panel()", botplay.index("func _open_panel"))
+
+    # FallbackHost verifies weights manifest fail-closed (safe filename + positive size + 64-hex SHA-256),
+    # cleans up Shadow via recover()+free_copy(), calls idle_freeze(), and checks full snapshot sync.
+    assert 'const MAX_DIFFICULTY = "intermediate"' in fb_host
+    assert 'const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]' in fb_host
+    assert "get_sha256(" in fb_host
+    assert "func _is_hex64(" in fb_host
+    assert "func _safe_filename(" in fb_host
+    assert "_sh.recover()" in fb_host
+    assert "_sh.free_copy()" in fb_host
+    assert "_sh.cleanup(" not in fb_host
+    assert "_sh.idle_freeze()" in fb_host
+    assert "_sh.m.carry_dirty = true" in fb_host
+    assert "_sh.cogen = true" in fb_host
+    assert "_locked_turn" in fb_host
+
+    # Every `_sh.<method>(` called in FallbackHost must exist in Shadow.gd (or Node).
+    shadow_txt = (MOD / "fallback" / "Shadow.gd").read_text(encoding="utf-8")
+    shadow_methods = set(re.findall(r"^(?:static )?func ([A-Za-z0-9_]+)\(", shadow_txt, re.MULTILINE))
+    node_methods = {"queue_free", "free", "add_child", "remove_child", "get_tree", "get_parent", "set_process"}
+    called_sh = set(re.findall(r"_sh\.([A-Za-z0-9_]+)\(", fb_host))
+    missing_sh = called_sh - shadow_methods - node_methods
+    assert not missing_sh, f"FallbackHost calls nonexistent Shadow methods: {missing_sh}"
+
+    # Every unguarded `load(dir + "/X.gd")` in fallback/ must exist in EXPECTED_FILES.
+    val_txt = (MOD / "fallback" / "ValueNet.gd").read_text(encoding="utf-8")
+    assert 'load(dir + "/FeaturesExt.gd")' not in val_txt
+    for gd in sorted((MOD / "fallback").glob("*.gd")):
+        txt = gd.read_text(encoding="utf-8")
+        for target in re.findall(r'load\([A-Za-z0-9_]+\s*\+\s*"/([^"]+\.gd)"\)', txt):
+            if target in ("ActionSpace.gd", "Candidates4.gd", "Candidates2.gd", "ObsExt.gd", "FeaturesExt.gd"):
+                continue  # optional/unused paths only loaded on explicit opt-in or file_exists check
+            assert f"fallback/{target}" in EXPECTED_FILES, f"{gd.name} loads missing fallback/{target}"
+
+    # SparseDO v3 invariants: SeedFix (min_rank_n = seed_k), floor_mixed_strategy, no strongest style,
+    # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards, and deadline-safe shells.
+    assert "func floor_mixed_strategy(" in sdo
+    assert "strongest" not in sdo
+    assert "FRESH_COPY_SLICE_US" in sdo
+    assert "func _alive():" in sdo
+    assert "host.get(\"human_locked\") == true" in sdo
+    assert "_rank_co(state, seat, my_c, pool_k, us, seed_k)" in sdo
+    assert "var carry_dirty = false" in ym
+    assert "var fill_ok_m = true" in sdo and "var fill_ok_o = true" in sdo and "var fill_ok_t = true" in sdo
+    assert "var shell_ok = true" in sdo
+
+    # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
+    # adaptive post-lock / startup slicing, and honest post-lock status text.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert "const FALLBACK_CAP_S = 18.0" in botplay
+    assert "bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S" in botplay
+    assert "const POST_LOCK_SLICE_US = 8000" in fb_host
+    assert "const START_SLICE_US = 12000" in fb_host
+    assert "const HARD_CAP_S = 13.5" in fb_host
+    assert "const CLOCK_MARGIN_S = 3.0" in fb_host
+    assert '"temp": 0.012,' in fb_host
+    assert "func lock_grace_s():" in fb_host
+    assert fb_host.index("var req_t0_us = OS.get_ticks_usec()") < fb_host.index("_sh.step_co(inps)")
+    assert 'engine.has_method("lock_grace_s")' in wsbot
+    assert 'return "HustleBot: finishing..."' in wsbot
+
+    # CoGen must check _alive() after every yield.
+    cogen = (MOD / "fallback" / "CoGen.gd").read_text(encoding="utf-8")
+    assert cogen.count('yield(p, "completed")') == cogen.count("if not _alive(g, host, ctx):")

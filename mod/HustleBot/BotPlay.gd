@@ -67,14 +67,17 @@ const RANKED = {
 }
 const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
+const FALLBACK_CAP_S = 18.0  # matches native cap; 10.5 s cushion beyond FallbackHost's 13.5 s cap before 24 s WsBot timeout
 const ENGINE_DEV = false  # dev test builds only; never true in releases
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 const BOT_STYLE = preload("res://HustleBot/BotStyle.gd")
 const ENGINE_HOST_SCRIPT = preload("res://HustleBot/EngineHost.gd")
+const FALLBACK_HOST_SCRIPT = preload("res://HustleBot/fallback/FallbackHost.gd")
 
 var bot = null               # WsBot instance created on first match
 var engine_host = null       # EngineHost managing the local compiled engine process
+var fallback_host = null     # Pure-GDScript fallback host (up to Intermediate) when native engine is unavailable
 var engine_wire_log = false  # dev builds only: [bot] debug_wire_log=true
 var failed = ""
 var seen_game_id = 0
@@ -109,6 +112,8 @@ var card = null
 var card_at = 0
 var match_over_seen = false
 var session_game = 0
+var _fb_ui_active = false
+var _forced_fb_diff = false
 
 
 func _ready():
@@ -120,8 +125,19 @@ func _ready():
 	engine_host.wire_log = engine_wire_log
 	engine_host.cpu_mode = "light"
 	add_child(engine_host)
+	fallback_host = FALLBACK_HOST_SCRIPT.new()
+	fallback_host.name = "FallbackHost"
+	add_child(fallback_host)
 	set_process(true)
 	set_process_input(true)
+
+
+func _using_fallback():
+	return not engine_host.can_start() and fallback_host != null and fallback_host.can_start()
+
+
+func _active_host():
+	return fallback_host if _using_fallback() else engine_host
 
 
 # --- settings -----------------------------------------------------------------------------------------------------
@@ -221,23 +237,27 @@ func _maybe_begin_match(main, g):
 		return
 	if md.get("p2_dummy", false):
 		return
-	if not engine_host.can_start():
+	var host = _active_host()
+	if not host.can_start():
 		_notice(main, "HustleBot's engine is unavailable: " + engine_host.public_reason())
 		return
 	if bot == null and not _make_bot():
 		return
 	var difficulty = _difficulty()
+	if host == fallback_host and not (difficulty in FALLBACK_HOST_SCRIPT.ALLOWED_DIFFICULTIES):
+		difficulty = FALLBACK_HOST_SCRIPT.MAX_DIFFICULTY
+		session["difficulty"] = difficulty
 	var mode = str(session.get("mode", prefs.mode))
 	# Lower tiers already answer fast on 1 thread: no pondering, no think-time countdown.
 	var full = difficulty == "hustlebot" and mode != "light"
 	var show_est = bool(session.get("show_estimate", prefs.show_estimate))
-	engine_host.ensure_started()
-	bot.engine = engine_host
+	host.ensure_started()
+	bot.engine = host
 	bot.engine_difficulty = difficulty
 	bot.engine_use_think_time = full
 	bot.engine_cpu_mode = ("full" if full else "light")
 	bot.engine_show_estimate = show_est
-	bot.engine_cap_s = ENGINE_CAP_S
+	bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S
 	match_over_seen = false
 	session_game = g.get_instance_id()
 	bot.begin_match(main, [false, true])
@@ -260,7 +280,10 @@ func _on_match_notice(text):
 
 
 func _stop_detail(why):
-	if engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:
+	if bot != null and bot.engine == fallback_host:
+		if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_FAILED:
+			return fallback_host.public_reason()
+	elif engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:
 		return engine_host.public_reason()
 	var w = why
 	for prefix in ["engine stopped: ", "bot error: "]:
@@ -333,9 +356,18 @@ func _menu_frame(main):
 	if panel.visible and opts.has("engine"):
 		var env_why = WSBOT_SCRIPT.env_unsupported_reason()
 		var et = ""
-		var can_play = env_why == "" and engine_host.can_start()
+		var use_fb = _using_fallback()
+		_sync_difficulty_items(use_fb)
+		var host = _active_host()
+		var can_play = env_why == "" and host.can_start()
 		if env_why != "":
 			et = "HustleBot is off: " + env_why
+		elif use_fb:
+			if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_OFF:
+				fallback_host.ensure_started()
+			et = fallback_host.status_text()
+			if engine_host.fail_code == ENGINE_HOST_SCRIPT.FAIL_BLOCKED:
+				et += "\n" + engine_host.panel_reason()
 		else:
 			match engine_host.state:
 				ENGINE_HOST_SCRIPT.STATE_READY:
@@ -444,12 +476,12 @@ func _open_panel(main):
 	if mm != null and mm.visible:
 		mm.hide()
 		menu_hidden_by_panel = true
-	_fill_panel()
-	panel.show()
-	opts.start.grab_focus()
 	if WSBOT_SCRIPT.env_unsupported_reason() == "":
 		engine_host.retry_if_blocked()
 		engine_host.ensure_started()
+	_fill_panel()
+	panel.show()
+	opts.start.grab_focus()
 
 
 func _close_panel(main = null):
@@ -614,17 +646,48 @@ func _row(box, text, items, tip):
 
 # Bot mode only changes the HustleBot tier, so grey it out (choice kept) for the lower tiers.
 func _on_difficulty_selected(idx):
+	_forced_fb_diff = false
 	var top = DIFFICULTY_KEYS[max(0, idx)] == "hustlebot"
 	opts.mode.disabled = not top
 	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
 
 
+func _sync_difficulty_items(use_fb):
+	if not opts.has("difficulty"):
+		return
+	var need_update = false
+	for i in range(DIFFICULTY_KEYS.size()):
+		var dis = use_fb and not (DIFFICULTY_KEYS[i] in FALLBACK_HOST_SCRIPT.ALLOWED_DIFFICULTIES)
+		if opts.difficulty.is_item_disabled(i) != dis:
+			opts.difficulty.set_item_disabled(i, dis)
+			need_update = true
+	if use_fb and opts.difficulty.is_item_disabled(max(0, opts.difficulty.selected)):
+		var fb_idx = max(0, DIFFICULTY_KEYS.find(FALLBACK_HOST_SCRIPT.MAX_DIFFICULTY))
+		opts.difficulty.select(fb_idx)
+		_forced_fb_diff = true
+		need_update = true
+	elif not use_fb and _fb_ui_active and _forced_fb_diff:
+		# Native engine recovered: restore the player's saved native difficulty.
+		opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
+		_forced_fb_diff = false
+		need_update = true
+	_fb_ui_active = use_fb
+	if need_update:
+		var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
+		opts.mode.disabled = not top
+		opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
+
+
 func _fill_panel():
+	_forced_fb_diff = false
 	opts.p1.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p1))))
 	opts.p2.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p2))))
 	opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
 	opts.mode.select(max(0, MODE_KEYS.find(str(prefs.mode))))
-	_on_difficulty_selected(opts.difficulty.selected)
+	_sync_difficulty_items(_using_fallback())
+	var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
+	opts.mode.disabled = not top
+	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
 	opts.show_estimate.pressed = bool(prefs.show_estimate)
 
 
@@ -632,7 +695,8 @@ func _on_start_pressed():
 	var names = CHARS + [RANDOM]
 	prefs.p1 = names[max(0, opts.p1.selected)]
 	prefs.p2 = names[max(0, opts.p2.selected)]
-	prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
+	if not _forced_fb_diff:
+		prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
 	prefs.mode = MODE_KEYS[max(0, opts.mode.selected)]
 	prefs.show_estimate = opts.show_estimate.pressed
 	_save_cfg()
@@ -643,7 +707,7 @@ func _on_start_pressed():
 		last_refusal = env_why
 		refusals += 1
 		return
-	if not engine_host.can_start():
+	if not _active_host().can_start():
 		return
 	var why = online_reason(null, false)
 	if why != "" or main == null or not main.has_method("_on_match_ready"):
@@ -666,7 +730,7 @@ func _start(main):
 		if is_instance_valid(main) and main.has_method("_on_match_ready"):
 			_refused(main, env_why)
 		return
-	if not engine_host.can_start():
+	if not _active_host().can_start():
 		if is_instance_valid(main) and main.has_method("_on_match_ready"):
 			_notice(main, "HustleBot's engine is unavailable: " + engine_host.public_reason())
 		return
