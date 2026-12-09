@@ -24,6 +24,8 @@ const WATCHDOG_S = 30.0
 const ENGINE_MATCH_S = 15.0
 const ENGINE_GRACE_S = 6.0
 const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout never races watchdog Continue
+const ENGINE_LOCK_GRACE_S = 1.5   # matches ENGINE_THINK ("ranked") base & post-lock grace window
+const LOCKIN_DEBOUNCE_S = 0.25    # mirrors multiplayer's 0.25 s Spacebar lock-in delay
 const ENGINE_THINK = "ranked"
 const GAME_VERSION = "1.10.0-steam"
 const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
@@ -40,6 +42,7 @@ var panels = [null, null]
 var phase = PHASE_IDLE
 var inputs_at = {}
 var lockin_tick = [-1000, -1000]
+var lockin_usec = [0, 0]
 var decision_tick = -1000
 var decision_msec = 0
 var decision_usec = 0
@@ -59,6 +62,7 @@ var result = {}
 var refused = ""
 var watchdogs = 0
 var panel_saved = [null, null]
+var human_shortcut_saved = [null, null]
 var panels_restored = false
 var vanilla_states = [null, null]
 var modded_states = [{}, {}]
@@ -87,6 +91,8 @@ var engine_stats = {"decisions": 0, "fallback_turn": -1, "fallback_why": "", "th
 
 func setup():
 	pause_mode = PAUSE_MODE_PROCESS
+	# Run after ActionButtons._process (priority 0), which re-applies SelectButton.shortcut each frame.
+	process_priority = 1
 	set_process(true)
 
 
@@ -102,6 +108,7 @@ func begin_match(main_, seats_):
 	_restore_panels()
 	panels = [null, null]
 	panel_saved = [null, null]
+	human_shortcut_saved = [null, null]
 	panels_restored = false
 	vanilla_states = [null, null]
 	modded_states = [{}, {}]
@@ -111,6 +118,7 @@ func begin_match(main_, seats_):
 	game = null
 	inputs_at = {}
 	lockin_tick = [-1000, -1000]
+	lockin_usec = [0, 0]
 	decision_tick = -1000
 	picks = [null, null]
 	pick_extra = [null, null]
@@ -459,6 +467,7 @@ func _play_frame():
 	_hide_modded_buttons()
 	if game.game_paused and game.is_waiting_on_player() and game.p1_turn and game.p2_turn and game.current_tick != decision_tick:
 		_decision()
+	_sync_human_lockin_shortcut()
 	# Backfill any turn inputs missed by signals from ReplayManager once the turn starts executing.
 	if decision_tick >= 0 and not game.game_paused and inputs_at.has(decision_tick):
 		var ia = inputs_at[decision_tick]
@@ -521,7 +530,14 @@ func status_text():
 	if held:
 		return "HustleBot: locked in"
 	if _person_locked():
-		var left = (cur.get("hard_abs_us", 0) - OS.get_ticks_usec()) / 1e6
+		var hard_us = cur.get("hard_abs_us", 0)
+		var target_us = hard_us
+		var p = _person_seat()
+		if p >= 0 and lockin_usec[p] > 0:
+			var start_us = engine_sent_usec if engine_sent_tick == decision_tick and engine_sent_usec > 0 else decision_usec
+			var lock_us = max(start_us, lockin_usec[p]) + int(ENGINE_LOCK_GRACE_S * 1e6)
+			target_us = min(hard_us, lock_us) if hard_us > 0 else lock_us
+		var left = (target_us - OS.get_ticks_usec()) / 1e6
 		return "HustleBot: finishing... %d s" % int(ceil(max(0.0, left)))
 	return "HustleBot: thinking..."
 
@@ -553,6 +569,39 @@ func _log_for(tick):
 	return null
 
 
+# Mirrors multiplayer's 0.25 s Spacebar lock-in delay on the human panel so rapid turns cannot be
+# accidentally Space-locked before the player sees the new turn; clicking Lock In stays immediate.
+# Depends on process_priority = 1 so _play_frame() clears SelectButton.shortcut after ActionButtons._process.
+func _sync_human_lockin_shortcut():
+	if phase != PHASE_PLAYING or not is_instance_valid(game) or game.game_finished:
+		return
+	var p = _person_seat()
+	if p < 0:
+		return
+	var panel = panels[p]
+	if panel == null or not is_instance_valid(panel):
+		human_shortcut_saved[p] = null
+		return
+	if not game.game_paused or not game.is_waiting_on_player():
+		human_shortcut_saved[p] = null
+		return
+	var sel = panel.get_node_or_null("%SelectButton")
+	if sel == null or not panel.active or sel.disabled or lockin_tick[p] == game.current_tick:
+		human_shortcut_saved[p] = null
+		return
+	var in_window = (game.current_tick != decision_tick) or ((OS.get_ticks_usec() - decision_usec) / 1e6 < LOCKIN_DEBOUNCE_S)
+	if in_window:
+		if sel.shortcut != null:
+			human_shortcut_saved[p] = sel.shortcut
+			sel.shortcut = null
+		if sel.has_focus():
+			sel.release_focus()
+	elif human_shortcut_saved[p] != null:
+		if sel.shortcut == null:
+			sel.shortcut = human_shortcut_saved[p]
+		human_shortcut_saved[p] = null
+
+
 # --- turn handling and action submission --------------------------------------------------------------------------
 
 func _decision():
@@ -570,6 +619,11 @@ func _decision():
 	for s in range(2):
 		if seats[s]:
 			cur["clock_open_s_%d" % (s + 1)] = _clock_left(s + 1)
+		elif lockin_tick[s] == decision_tick:
+			cur["lockin_ms_%d" % (s + 1)] = 0
+			var ia = inputs_at.get(decision_tick)
+			if ia != null and ia[s] != null:
+				cur["played_%d" % (s + 1)] = ia[s].action
 	turn_log.append(cur)
 	turn += 1
 
@@ -610,6 +664,7 @@ func _on_input(_action, _data, _extra, id):
 		return
 	var t = game.current_tick
 	lockin_tick[id - 1] = t
+	lockin_usec[id - 1] = OS.get_ticks_usec()
 	if engine_mode and engine_wait and not seats[id - 1] and engine_sent_tick == t and engine != null:
 		engine.notify({"type": "locked_in", "turn": engine_turn - 1})
 	var f = _fighter(id - 1)
@@ -711,6 +766,12 @@ func match_summary():
 func _restore_panels():
 	for s in range(2):
 		var p = panels[s]
+		if human_shortcut_saved[s] != null:
+			if p != null and is_instance_valid(p) and p.get("active"):
+				var hsel = p.get_node_or_null("%SelectButton")
+				if hsel != null and not hsel.disabled and hsel.shortcut == null:
+					hsel.shortcut = human_shortcut_saved[s]
+			human_shortcut_saved[s] = null
 		if not seats[s] and not modded_states[s].empty() and p != null and is_instance_valid(p) and is_instance_valid(p.get("fighter")) and p.get("active") and p.has_method("update_buttons"):
 			p.update_buttons(false)
 		if panel_saved[s] == null or p == null or not is_instance_valid(p):
@@ -1058,12 +1119,16 @@ func _clock_turn_start():
 		for t in [ui.p1_turn_timer, ui.p2_turn_timer]:
 			if t.time_left < ui.MIN_TURN_TIME:
 				t.start(ui.MIN_TURN_TIME)
-	ui.p1_turn_timer.paused = false
-	ui.p2_turn_timer.paused = false
-	for node_path in ["%P1TurnTimerBar", "%P2TurnTimerBar"]:
-		var n = ui.get_node_or_null(node_path)
-		if n != null:
-			n.show()
+	var bars = ["%P1TurnTimerBar", "%P2TurnTimerBar"]
+	for id in [1, 2]:
+		var locked = lockin_tick[id - 1] == decision_tick
+		_turn_timer(id).paused = locked
+		var bar = ui.get_node_or_null(bars[id - 1])
+		if bar != null:
+			if locked:
+				bar.hide()
+			else:
+				bar.show()
 
 
 func _on_clock_timeout(id):
