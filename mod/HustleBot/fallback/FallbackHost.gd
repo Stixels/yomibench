@@ -18,7 +18,7 @@ const STATE_FAILED = "failed"
 
 const MAX_DIFFICULTY = "intermediate"
 const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]
-const FALLBACK_ENABLED = true
+const FALLBACK_ENABLED = false  # gate on after 1.11.0 Steam runtime E2E verification
 const SLICE_US = 5000
 const HARD_CAP_S = 12.0
 

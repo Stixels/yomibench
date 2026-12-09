@@ -291,6 +291,7 @@ def test_builtin_fallback_host_and_wiring():
     # cleans up Shadow via recover()+free_copy(), calls idle_freeze(), and checks full snapshot sync.
     assert 'const MAX_DIFFICULTY = "intermediate"' in fb_host
     assert 'const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]' in fb_host
+    assert "const FALLBACK_ENABLED = false" in fb_host  # gated off until 1.11.0 Steam runtime E2E runs
     assert "get_sha256(" in fb_host
     assert "func _is_hex64(" in fb_host
     assert "func _safe_filename(" in fb_host
