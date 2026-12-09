@@ -12,6 +12,12 @@ var no_yield = false  # debug: never pause (one block, as generate() runs)
 var yield_at = {"moves": true, "builds": true, "meta": true}  # which loops may pause
 
 
+func _alive(g, host, ctx):
+	if host.get("abort_requested") == true:
+		return false
+	return is_instance_valid(g) and is_instance_valid(g.fighter) and is_instance_valid(ctx) and is_instance_valid(ctx.m)
+
+
 func _cp(host, ctx, where = "moves"):
 	if not no_yield and yield_at.get(where, true) and host.over():
 		return host.pause(ctx)
@@ -54,6 +60,8 @@ func generate_co(g, host, ctx):
 		var p = _cp(host, ctx)
 		if p:
 			yield(p, "completed")
+			if not _alive(g, host, ctx):
+				return []
 	for k in range(1, cont_sets.size()):
 		if not g._changes_input(cont_sets[k]):
 			continue
@@ -94,6 +102,8 @@ func generate_co(g, host, ctx):
 				var p = _cp(host, ctx, "builds")
 				if p:
 					yield(p, "completed")
+					if not _alive(g, host, ctx):
+						return []
 	if g.d5.applies:
 		if g._s5("gun_aim_fine"):
 			g._set_fans(out)
@@ -105,6 +115,8 @@ func generate_co(g, host, ctx):
 			var p = _cp(host, ctx, "meta")
 			if p:
 				yield(p, "completed")
+				if not _alive(g, host, ctx):
+					return []
 	if g.set7.get("multi_xy", false):
 		for c in out:
 			g._l3_meta(c, g.recipes[c.id])

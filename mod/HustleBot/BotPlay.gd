@@ -111,6 +111,8 @@ var card = null
 var card_at = 0
 var match_over_seen = false
 var session_game = 0
+var _fb_ui_active = false
+var _forced_fb_diff = false
 
 
 func _ready():
@@ -277,9 +279,10 @@ func _on_match_notice(text):
 
 
 func _stop_detail(why):
-	if bot != null and bot.engine == fallback_host and fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_FAILED:
-		return fallback_host.public_reason()
-	if engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:
+	if bot != null and bot.engine == fallback_host:
+		if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_FAILED:
+			return fallback_host.public_reason()
+	elif engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:
 		return engine_host.public_reason()
 	var w = why
 	for prefix in ["engine stopped: ", "bot error: "]:
@@ -362,6 +365,8 @@ func _menu_frame(main):
 			if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_OFF:
 				fallback_host.ensure_started()
 			et = fallback_host.status_text()
+			if engine_host.fail_code == ENGINE_HOST_SCRIPT.FAIL_BLOCKED:
+				et += "\n" + engine_host.panel_reason()
 		else:
 			match engine_host.state:
 				ENGINE_HOST_SCRIPT.STATE_READY:
@@ -470,12 +475,12 @@ func _open_panel(main):
 	if mm != null and mm.visible:
 		mm.hide()
 		menu_hidden_by_panel = true
-	_fill_panel()
-	panel.show()
-	opts.start.grab_focus()
 	if WSBOT_SCRIPT.env_unsupported_reason() == "":
 		engine_host.retry_if_blocked()
 		engine_host.ensure_started()
+	_fill_panel()
+	panel.show()
+	opts.start.grab_focus()
 
 
 func _close_panel(main = null):
@@ -640,6 +645,7 @@ func _row(box, text, items, tip):
 
 # Bot mode only changes the HustleBot tier, so grey it out (choice kept) for the lower tiers.
 func _on_difficulty_selected(idx):
+	_forced_fb_diff = false
 	var top = DIFFICULTY_KEYS[max(0, idx)] == "hustlebot"
 	opts.mode.disabled = not top
 	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
@@ -657,18 +663,30 @@ func _sync_difficulty_items(use_fb):
 	if use_fb and opts.difficulty.is_item_disabled(max(0, opts.difficulty.selected)):
 		var fb_idx = max(0, DIFFICULTY_KEYS.find(FALLBACK_HOST_SCRIPT.MAX_DIFFICULTY))
 		opts.difficulty.select(fb_idx)
+		_forced_fb_diff = true
 		need_update = true
+	elif not use_fb and _fb_ui_active and _forced_fb_diff:
+		# Native engine recovered: restore the player's saved native difficulty.
+		opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
+		_forced_fb_diff = false
+		need_update = true
+	_fb_ui_active = use_fb
 	if need_update:
-		_on_difficulty_selected(opts.difficulty.selected)
+		var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
+		opts.mode.disabled = not top
+		opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
 
 
 func _fill_panel():
+	_forced_fb_diff = false
 	opts.p1.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p1))))
 	opts.p2.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p2))))
 	opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
 	opts.mode.select(max(0, MODE_KEYS.find(str(prefs.mode))))
 	_sync_difficulty_items(_using_fallback())
-	_on_difficulty_selected(opts.difficulty.selected)
+	var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
+	opts.mode.disabled = not top
+	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
 	opts.show_estimate.pressed = bool(prefs.show_estimate)
 
 
@@ -676,7 +694,8 @@ func _on_start_pressed():
 	var names = CHARS + [RANDOM]
 	prefs.p1 = names[max(0, opts.p1.selected)]
 	prefs.p2 = names[max(0, opts.p2.selected)]
-	prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
+	if not _forced_fb_diff:
+		prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
 	prefs.mode = MODE_KEYS[max(0, opts.mode.selected)]
 	prefs.show_estimate = opts.show_estimate.pressed
 	_save_cfg()
