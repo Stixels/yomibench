@@ -274,11 +274,11 @@ func _stop_detail(why):
 		var t_str = w.substr("it lost sync at turn ".length()).strip_edges()
 		var msg = "lost sync with the game at turn %s" % t_str
 		if _maybe_mod_conflict():
-			return msg + "; another active mod may have changed a move"
+			return msg + "; another active mod (including skin/UI mods) may have changed game state"
 		return msg
 	if w.begins_with("it lost sync"):
 		if _maybe_mod_conflict():
-			return "lost sync with the game; another active mod may have changed a move"
+			return "lost sync with the game; another active mod (including skin/UI mods) may have changed game state"
 		return "lost sync with the game"
 	if w.begins_with("it refused the match") or w.find("plays the ranked settings only") >= 0:
 		return "match settings didn't match ranked"

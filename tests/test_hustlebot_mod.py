@@ -84,6 +84,7 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         assert f'"{rule_key}"' in botplay, f"RANKED must reset {rule_key}"
     assert "func _stop_detail(why):" in botplay
     assert "lost sync with the game" in botplay
+    assert "(including skin/UI mods)" in botplay
     assert "match settings didn't match ranked" in botplay
     assert 'bot.engine_cpu_mode = ("full" if mode != "light" else "light")' in botplay
     assert "WSBOT_SCRIPT.env_unsupported_reason()" in botplay
