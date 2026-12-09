@@ -8,7 +8,7 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   aura, and electric hitsparks; no DLC required). Your fighter's look is not changed.
 - Panel options (saved in user://hustlebot.cfg):
   - Difficulty: HustleBot (default; full strength, mixing its moves so it can't be read), then Hard, Intermediate,
-    Casual and Beginner, each a step gentler. The lower tiers answer quickly on 1 low-priority thread. The bottom bar
+    Casual and Beginner, each a step gentler. The lower tiers answer quickly on 1 low-priority thread. The status bar
     and the post-match card name the tier you played (for example "HustleBot (Casual) vs you").
   - Bot mode (HustleBot difficulty only): Full (default; keeps searching deeper while you decide, up to its
     ranked-clock budget, and stops when you lock in — deeper lookahead using up to 4 threads, with extra thinking
@@ -16,14 +16,15 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
     idles at ~0% CPU on 1 low-priority thread — much lower CPU/battery use). Greyed out for the lower tiers, which
     always run light.
   - Show bot's win estimate (off by default): shows HustleBot's estimated win chance from the previous turn (est. NN%)
-    on the bottom bar.
+    on the status bar.
 - It plays like an online match: you both lock in at the same time, and HustleBot's move stays hidden until you have
   locked in yours (its panel shows nothing before that). You can click moves on its greyed panel to preview them;
   that only changes the preview.
-- The bottom bar says what it is doing: "HustleBot: thinking...", "HustleBot: locked in" (it has chosen; you won't see
+- The status bar says what it is doing: "HustleBot: thinking...", "HustleBot: locked in" (it has chosen; you won't see
   what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
-  chosen and waits for you, its clock is stopped. The bottom bar hides automatically when Pause or the bottom-center
-  "^" options bar is open.
+  chosen and waits for you, its clock is stopped. The status bar sits along the bottom of the screen, or across the
+  top between the fighter names while the game's bottom options bar (Predictions, Nudge, Playback...) is open, and
+  hides automatically when Pause is open or the HUD is hidden.
 - After the match: Rematch (the same choices again), Change settings (returns directly to HustleBot's panel), Main menu,
   or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
