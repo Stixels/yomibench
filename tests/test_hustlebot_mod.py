@@ -118,6 +118,15 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         assert not re.search(r'"[^"]*"\.join\(', txt), f"{gd.name} uses Godot 4 String.join(); use PoolStringArray().join()"
     assert 'ui.get_node("%P1TurnTimer' not in wsbot
     assert 'ui.get_node("%P2TurnTimer' not in wsbot
+    # Fast lock-in hardening: Spacebar debounce, Frame-1/Auto timer guard, post-lock countdown.
+    assert "const ENGINE_LOCK_GRACE_S = 1.5" in wsbot
+    assert "const LOCKIN_DEBOUNCE_S = 0.25" in wsbot
+    assert "process_priority = 1" in wsbot
+    assert "func _sync_human_lockin_shortcut():" in wsbot
+    assert "human_shortcut_saved" in wsbot
+    assert "_turn_timer(id).paused = locked" in wsbot
+    assert "lockin_usec[p]" in wsbot
+    assert "elif lockin_tick[s] == decision_tick:" in wsbot
     # Keep panel tooltips compact (<= 4 lines, <= 33 chars/line) so none clip on 640x360.
     for tip in re.findall(r'hint_tooltip\s*=\s*"((?:\\.|[^"\\])*)"', botplay):
         lines = tip.replace("\\n", "\n").splitlines()
