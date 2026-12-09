@@ -20,12 +20,12 @@ Android/mobile as well as desktop).
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
    - **Difficulty:** *HustleBot* (default; full strength, mixing its moves so it cannot be read), then *Hard*,
      *Intermediate*, *Casual*, and *Beginner*, each a step gentler. The lower tiers answer quickly on 1 low-priority
-     thread. The bottom bar and the post-match card name the tier you played, for example "HustleBot (Casual) vs you".
+     thread. The status bar and the post-match card name the tier you played, for example "HustleBot (Casual) vs you".
    - **Bot mode** (HustleBot difficulty only): *Full* (default; keeps searching deeper while you decide using up to 4
      threads — extra thinking threads run at low priority and cores are reserved for the game — and answers nearly
      immediately when you lock in) or *Light* (stops after its quick base search on 1 low-priority thread and idles near
      0% CPU while you choose). It is greyed out for the lower tiers, which always run light.
-   - **Show bot's win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the bottom
+   - **Show bot's win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the status
      bar.
 4. **Click Start.** Matches use the ranked rules (stage width 600, ceiling 500, 3,000 ticks, 1.5 starting meter, sadness
    on) and the ranked chess clock (15-minute bank, 15 s minimum per turn).

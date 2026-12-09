@@ -557,7 +557,7 @@ func _make_ui():
 		"Full: thinks while you decide\n(up to 4 threads).\nLight: 1 thread, low CPU.\nLower tiers always run light.")
 	opts["show_estimate"] = CheckBox.new()
 	opts.show_estimate.text = "Show bot's win estimate"
-	opts.show_estimate.hint_tooltip = "Shows HustleBot's win chance\n(est. NN%) on the bottom bar."
+	opts.show_estimate.hint_tooltip = "Shows HustleBot's win chance\n(est. NN%) on the status bar."
 	box.add_child(opts.show_estimate)
 	var rules = Label.new()
 	rules.text = "Ranked rules and clock, sadness on"
@@ -587,14 +587,15 @@ func _make_ui():
 	opts.back.connect("pressed", self, "_on_back_pressed")
 	row.add_child(opts.back)
 	panel.hide()
-	# Bottom status bar (640x360 UI row split around the bottom-center "^" button).
+	# Status bar: the empty top strip above the health bars (640x360 UI), split 24 px either side of the centre and
+	# clear of both fighter names. It stays there whether the game's bottom options bar is open or collapsed.
 	status_l = Label.new()
-	status_l.rect_position = Vector2(4, 346)
-	status_l.rect_size = Vector2(300, 12)
+	status_l.rect_position = Vector2(112, 4)
+	status_l.rect_size = Vector2(196, 12)
+	status_l.align = Label.ALIGN_RIGHT
 	status_r = Label.new()
-	status_r.rect_position = Vector2(336, 346)
-	status_r.rect_size = Vector2(300, 12)
-	status_r.align = Label.ALIGN_RIGHT
+	status_r.rect_position = Vector2(332, 4)
+	status_r.rect_size = Vector2(196, 12)
 	for l in [status_l, status_r]:
 		l.clip_text = true
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -859,7 +860,12 @@ func _char_button(css, name):
 	return null
 
 
-# --- in-match bottom bar and post-match result card ---------------------------------------------------------------
+# --- in-match status bar and post-match result card ---------------------------------------------------------------
+
+# 1.11 modals that cover the match; the status bar hides under them like it does under Pause.
+const BAR_MODALS = ["%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
+		"%ModWarningWindow"]
+
 
 func _bar_room(main):
 	if panel.visible or card.visible or start_cover.visible:
@@ -867,12 +873,10 @@ func _bar_room(main):
 	var ui_l = main.get("ui_layer")
 	if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:
 		return false
-	var pp = main.get_node_or_null("%PausePanel")
-	if pp != null and pp.is_visible_in_tree():
-		return false
-	var ob = main.get_node_or_null("%OptionsBar")
-	if ob != null and ob.is_visible_in_tree():
-		return false
+	for path in BAR_MODALS:
+		var m = main.get_node_or_null(path)
+		if m != null and m.is_visible_in_tree():
+			return false
 	return true
 
 

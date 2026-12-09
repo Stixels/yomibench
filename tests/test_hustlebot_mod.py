@@ -253,12 +253,36 @@ def test_difficulty_ladder_panel_wire_and_labels():
     assert 'opts.card_title.text = _bot_label() + " vs you"' in botplay
     assert 'return "HustleBot" if i <= 0 else "HustleBot (%s)" % DIFFICULTY_NAMES[i]' in botplay
     longest = max(len(f"HustleBot ({n}) vs you") for n in names[1:])
-    assert longest <= 40  # bottom-bar half is 300 px on the 640x360 UI
+    assert longest <= 32  # status-bar half is 196 px on the 640x360 UI (31 chars measured 156 px)
     # Wire: match_start carries the difficulty; style stays "unpredictable" for older engines.
     assert 'var engine_difficulty = "hustlebot"' in wsbot
     assert '"difficulty": engine_difficulty,' in wsbot
     assert '"style": "unpredictable",' in wsbot
     assert "engine_style" not in wsbot
+
+
+def test_status_bar_sits_in_fixed_top_strip():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    # One fixed place: the empty strip above the health bars at y=4, a 24 px centre gap, clear of the fighter names
+    # (P1 name text ends near x=101, P2's starts near x=537 at 640x360). Never the bottom row, where 1.11's options
+    # bar sits by default.
+    assert "status_l.rect_position = Vector2(112, 4)" in botplay
+    assert "status_l.rect_size = Vector2(196, 12)" in botplay
+    assert "status_l.align = Label.ALIGN_RIGHT" in botplay
+    assert "status_r.rect_position = Vector2(332, 4)" in botplay
+    assert "status_r.rect_size = Vector2(196, 12)" in botplay
+    assert "status_r.align" not in botplay
+    assert "346" not in botplay and "_place_bar" not in botplay and "OptionsBar" not in botplay
+    # Measured in Steam 1.11.0 at 640x360 the worst-case strings are 156 px / 146 px wide, inside 196 px.
+    # Still hidden under the HustleBot panel/card/start cover, Pause and 1.11 modals, and with the HUD hidden.
+    assert "if panel.visible or card.visible or start_cover.visible:" in botplay
+    assert "if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:" in botplay
+    for modal in ("%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
+                  "%ModWarningWindow"):
+        assert f'"{modal}"' in botplay
+    for p in (MOD / "README.txt", ROOT / "docs" / "PLAYING.md"):
+        assert "bottom bar" not in p.read_text(encoding="utf-8"), p.name
+    assert "on the status bar." in botplay
 
 
 def test_docs_describe_difficulty_not_bot_style():
