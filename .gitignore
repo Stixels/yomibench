@@ -18,8 +18,9 @@ metrics/ledger.jsonl
 *.npz
 *.mp4
 
-# Bundled compiled engine binaries (packaged for Workshop, never committed)
+# Bundled compiled engine binaries and fallback weights (packaged for Workshop, never committed)
 mod/HustleBot/engine/
+mod/HustleBot/fallback/weights/
 
 # Never commit game content: the game is closed source and not ours to redistribute.
 # That covers extracted/decompiled scripts, packs, binaries and anything copied from the install.
