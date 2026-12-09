@@ -275,20 +275,50 @@ def test_builtin_fallback_host_and_wiring():
     sdo = (MOD / "fallback" / "SparseDO.gd").read_text(encoding="utf-8")
     ym = (MOD / "fallback" / "YomiMatch.gd").read_text(encoding="utf-8")
 
-    # BotPlay wires FallbackHost only when EngineHost cannot start, capping tiers to Intermediate..Beginner.
+    # BotPlay wires FallbackHost only when EngineHost cannot start, capping tiers to Intermediate..Beginner,
+    # keeping saved native prefs.difficulty intact, and isolating _stop_detail() from native engine errors.
     assert 'preload("res://HustleBot/fallback/FallbackHost.gd")' in botplay
     assert "func _using_fallback():" in botplay
     assert "func _active_host():" in botplay
     assert "func _sync_difficulty_items(use_fb):" in botplay
     assert "set_item_disabled(i, dis)" in botplay
+    assert "if not _forced_fb_diff:" in botplay
+    assert "elif engine_host.state == ENGINE_HOST_SCRIPT.STATE_FAILED:" in botplay
+    assert "engine_host.retry_if_blocked()" in botplay
+    assert botplay.index("engine_host.retry_if_blocked()") < botplay.index("_fill_panel()", botplay.index("func _open_panel"))
 
-    # FallbackHost verifies weights manifest (size + SHA-256), caps at Intermediate, enables carry_dirty & cogen.
+    # FallbackHost verifies weights manifest fail-closed (safe filename + positive size + 64-hex SHA-256),
+    # cleans up Shadow via recover()+free_copy(), calls idle_freeze(), and checks full snapshot sync.
     assert 'const MAX_DIFFICULTY = "intermediate"' in fb_host
     assert 'const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]' in fb_host
     assert "get_sha256(" in fb_host
+    assert "func _is_hex64(" in fb_host
+    assert "func _safe_filename(" in fb_host
+    assert "_sh.recover()" in fb_host
+    assert "_sh.free_copy()" in fb_host
+    assert "_sh.cleanup(" not in fb_host
+    assert "_sh.idle_freeze()" in fb_host
     assert "_sh.m.carry_dirty = true" in fb_host
     assert "_sh.cogen = true" in fb_host
     assert "_locked_turn" in fb_host
+
+    # Every `_sh.<method>(` called in FallbackHost must exist in Shadow.gd (or Node).
+    shadow_txt = (MOD / "fallback" / "Shadow.gd").read_text(encoding="utf-8")
+    shadow_methods = set(re.findall(r"^(?:static )?func ([A-Za-z0-9_]+)\(", shadow_txt, re.MULTILINE))
+    node_methods = {"queue_free", "free", "add_child", "remove_child", "get_tree", "get_parent", "set_process"}
+    called_sh = set(re.findall(r"_sh\.([A-Za-z0-9_]+)\(", fb_host))
+    missing_sh = called_sh - shadow_methods - node_methods
+    assert not missing_sh, f"FallbackHost calls nonexistent Shadow methods: {missing_sh}"
+
+    # Every unguarded `load(dir + "/X.gd")` in fallback/ must exist in EXPECTED_FILES.
+    val_txt = (MOD / "fallback" / "ValueNet.gd").read_text(encoding="utf-8")
+    assert 'load(dir + "/FeaturesExt.gd")' not in val_txt
+    for gd in sorted((MOD / "fallback").glob("*.gd")):
+        txt = gd.read_text(encoding="utf-8")
+        for target in re.findall(r'load\([A-Za-z0-9_]+\s*\+\s*"/([^"]+\.gd)"\)', txt):
+            if target in ("ActionSpace.gd", "Candidates4.gd", "Candidates2.gd", "ObsExt.gd", "FeaturesExt.gd"):
+                continue  # optional/unused paths only loaded on explicit opt-in or file_exists check
+            assert f"fallback/{target}" in EXPECTED_FILES, f"{gd.name} loads missing fallback/{target}"
 
     # SparseDO v3 invariants: SeedFix (min_rank_n = seed_k), floor_mixed_strategy, no strongest style,
     # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards.

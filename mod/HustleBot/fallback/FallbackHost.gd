@@ -18,6 +18,7 @@ const STATE_FAILED = "failed"
 
 const MAX_DIFFICULTY = "intermediate"
 const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]
+const FALLBACK_ENABLED = true
 const SLICE_US = 5000
 const HARD_CAP_S = 12.0
 
@@ -64,7 +65,7 @@ func is_ready():
 
 
 func can_start():
-	if state == STATE_FAILED:
+	if not FALLBACK_ENABLED or state == STATE_FAILED:
 		return false
 	return _check_available()
 
@@ -101,10 +102,33 @@ func panel_reason():
 	return public_reason()
 
 
+func _safe_filename(name):
+	if typeof(name) != TYPE_STRING or name == "" or name.find("/") >= 0 or name.find("\\") >= 0 or name.find("..") >= 0 or name.find(":") >= 0:
+		return false
+	return true
+
+
+func _is_hex64(s):
+	if typeof(s) != TYPE_STRING or s.length() != 64:
+		return false
+	var low = s.to_lower()
+	for i in range(64):
+		var c = low.ord_at(i)
+		var is_dig = (c >= 48 and c <= 57)
+		var is_hex = (c >= 97 and c <= 102)
+		if not is_dig and not is_hex:
+			return false
+	return true
+
+
 func _check_available():
 	if _checked_avail:
 		return _avail_ok
 	_checked_avail = true
+	if not FALLBACK_ENABLED:
+		_avail_ok = false
+		_avail_reason = "built-in mode is disabled for this game version"
+		return false
 	var f = File.new()
 	if not f.file_exists(MANIFEST_PATH):
 		_avail_ok = false
@@ -123,7 +147,16 @@ func _check_available():
 	var m = parsed.result
 	for k in ["value", "policy"]:
 		var e = m.get(k)
-		if typeof(e) != TYPE_DICTIONARY or typeof(e.get("file")) != TYPE_STRING or e.file == "":
+		if typeof(e) != TYPE_DICTIONARY or not _safe_filename(e.get("file")):
+			_avail_ok = false
+			_avail_reason = "invalid built-in manifest"
+			return false
+		var want_sz = e.get("size")
+		if not (typeof(want_sz) in [TYPE_INT, TYPE_REAL]) or int(want_sz) <= 0 or float(want_sz) != floor(float(want_sz)):
+			_avail_ok = false
+			_avail_reason = "invalid built-in manifest"
+			return false
+		if not _is_hex64(e.get("sha256")):
 			_avail_ok = false
 			_avail_reason = "invalid built-in manifest"
 			return false
@@ -143,14 +176,15 @@ func _verify_file(path, entry):
 		return "could not open " + path.get_file()
 	var sz = f.get_len()
 	f.close()
-	var want_sz = int(entry.get("size", -1))
-	if want_sz > 0 and sz != want_sz:
+	var want_sz = int(entry.get("size", 0))
+	if want_sz <= 0 or sz != want_sz:
 		return "built-in weight size mismatch (%s)" % path.get_file()
 	var want_sha = str(entry.get("sha256", "")).to_lower()
-	if want_sha != "":
-		var got_sha = File.new().get_sha256(path).to_lower()
-		if got_sha != want_sha:
-			return "built-in weight hash mismatch (%s)" % path.get_file()
+	if not _is_hex64(want_sha):
+		return "built-in weight hash missing (%s)" % path.get_file()
+	var got_sha = File.new().get_sha256(path).to_lower()
+	if got_sha != want_sha:
+		return "built-in weight hash mismatch (%s)" % path.get_file()
 	return ""
 
 
@@ -198,7 +232,8 @@ func reset_after_timeout(_why = ""):
 
 func _cleanup_shadow():
 	if _sh != null and is_instance_valid(_sh):
-		_sh.cleanup()
+		_sh.recover()
+		_sh.free_copy()
 		_sh.queue_free()
 	_sh = null
 
@@ -305,16 +340,21 @@ func _run_match_start(msg, target, method, gen):
 	if ok is GDScriptFunctionState:
 		ok = yield(ok, "completed")
 	_busy = false
-	if gen != _match_gen or abort_requested or not bool(ok) or _sh == null or not is_instance_valid(_sh.m):
+	if gen != _match_gen or abort_requested:
+		return
+	if not bool(ok) or _sh == null or not is_instance_valid(_sh.m):
+		_cleanup_shadow()
+		_reply(target, method, {"type": "error", "message": "failed to start built-in match"})
 		return
 	_sh.m.carry_dirty = true
+	_sh.idle_freeze()
 	_reply(target, method, {"type": "match_started", "ok": true})
 
 
 func _tier_cfg(deadline_us):
 	if _difficulty == "beginner":
 		return {
-			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 0,
+			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 32,
 			"max_rounds": 8, "k_single": 32, "diverse": true,
 			"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
 			"floor_mixed": true, "temp": 0.035,
@@ -324,7 +364,7 @@ func _tier_cfg(deadline_us):
 		}
 	if _difficulty == "casual":
 		return {
-			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 0,
+			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 32,
 			"max_rounds": 8, "k_single": 32, "diverse": true,
 			"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
 			"floor_mixed": true, "temp": 0.0,
@@ -347,16 +387,8 @@ func _tier_cfg(deadline_us):
 func _check_sync(snap):
 	if typeof(snap) != TYPE_DICTIONARY or _sh == null or not is_instance_valid(_sh.m) or not is_instance_valid(_sh.m.real):
 		return true
-	var g = _sh.m.real
-	if snap.has("tick") and int(snap.tick) != int(g.current_tick):
-		return false
-	var ps = snap.get("players")
-	if typeof(ps) == TYPE_ARRAY and ps.size() == 2:
-		if ps[0].has("hp") and int(ps[0].hp) != int(g.p1.hp):
-			return false
-		if ps[1].has("hp") and int(ps[1].hp) != int(g.p2.hp):
-			return false
-	return true
+	var actual = _sh.snapshot(_sh.m.real)
+	return _sh._diff(snap, actual, "") == ""
 
 
 func _pick_payload(pick_dict):
@@ -449,6 +481,8 @@ func _run_decision(msg, target, method, gen):
 
 	stats.decisions += 1
 	_busy = false
+	if _sh != null and is_instance_valid(_sh):
+		_sh.idle_freeze()
 	if asked.size() == 2:
 		var out2 = {
 			"type": "picks", "turn": turn_i,

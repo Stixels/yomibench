@@ -18,10 +18,14 @@ func _init(path, features_ = null):
 	var dir = get_script().resource_path.get_base_dir()
 	nn = load(dir + "/Nn.gd").new()
 	features = features_ if features_ != null else load(dir + "/Features.gd").new()
-	features_ext = load(dir + "/FeaturesExt.gd").new(features)
 	w = nn.load_weights(path)
-	# feature version 4 (the champion), or 3 (plain smart-12's r3-g19: no ext block)
+	# feature version 4 (with ext block), or 3 (compact v3: no ext block)
 	assert(w.format == "wsbot-value-1" and (w.features == 4 or w.features == 3) and (w.hidden % 4 == 0))
+	if w.features == 4:
+		var ext_path = dir + "/FeaturesExt.gd"
+		if File.new().file_exists(ext_path):
+			features_ext = load(ext_path).new(features)
+		assert(features_ext != null)
 	vocab = w.vocab
 	parts = w.ext_parts
 	n_v3 = w.n_v3_num
