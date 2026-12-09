@@ -1,7 +1,7 @@
 extends Node
 # Godot 3.5 — HustleBot player controller (/root/HustleBot, attached by ModMain.gd).
 # Adds "Singleplayer (HustleBot)" to the main menu right under Singleplayer, with a settings panel
-# (your fighter, HustleBot's fighter, Bot mode, Bot style, win estimate) and Start. Every match uses
+# (your fighter, HustleBot's fighter, Difficulty, Bot mode, win estimate) and Start. Every match uses
 # the ranked rules and ranked chess clock. Launches via the game's own singleplayer setup flow, and
 # WsBot.gd drives HustleBot's seat through the local compiled engine (EngineHost.gd, 127.0.0.1 only).
 #
@@ -17,8 +17,9 @@ const CHARS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const RANDOM = "Random"
 const MODE_KEYS = ["full", "light"]
 const MODE_NAMES = ["Full", "Light"]
-const STYLE_KEYS = ["unpredictable", "strongest"]
-const STYLE_NAMES = ["Unpredictable", "Strongest move"]
+# Strongest first; "hustlebot" is full strength. Bot mode (Full/Light) only applies to that tier.
+const DIFFICULTY_KEYS = ["hustlebot", "hard", "intermediate", "casual", "beginner"]
+const DIFFICULTY_NAMES = ["HustleBot", "Hard", "Intermediate", "Casual", "Beginner"]
 const RANKED = {
 	"always_perfect_parry": false,
 	"asymmetrical_clashing": false,
@@ -87,8 +88,8 @@ var notice_until = 0
 var prefs = {
 	"p1": "Ninja",
 	"p2": "Ninja",
+	"difficulty": "hustlebot",
 	"mode": "full",
-	"style": "unpredictable",
 	"show_estimate": false,
 }
 var session = {}
@@ -133,14 +134,17 @@ func _load_cfg():
 			prefs[k] = c.get_value("menu", k, prefs[k])
 		if not (str(prefs.mode) in MODE_KEYS):
 			prefs.mode = "full"
-		if not (str(prefs.style) in STYLE_KEYS):
-			prefs.style = "unpredictable"
+		if not (str(prefs.difficulty) in DIFFICULTY_KEYS):
+			prefs.difficulty = "hustlebot"
 		prefs.show_estimate = bool(prefs.show_estimate)
 
 
 func _save_cfg():
 	var c = ConfigFile.new()
 	c.load(CFG)
+	# The old move-style choice is gone (HustleBot always mixes its moves); drop it from older cfg files.
+	if c.has_section_key("menu", "style"):
+		c.erase_section_key("menu", "style")
 	for k in prefs:
 		c.set_value("menu", k, prefs[k])
 	c.save(CFG)
@@ -222,14 +226,16 @@ func _maybe_begin_match(main, g):
 		return
 	if bot == null and not _make_bot():
 		return
+	var difficulty = _difficulty()
 	var mode = str(session.get("mode", prefs.mode))
-	var style = str(session.get("style", prefs.style))
+	# Lower tiers already answer fast on 1 thread: no pondering, no think-time countdown.
+	var full = difficulty == "hustlebot" and mode != "light"
 	var show_est = bool(session.get("show_estimate", prefs.show_estimate))
 	engine_host.ensure_started()
 	bot.engine = engine_host
-	bot.engine_style = style
-	bot.engine_use_think_time = (mode != "light")
-	bot.engine_cpu_mode = ("full" if mode != "light" else "light")
+	bot.engine_difficulty = difficulty
+	bot.engine_use_think_time = full
+	bot.engine_cpu_mode = ("full" if full else "light")
 	bot.engine_show_estimate = show_est
 	bot.engine_cap_s = ENGINE_CAP_S
 	match_over_seen = false
@@ -502,10 +508,11 @@ func _make_ui():
 	box.add_child(title)
 	opts["p1"] = _row(box, "You:", CHARS + [RANDOM], "Your fighter (or Random).")
 	opts["p2"] = _row(box, "HustleBot:", CHARS + [RANDOM], "HustleBot's fighter (or Random).")
+	opts["difficulty"] = _row(box, "Difficulty:", DIFFICULTY_NAMES,
+		"HustleBot: full strength.\nHard down to Beginner: each\nstep is gentler and faster.")
+	opts.difficulty.connect("item_selected", self, "_on_difficulty_selected")
 	opts["mode"] = _row(box, "Bot mode:", MODE_NAMES,
-		"Full: searches deeper while you\ndecide (up to 4 threads).\nLight: stops after ~0.4 s and\nidles (1 thread, lower CPU).")
-	opts["style"] = _row(box, "Bot style:", STYLE_NAMES,
-		"Unpredictable: mixes its moves.\nStrongest move: picks its top\nmove (Burst stays mixed).")
+		"Full: thinks while you decide\n(up to 4 threads).\nLight: 1 thread, low CPU.\nLower tiers always run light.")
 	opts["show_estimate"] = CheckBox.new()
 	opts.show_estimate.text = "Show bot's win estimate"
 	opts.show_estimate.hint_tooltip = "Shows HustleBot's win chance\n(est. NN%) on the bottom bar."
@@ -561,6 +568,9 @@ func _make_ui():
 	ui.add_child(card)
 	var cbox = VBoxContainer.new()
 	card.add_child(cbox)
+	opts["card_title"] = Label.new()
+	opts.card_title.align = Label.ALIGN_CENTER
+	cbox.add_child(opts.card_title)
 	var crow = HBoxContainer.new()
 	crow.alignment = BoxContainer.ALIGN_CENTER
 	crow.add_constant_override("separation", 8)
@@ -602,11 +612,19 @@ func _row(box, text, items, tip):
 	return o
 
 
+# Bot mode only changes the HustleBot tier, so grey it out (choice kept) for the lower tiers.
+func _on_difficulty_selected(idx):
+	var top = DIFFICULTY_KEYS[max(0, idx)] == "hustlebot"
+	opts.mode.disabled = not top
+	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
+
+
 func _fill_panel():
 	opts.p1.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p1))))
 	opts.p2.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p2))))
+	opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
 	opts.mode.select(max(0, MODE_KEYS.find(str(prefs.mode))))
-	opts.style.select(max(0, STYLE_KEYS.find(str(prefs.style))))
+	_on_difficulty_selected(opts.difficulty.selected)
 	opts.show_estimate.pressed = bool(prefs.show_estimate)
 
 
@@ -614,8 +632,8 @@ func _on_start_pressed():
 	var names = CHARS + [RANDOM]
 	prefs.p1 = names[max(0, opts.p1.selected)]
 	prefs.p2 = names[max(0, opts.p2.selected)]
+	prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
 	prefs.mode = MODE_KEYS[max(0, opts.mode.selected)]
-	prefs.style = STYLE_KEYS[max(0, opts.style.selected)]
 	prefs.show_estimate = opts.show_estimate.pressed
 	_save_cfg()
 	var main = get_tree().current_scene
@@ -661,8 +679,8 @@ func _start(main):
 	session = {
 		"p1": pick[0],
 		"p2": pick[1],
+		"difficulty": str(prefs.difficulty),
 		"mode": str(prefs.mode),
-		"style": str(prefs.style),
 		"show_estimate": bool(prefs.show_estimate),
 	}
 	starting = true
@@ -794,7 +812,7 @@ func _bar_frame(main, g):
 		var pct = int(round(clamp(float(bot.shown_win_est) * 100.0, 0.0, 100.0)))
 		var est_s = "est. %d%%" % pct
 		right = (right + " | " + est_s) if right != "" else est_s
-	_bar("HustleBot vs you", right)
+	_bar(_bot_label() + " vs you", right)
 
 
 func _end_frame(main, g):
@@ -815,8 +833,20 @@ func _end_frame(main, g):
 	if card_at > 0 and OS.get_ticks_msec() >= card_at:
 		card_at = 0
 		if not pause_open:
+			opts.card_title.text = _bot_label() + " vs you"
 			card.show()
 			opts.rematch.grab_focus()
+
+
+func _difficulty():
+	var d = str(session.get("difficulty", prefs.difficulty))
+	return d if d in DIFFICULTY_KEYS else "hustlebot"
+
+
+# "HustleBot" at full strength, "HustleBot (Casual)" etc. below it, so screenshots show the tier played.
+func _bot_label():
+	var i = DIFFICULTY_KEYS.find(_difficulty())
+	return "HustleBot" if i <= 0 else "HustleBot (%s)" % DIFFICULTY_NAMES[i]
 
 
 func _bar(l, r):

@@ -86,7 +86,7 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "lost sync with the game" in botplay
     assert "(including skin/UI mods)" in botplay
     assert "match settings didn't match ranked" in botplay
-    assert 'bot.engine_cpu_mode = ("full" if mode != "light" else "light")' in botplay
+    assert 'bot.engine_cpu_mode = ("full" if full else "light")' in botplay
     assert "WSBOT_SCRIPT.env_unsupported_reason()" in botplay
     assert "notice.autowrap = true" in botplay
     # Engine-stop notices persist (duration_ms = 0), grow upward away from action panels,
@@ -154,3 +154,48 @@ def test_authored_docs_have_no_draft_or_internal_wording():
         assert "TEST BUILD" not in text, p.name
         assert not re.search(r"\b(?:rust|simulator)\b|port of the game", text, re.IGNORECASE), p.name
         assert not re.search(r"owner\s+\d{1,2}/\d{1,2}", text, re.IGNORECASE), p.name
+
+
+def _gd_list(text: str, name: str) -> list[str]:
+    m = re.search(rf"^const {name} = \[([^\]]*)\]", text, re.MULTILINE)
+    assert m, name
+    return re.findall(r'"([^"]*)"', m.group(1))
+
+
+def test_difficulty_ladder_panel_wire_and_labels():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    keys = _gd_list(botplay, "DIFFICULTY_KEYS")
+    names = _gd_list(botplay, "DIFFICULTY_NAMES")
+    assert keys == ["hustlebot", "hard", "intermediate", "casual", "beginner"]
+    assert names == ["HustleBot", "Hard", "Intermediate", "Casual", "Beginner"]
+    # The deterministic "Strongest move" style is gone; old cfg "style" keys are dropped on save.
+    assert "STYLE_KEYS" not in botplay and "Strongest move" not in botplay and "Bot style" not in botplay
+    assert '"difficulty": "hustlebot",' in botplay
+    assert 'c.erase_section_key("menu", "style")' in botplay
+    assert '_row(box, "Difficulty:", DIFFICULTY_NAMES,' in botplay
+    assert botplay.index('"Difficulty:"') < botplay.index('"Bot mode:"')
+    # Bot mode (Full/Light) only drives the HustleBot tier: lower tiers never ponder or count down.
+    assert 'var full = difficulty == "hustlebot" and mode != "light"' in botplay
+    assert "bot.engine_use_think_time = full" in botplay
+    assert "bot.engine_difficulty = difficulty" in botplay
+    assert "opts.mode.disabled = not top" in botplay
+    # Bottom bar and result card name the tier; the top tier keeps the plain "HustleBot" label.
+    assert '_bar(_bot_label() + " vs you", right)' in botplay
+    assert 'opts.card_title.text = _bot_label() + " vs you"' in botplay
+    assert 'return "HustleBot" if i <= 0 else "HustleBot (%s)" % DIFFICULTY_NAMES[i]' in botplay
+    longest = max(len(f"HustleBot ({n}) vs you") for n in names[1:])
+    assert longest <= 40  # bottom-bar half is 300 px on the 640x360 UI
+    # Wire: match_start carries the difficulty; style stays "unpredictable" for older engines.
+    assert 'var engine_difficulty = "hustlebot"' in wsbot
+    assert '"difficulty": engine_difficulty,' in wsbot
+    assert '"style": "unpredictable",' in wsbot
+    assert "engine_style" not in wsbot
+
+
+def test_docs_describe_difficulty_not_bot_style():
+    for p in (MOD / "README.txt", ROOT / "docs" / "PLAYING.md"):
+        text = p.read_text(encoding="utf-8")
+        assert "Bot style" not in text and "Strongest move" not in text, p.name
+        for n in ("HustleBot", "Hard", "Intermediate", "Casual", "Beginner"):
+            assert n in text, (p.name, n)

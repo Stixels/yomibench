@@ -13,11 +13,13 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 2. **Start the game from Steam** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
 3. **Pick the fighters and options:**
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
-   - **Bot mode:** *Full* (default; keeps searching deeper while you decide using up to 4 threads — extra thinking
-     threads run at low priority and cores are reserved for the game — and answers nearly immediately when you lock in)
-     or *Light* (stops after its quick base search on 1 low-priority thread and idles near 0% CPU while you choose).
-   - **Bot style:** *Unpredictable* (default; plays its mixed equilibrium strategy so it cannot be read) or *Strongest
-     move* (plays its highest-probability move while keeping Burst mixed).
+   - **Difficulty:** *HustleBot* (default; full strength, mixing its moves so it cannot be read), then *Hard*,
+     *Intermediate*, *Casual*, and *Beginner*, each a step gentler. The lower tiers answer quickly on 1 low-priority
+     thread. The bottom bar and the post-match card name the tier you played, for example "HustleBot (Casual) vs you".
+   - **Bot mode** (HustleBot difficulty only): *Full* (default; keeps searching deeper while you decide using up to 4
+     threads — extra thinking threads run at low priority and cores are reserved for the game — and answers nearly
+     immediately when you lock in) or *Light* (stops after its quick base search on 1 low-priority thread and idles near
+     0% CPU while you choose). It is greyed out for the lower tiers, which always run light.
    - **Show bot's win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the bottom
      bar.
 4. **Click Start.** Matches use the ranked rules (stage width 600, ceiling 500, 3,000 ticks, 1.5 starting meter, sadness
