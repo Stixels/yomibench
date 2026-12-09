@@ -27,11 +27,20 @@ const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout n
 const ENGINE_LOCK_GRACE_S = 1.5   # matches ENGINE_THINK ("ranked") base & post-lock grace window
 const LOCKIN_DEBOUNCE_S = 0.25    # mirrors multiplayer's 0.25 s Spacebar lock-in delay
 const ENGINE_THINK = "ranked"
-const GAME_VERSION = "1.10.0-steam"
+const GAME_VERSION = "1.11.0"
 const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
 const VANILLA_SCRIPT_PREFIX = "res://characters/"
+# Top-level vanilla res:// directories; "soupmodoptions" is intentionally omitted because 1.11 merged
+# that menu-only mod into the base game while many players still have legacy SoupModOptions subscribed.
+const VANILLA_ROOT_DIRS = [
+	"addons", "android", "assets", "bin", "bordermanager", "characters", "clumsy", "cl_port",
+	"filemanager", "framework", "fx", "lib", "mechanics", "modloader", "networking", "obj",
+	"projectile", "sound", "supporter", "ui",
+]
+const VANILLA_ROOT_EXTS = [".gd", ".gdc", ".tscn", ".scn", ".tres", ".res", ".remap", ".import", ".cfg", ".dll", ".so", ".dylib", ".godot"]
+const IMPORT_MEDIA_EXTS = [".stex", ".md5", ".mp3str", ".oggstr", ".sample", ".fontdata", ".ctex", ".s3tc"]
 const MAX_ERRORS = 20
 
 # Match state
@@ -190,16 +199,187 @@ static func refuse_reason(tree, main_ = null, with_replay = true):
 	var net = tree.root.get_node_or_null("Network")
 	if tree.network_peer != null:
 		return "a network session is open"
-	if net != null and (net.get("multiplayer_active") or net.get("steam") or net.get("direct_connect")):
-		return "a multiplayer session is open"
+	if net != null:
+		if net.get("multiplayer_active") or net.get("steam") or net.get("direct_connect"):
+			return "a multiplayer session is open"
+		if net.get("lan_room_active") or net.get("pending_start") or net.get("match_live") or net.get("multiplayer_client") != null:
+			return "a multiplayer session is open"
+		var room_code = net.get("relay_room_code")
+		if typeof(room_code) == TYPE_STRING and room_code != "":
+			return "a crossplay room is open"
+		if net.get("relay_spectating") or net.get("relay_spectate_pending"):
+			return "spectating a match"
+		if net.get("relay_replay_challenge_pending"):
+			return "a replay challenge is active"
 	var lobby = tree.root.get_node_or_null("SteamLobby")
 	if lobby != null and ((lobby.get("LOBBY_ID") != null and lobby.LOBBY_ID != 0) or lobby.get("SPECTATING")):
 		return "a Steam lobby is open"
-	if main_ != null and is_instance_valid(main_) and not main_.get("singleplayer"):
-		return "not a singleplayer match"
+	if main_ != null and is_instance_valid(main_):
+		if not main_.get("singleplayer"):
+			return "not a singleplayer match"
+		var g = main_.get("game")
+		if is_instance_valid(g):
+			if g.get("spectating"):
+				return "spectating a match"
+			var md = g.get("match_data")
+			if typeof(md) == TYPE_DICTIONARY:
+				if md.get("spectating"):
+					return "spectating a match"
+				if md.get("replay_challenge"):
+					return "a replay challenge is active"
+				if with_replay and md.has("replay"):
+					return "a replay is playing"
 	if with_replay and (ReplayManager.playback or ReplayManager.get("replaying_ingame")):
 		return "a replay is playing"
 	return ""
+
+
+static func _base_game_version(ver):
+	var parts = str(ver).split("-")
+	if parts.size() > 1:
+		var last = parts[parts.size() - 1]
+		if last.length() > 0 and last.length() <= 10 and last.is_valid_hex_number():
+			parts.remove(parts.size() - 1)
+	return PoolStringArray(parts).join("-")
+
+
+static func version_supported(ver):
+	var base = _base_game_version(ver)
+	return base == GAME_VERSION or base == GAME_VERSION + "-steam"
+
+
+static func _split_folders(raw):
+	var out = []
+	for part in str(raw).split(","):
+		var s = part.strip_edges()
+		if s != "":
+			out.append(s)
+	return out
+
+
+static func _zip_manifest_rec(ml, zip_path):
+	if ml == null or zip_path == "":
+		return null
+	var cache = ml.get("_manifest_cache")
+	if typeof(cache) != TYPE_DICTIONARY or not cache.has(zip_path):
+		return null
+	var rec = cache[zip_path]
+	if typeof(rec) != TYPE_DICTIONARY or typeof(rec.get("entries")) != TYPE_ARRAY:
+		return null
+	return rec
+
+
+static func _ml_cache(ml, key):
+	if ml == null:
+		return null
+	if ml.has_meta(key):
+		var c = ml.get_meta(key)
+		if typeof(c) == TYPE_DICTIONARY:
+			return c
+	var fresh = {}
+	ml.set_meta(key, fresh)
+	return fresh
+
+
+static func _zip_path_replaces_vanilla(ml, zip_path):
+	var zp = str(zip_path)
+	var rec = _zip_manifest_rec(ml, zp)
+	var entries = rec["entries"] if rec != null else null
+	# Fail closed when mounted archive entries are unavailable or empty (e.g. .pck packs gdunzip cannot list).
+	if entries == null or entries.empty():
+		return true
+	# Archives mount once at boot; cache per-archive verdicts keyed by zip_path + manifest hash so
+	# per-frame panel checks don't rescan multi-thousand-entry character ZIPs every frame.
+	var ckey = zp + "|" + str(rec.get("hash", "")) + "|" + str(entries.size())
+	var memo = _ml_cache(ml, "hustlebot_zip_vanilla_cache")
+	if memo != null and memo.has(ckey):
+		return bool(memo[ckey])
+	var replaces = false
+	for raw in entries:
+		var p = str(raw).replace("\\", "/").to_lower()
+		while p.begins_with("/"):
+			p = p.substr(1)
+		if p.begins_with("res://"):
+			p = p.substr(6)
+		if p == "" or p.ends_with("/"):
+			continue
+		if not ("/" in p):
+			for ext in VANILLA_ROOT_EXTS:
+				if p.ends_with(ext):
+					replaces = true
+					break
+			if replaces:
+				break
+			continue
+		var seg = p.split("/")[0]
+		if seg in VANILLA_ROOT_DIRS:
+			replaces = true
+			break
+		if seg == ".import":
+			var ok_media = false
+			for mext in IMPORT_MEDIA_EXTS:
+				if p.ends_with(mext):
+					ok_media = true
+					break
+			if not ok_media:
+				replaces = true
+				break
+	if memo != null:
+		memo[ckey] = replaces
+	return replaces
+
+
+static func _zip_replaces_vanilla(ml, meta):
+	return _zip_path_replaces_vanilla(ml, str(meta.get("zip_path", "")))
+
+
+static func _mod_folders(ml, m):
+	var folders = []
+	for x in m:
+		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
+			var f = "res://" + x.resource_path.substr(6).split("/")[0]
+			if not (f in folders):
+				folders.append(f)
+	if not folders.empty():
+		return folders
+	var meta = m[m.size() - 1] if m.size() > 0 else null
+	if typeof(meta) == TYPE_DICTIONARY and ml != null:
+		var zp = str(meta.get("zip_path", ""))
+		var rec = _zip_manifest_rec(ml, zp)
+		var entries = rec["entries"] if rec != null else null
+		if entries != null and ml.has_method("_readMetadata"):
+			# Match name/author (never id: ModLoader._editMetaData rewrites in-memory id to "12345" in standalone builds).
+			var want_name = str(meta.get("name", ""))
+			var want_author = str(meta.get("author", ""))
+			var fkey = zp + "|" + str(rec.get("hash", "")) + "|" + want_name + "|" + want_author
+			var fmemo = _ml_cache(ml, "hustlebot_mod_folder_cache")
+			if fmemo != null and fmemo.has(fkey):
+				return fmemo[fkey]
+			var seen = {}
+			for raw in entries:
+				var seg = str(raw).replace("\\", "/").split("/")[0]
+				if seg == "" or seen.has(seg):
+					continue
+				seen[seg] = true
+				var cand = "res://" + seg
+				var md = ml._readMetadata(cand + "/_metadata")
+				if typeof(md) == TYPE_DICTIONARY:
+					if str(md.get("name", "")) == want_name and (want_author == "" or str(md.get("author", "")) == want_author):
+						folders.append(cand)
+			if not folders.empty():
+				if fmemo != null:
+					fmemo[fkey] = folders
+				return folders
+	var root = Engine.get_main_loop().root
+	var net = root.get_node_or_null("Network")
+	var h2f = net.get("hash_to_folder") if net != null else null
+	for x in m:
+		if typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
+			var split = _split_folders(h2f[x])
+			# Only fall back to hash_to_folder when the ZIP holds a single folder (avoids conflating multi-mod ZIP siblings).
+			if split.size() == 1 and not (split[0] in folders):
+				folders.append(split[0])
+	return folders
 
 
 # Character mods (registered in ModLoader.charFolders) may stay installed; modded fighters are still
@@ -211,33 +391,52 @@ static func is_character_mod(m):
 	var ml = root.get_node_or_null("ModLoader")
 	if ml == null or typeof(ml.get("charFolders")) != TYPE_ARRAY or ml.charFolders.empty():
 		return false
-	var net = root.get_node_or_null("Network")
-	var h2f = net.get("hash_to_folder") if net != null else null
-	var folders = []
-	for x in m:
-		if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
-			folders.append("res://" + x.resource_path.substr(6).split("/")[0])
-		elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x):
-			folders.append(str(h2f[x]))
-	for f in folders:
+	for f in _mod_folders(ml, m):
 		if f in ml.charFolders:
 			return true
 	return false
 
 
 static func env_unsupported_reason():
-	if str(Global.VERSION) != GAME_VERSION:
+	if not version_supported(Global.VERSION):
 		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
-	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
-		return "another gameplay mod is on"
 	var ml = root.get_node_or_null("ModLoader")
+	# Every mounted ZIP (active, disabled, or duplicate-skipped) is loaded with replace_files=true in 1.11.
+	var checked_zips = {}
+	var inactive_folders = {}
+	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
+		for m in ml.inactive_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot":
+				var zp = str(meta.get("zip_path", ""))
+				if zp != "":
+					checked_zips[zp] = true
+				if _zip_replaces_vanilla(ml, meta):
+					return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+				for f in _mod_folders(ml, m):
+					inactive_folders[f] = true
+	if ml != null and typeof(ml.get("_modZipFiles")) == TYPE_ARRAY:
+		for zp in ml._modZipFiles:
+			var s = str(zp)
+			if s == "" or checked_zips.has(s):
+				continue
+			checked_zips[s] = true
+			if _zip_path_replaces_vanilla(ml, s):
+				return "a mounted mod archive overwrites game files (%s)" % s.get_file()
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
 				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+	# Check per-folder server mods reported by CharacterSelect, ignoring non-overwriting disabled siblings in a shared ZIP.
+	if net != null and typeof(net.get("normal_folders")) == TYPE_ARRAY:
+		for nf in net.normal_folders:
+			if not inactive_folders.has(str(nf)):
+				return "another gameplay mod is on"
+	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
+		return "another gameplay mod is on"
 	return ""
 
 
@@ -276,23 +475,16 @@ static func state_mod_name(st):
 		return ""
 	var root = Engine.get_main_loop().root
 	var ml = root.get_node_or_null("ModLoader")
-	var net = root.get_node_or_null("Network")
-	var h2f = net.get("hash_to_folder") if net != null else null
+	if ml != null and ml.has_method("_readMetadata"):
+		var direct = ml._readMetadata(mod_folder + "/_metadata")
+		if typeof(direct) == TYPE_DICTIONARY:
+			return str(direct.get("friendly_name", direct.get("name", mod_folder.substr(6))))
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			if typeof(m) != TYPE_ARRAY or m.empty():
 				continue
 			var meta = m[m.size() - 1]
-			var matched = false
-			for x in m:
-				if typeof(x) == TYPE_OBJECT and x is Resource and x.resource_path.begins_with("res://") and x.resource_path.length() > 6:
-					if "res://" + x.resource_path.substr(6).split("/")[0] == mod_folder:
-						matched = true
-						break
-				elif typeof(x) == TYPE_STRING and typeof(h2f) == TYPE_DICTIONARY and h2f.has(x) and str(h2f[x]) == mod_folder:
-					matched = true
-					break
-			if matched and typeof(meta) == TYPE_DICTIONARY:
+			if mod_folder in _mod_folders(ml, m) and typeof(meta) == TYPE_DICTIONARY:
 				return str(meta.get("friendly_name", meta.get("name", mod_folder.substr(6))))
 	return mod_folder.substr(6)
 

@@ -1,4 +1,4 @@
-HustleBot: an AI opponent for Your Only Move Is HUSTLE, offline on your own PC.
+HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.0).
 
 How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> Start.
 - Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
@@ -28,13 +28,15 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
 
-Singleplayer only. It refuses to run in online matches, lobbies, direct connect, spectating and replays, and it
-stops without another move if one of those starts. It plays the five base characters, on game version 1.10.0-steam.
+Singleplayer only. It refuses to run in online matches, lobbies, crossplay/LAN rooms, direct connect, spectating and
+replays, and it stops without another move if one of those starts. It plays the five base characters, on game version
+1.11.0.
 Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
 stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
 ("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
-(a mod that may change the base characters). Your move: HustleBot only learns THAT you locked in; your move itself is
-used only after the turn plays out, never for its own choice.
+(or a disabled mod overwrites game files). Avoid keeping both a local mods/HustleBot.zip and the Workshop copy
+installed at the same time. Your move: HustleBot only learns THAT you locked in; your move itself is used only after
+the turn plays out, never for its own choice.
 
 It plays only through the game's own action panel, with the same moves a person could pick. If the engine stops
 responding or hits an error, HustleBot hands its seat back to you. No script of the game is replaced or extended.
@@ -50,9 +52,9 @@ itself when you play), and exits when the game exits. The game itself stays smoo
 Windows Security note: if antivirus blocks hustlebot-engine.exe, open Windows Security -> Virus & threat protection ->
 Protection history -> Allow on device (or add an exclusion for %APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\engine\), then
 reopen HustleBot's panel.
-Built-in fallback mode: on platforms without a compiled engine (such as macOS or Android) or if the compiled engine is
-blocked, HustleBot automatically falls back to its built-in GDScript mode (fallback/) when bundled weights are present,
-playing Intermediate, Casual, and Beginner in-process with zero external binaries.
+Built-in fallback mode: on platforms without a compiled engine (intended for mod.io installs, macOS, or Android) or if
+the compiled engine is blocked, HustleBot automatically switches to its built-in GDScript mode (fallback/) when bundled
+weights are present, playing Intermediate, Casual, and Beginner in-process with zero external binaries.
 Files: only in the game's user folder: user://hustlebot.cfg (the panel's choices) and user://hustlebot/ (a copy of the
 engine, its status files and small logs; delete the folder to remove them). No record of your games is kept.
 Achievements: in a match against HustleBot they follow the game's usual singleplayer rules.

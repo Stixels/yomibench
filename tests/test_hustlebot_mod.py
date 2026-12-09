@@ -52,6 +52,7 @@ def test_metadata_is_client_side_and_release_clean():
     assert meta["name"] == "HustleBot"
     assert meta["client_side"] is True
     assert meta["overwrites"] is False
+    assert meta["version"] == "0.4.0"
     assert "test" not in meta["version"].lower()
     assert "TEST BUILD" not in meta["description"]
 
@@ -116,6 +117,57 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     # In a match the notice sits above the game's 156 px BottomBar (action panels), not over it.
     assert 'var bottom = -160 if is_instance_valid(main.get("game")) else -68' in botplay
     assert "static func env_unsupported_reason():" in wsbot
+    assert 'const GAME_VERSION = "1.11.0"' in wsbot
+    assert "static func version_supported(ver):" in wsbot
+    assert "static func _base_game_version(ver):" in wsbot
+    assert "static func _split_folders(raw):" in wsbot
+    assert "static func _zip_path_replaces_vanilla(ml, zip_path):" in wsbot
+    assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
+    assert "if entries == null or entries.empty():" in wsbot
+    assert '"hustlebot_zip_vanilla_cache"' in wsbot
+    assert '"hustlebot_mod_folder_cache"' in wsbot
+    assert '"_modZipFiles"' in wsbot
+    assert "const VANILLA_ROOT_DIRS =" in wsbot
+    assert "const VANILLA_ROOT_EXTS =" in wsbot
+    assert '".remap"' in wsbot and '".import"' in wsbot
+    assert "const IMPORT_MEDIA_EXTS =" in wsbot
+    assert "static func _mod_folders(ml, m):" in wsbot
+    assert 'want_author = str(meta.get("author", ""))' in wsbot
+    assert '"normal_folders"' in wsbot
+    assert 'ml._readMetadata(mod_folder + "/_metadata")' in wsbot
+    for guard_field in (
+        "relay_spectating",
+        "relay_spectate_pending",
+        "relay_room_code",
+        "lan_room_active",
+        "multiplayer_client",
+        "pending_start",
+        "match_live",
+        "relay_replay_challenge_pending",
+        "replay_challenge",
+        "inactive_mods",
+    ):
+        assert f'"{guard_field}"' in wsbot, f"WsBot.gd must guard {guard_field}"
+    for screen_path in (
+        "UILayer/FileManagerInterace",
+        "UILayer/Window",
+        "UILayer/ModLoaderCredits",
+        "UILayer/ModOptionsWindow",
+        "UILayer/OnlineWarningScreen",
+        "UILayer/WorkshopMenu",
+        "UILayer/ModWarningWindow",
+        "UILayer/NagWindow",
+        "UILayer/MissingCharConfirmDialog",
+        "UILayer/OldVersionConfirmDialog",
+        "UILayer/ModIOLayer",
+        "UILayer/ModIOAuthLayer",
+    ):
+        assert f'"{screen_path}"' in botplay, f"BotPlay._other_screen_open must check {screen_path}"
+    assert "or starting or _other_screen_open(main):" in botplay
+    host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    assert 'const GAME_VERSION = "1.11.0"' in host
+    assert 'r.get("game_version", "")' in host
+    assert "FAIL_GAME_VERSION" in host
     assert "static func has_other_active_mods():" in wsbot
     assert "static func state_mod_name(st):" in wsbot
     assert "func _scan_modded_states():" in wsbot
@@ -239,6 +291,7 @@ def test_builtin_fallback_host_and_wiring():
     # cleans up Shadow via recover()+free_copy(), calls idle_freeze(), and checks full snapshot sync.
     assert 'const MAX_DIFFICULTY = "intermediate"' in fb_host
     assert 'const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]' in fb_host
+    assert "const FALLBACK_ENABLED = true" in fb_host
     assert "get_sha256(" in fb_host
     assert "func _is_hex64(" in fb_host
     assert "func _safe_filename(" in fb_host

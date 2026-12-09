@@ -422,10 +422,20 @@ func _menu_frame(main):
 func _other_screen_open(main):
 	for n in ["%CharacterSelect", "UILayer/OptionsContainer", "UILayer/Lobby", "UILayer/SteamLobbyList",
 			"UILayer/SteamLobby", "UILayer/DirectConnectLobby", "UILayer/Credits", "UILayer/ReplayWindow",
-			"UILayer/CustomizationScreen"]:
+			"UILayer/CustomizationScreen", "UILayer/Window", "UILayer/ModLoaderCredits",
+			"UILayer/ModOptionsWindow", "UILayer/OnlineWarningScreen", "UILayer/WorkshopMenu",
+			"UILayer/ModWarningWindow", "UILayer/NagWindow", "UILayer/MissingCharConfirmDialog",
+			"UILayer/OldVersionConfirmDialog"]:
 		var node = main.get_node_or_null(n)
-		if node != null and node.is_visible_in_tree():
+		if node != null and node is CanvasItem and node.is_visible_in_tree():
 			return true
+	# FileManagerInterace, ModIOLayer, and ModIOAuthLayer are CanvasLayers (no is_visible_in_tree); check their children.
+	for layer_path in ["UILayer/FileManagerInterace", "UILayer/ModIOLayer", "UILayer/ModIOAuthLayer"]:
+		var layer = main.get_node_or_null(layer_path)
+		if layer != null:
+			for c in layer.get_children():
+				if c is CanvasItem and c.is_visible_in_tree():
+					return true
 	return false
 
 
@@ -446,7 +456,7 @@ func _menu_sounds(main, b):
 
 func _on_menu_pressed():
 	var main = get_tree().current_scene
-	if main == null or not main.has_method("_on_match_ready") or starting:
+	if main == null or not main.has_method("_on_match_ready") or starting or _other_screen_open(main):
 		return
 	var why = online_reason(null, false)
 	if why != "":

@@ -16,6 +16,7 @@ const EXTRACT_ROOT = "user://hustlebot/engine"
 const STATE_DIR = "user://hustlebot/engine-state"
 const PLATFORMS = {"Windows": "win64", "X11": "linux64"}
 const PROTOCOL = 1
+const GAME_VERSION = "1.11.0"
 
 const STATE_OFF = "off"
 const STATE_PREPARING = "preparing"
@@ -642,6 +643,11 @@ func _on_hello(r):
 		return
 	if r.get("type") != "hello" or typeof(r.get("protocol")) != TYPE_REAL or int(r.protocol) != PROTOCOL:
 		_fail("the engine refused the connection: %s" % str(r.get("message", r)))
+		return
+	var egv = str(r.get("game_version", ""))
+	if egv != GAME_VERSION:
+		var got = egv if egv != "" else "unknown"
+		_fail("the engine is built for game version %s (this mod requires %s)" % [got, GAME_VERSION], FAIL_GAME_VERSION)
 		return
 	hello = r
 	ready_msec = OS.get_ticks_msec()
