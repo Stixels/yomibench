@@ -385,7 +385,9 @@ func _other_screen_open(main):
 	for n in ["%CharacterSelect", "UILayer/OptionsContainer", "UILayer/Lobby", "UILayer/SteamLobbyList",
 			"UILayer/SteamLobby", "UILayer/DirectConnectLobby", "UILayer/Credits", "UILayer/ReplayWindow",
 			"UILayer/CustomizationScreen", "UILayer/Window", "UILayer/ModLoaderCredits",
-			"UILayer/ModOptionsWindow", "UILayer/OnlineWarningScreen"]:
+			"UILayer/ModOptionsWindow", "UILayer/OnlineWarningScreen", "UILayer/WorkshopMenu",
+			"UILayer/ModWarningWindow", "UILayer/NagWindow", "UILayer/MissingCharConfirmDialog",
+			"UILayer/OldVersionConfirmDialog"]:
 		var node = main.get_node_or_null(n)
 		if node != null and node is CanvasItem and node.is_visible_in_tree():
 			return true

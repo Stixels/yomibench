@@ -30,6 +30,8 @@ const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
 const VANILLA_SCRIPT_PREFIX = "res://characters/"
+# Top-level vanilla res:// directories; "soupmodoptions" is intentionally omitted because 1.11 merged
+# that menu-only mod into the base game while many players still have legacy SoupModOptions subscribed.
 const VANILLA_ROOT_DIRS = [
 	"addons", "android", "assets", "bin", "bordermanager", "characters", "clumsy", "cl_port",
 	"filemanager", "framework", "fx", "lib", "mechanics", "modloader", "networking", "obj",
@@ -247,7 +249,7 @@ static func _split_folders(raw):
 	return out
 
 
-static func _zip_entries(ml, zip_path):
+static func _zip_manifest_rec(ml, zip_path):
 	if ml == null or zip_path == "":
 		return null
 	var cache = ml.get("_manifest_cache")
@@ -256,14 +258,35 @@ static func _zip_entries(ml, zip_path):
 	var rec = cache[zip_path]
 	if typeof(rec) != TYPE_DICTIONARY or typeof(rec.get("entries")) != TYPE_ARRAY:
 		return null
-	return rec["entries"]
+	return rec
+
+
+static func _ml_cache(ml, key):
+	if ml == null:
+		return null
+	if ml.has_meta(key):
+		var c = ml.get_meta(key)
+		if typeof(c) == TYPE_DICTIONARY:
+			return c
+	var fresh = {}
+	ml.set_meta(key, fresh)
+	return fresh
 
 
 static func _zip_path_replaces_vanilla(ml, zip_path):
-	var entries = _zip_entries(ml, str(zip_path))
+	var zp = str(zip_path)
+	var rec = _zip_manifest_rec(ml, zp)
+	var entries = rec["entries"] if rec != null else null
 	# Fail closed when mounted archive entries are unavailable or empty (e.g. .pck packs gdunzip cannot list).
 	if entries == null or entries.empty():
 		return true
+	# Archives mount once at boot; cache per-archive verdicts keyed by zip_path + manifest hash so
+	# per-frame panel checks don't rescan multi-thousand-entry character ZIPs every frame.
+	var ckey = zp + "|" + str(rec.get("hash", "")) + "|" + str(entries.size())
+	var memo = _ml_cache(ml, "hustlebot_zip_vanilla_cache")
+	if memo != null and memo.has(ckey):
+		return bool(memo[ckey])
+	var replaces = false
 	for raw in entries:
 		var p = str(raw).replace("\\", "/").to_lower()
 		while p.begins_with("/"):
@@ -275,11 +298,15 @@ static func _zip_path_replaces_vanilla(ml, zip_path):
 		if not ("/" in p):
 			for ext in VANILLA_ROOT_EXTS:
 				if p.ends_with(ext):
-					return true
+					replaces = true
+					break
+			if replaces:
+				break
 			continue
 		var seg = p.split("/")[0]
 		if seg in VANILLA_ROOT_DIRS:
-			return true
+			replaces = true
+			break
 		if seg == ".import":
 			var ok_media = false
 			for mext in IMPORT_MEDIA_EXTS:
@@ -287,8 +314,11 @@ static func _zip_path_replaces_vanilla(ml, zip_path):
 					ok_media = true
 					break
 			if not ok_media:
-				return true
-	return false
+				replaces = true
+				break
+	if memo != null:
+		memo[ckey] = replaces
+	return replaces
 
 
 static func _zip_replaces_vanilla(ml, meta):
@@ -306,11 +336,17 @@ static func _mod_folders(ml, m):
 		return folders
 	var meta = m[m.size() - 1] if m.size() > 0 else null
 	if typeof(meta) == TYPE_DICTIONARY and ml != null:
-		var entries = _zip_entries(ml, str(meta.get("zip_path", "")))
+		var zp = str(meta.get("zip_path", ""))
+		var rec = _zip_manifest_rec(ml, zp)
+		var entries = rec["entries"] if rec != null else null
 		if entries != null and ml.has_method("_readMetadata"):
 			# Match name/author (never id: ModLoader._editMetaData rewrites in-memory id to "12345" in standalone builds).
 			var want_name = str(meta.get("name", ""))
 			var want_author = str(meta.get("author", ""))
+			var fkey = zp + "|" + str(rec.get("hash", "")) + "|" + want_name + "|" + want_author
+			var fmemo = _ml_cache(ml, "hustlebot_mod_folder_cache")
+			if fmemo != null and fmemo.has(fkey):
+				return fmemo[fkey]
 			var seen = {}
 			for raw in entries:
 				var seg = str(raw).replace("\\", "/").split("/")[0]
@@ -323,6 +359,8 @@ static func _mod_folders(ml, m):
 					if str(md.get("name", "")) == want_name and (want_author == "" or str(md.get("author", "")) == want_author):
 						folders.append(cand)
 			if not folders.empty():
+				if fmemo != null:
+					fmemo[fkey] = folders
 				return folders
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")

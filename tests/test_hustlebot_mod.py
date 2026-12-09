@@ -107,6 +107,8 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     assert "static func _zip_path_replaces_vanilla(ml, zip_path):" in wsbot
     assert "static func _zip_replaces_vanilla(ml, meta):" in wsbot
     assert "if entries == null or entries.empty():" in wsbot
+    assert '"hustlebot_zip_vanilla_cache"' in wsbot
+    assert '"hustlebot_mod_folder_cache"' in wsbot
     assert '"_modZipFiles"' in wsbot
     assert "const VANILLA_ROOT_DIRS =" in wsbot
     assert "const VANILLA_ROOT_EXTS =" in wsbot
@@ -135,6 +137,11 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         "UILayer/ModLoaderCredits",
         "UILayer/ModOptionsWindow",
         "UILayer/OnlineWarningScreen",
+        "UILayer/WorkshopMenu",
+        "UILayer/ModWarningWindow",
+        "UILayer/NagWindow",
+        "UILayer/MissingCharConfirmDialog",
+        "UILayer/OldVersionConfirmDialog",
         "UILayer/ModIOLayer",
         "UILayer/ModIOAuthLayer",
     ):
