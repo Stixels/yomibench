@@ -244,6 +244,10 @@ func _rank_co(state, seat, bases, k_want, us, min_rank_n = 0):
 	var sc = []
 	sc.resize(n)
 	for i in range(n):
+		sc[i] = -1e9
+	for i in range(n):
+		if i > 0 and _deadline_hit():
+			break
 		sc[i] = pol.score(ctx, bases[i])
 		var p = _cp()
 		if p:
@@ -688,7 +692,7 @@ func think_co(seat = 0):
 		if r_idx != null and not abort and _alive():
 			var scored = []
 			for idx in r_idx:
-				if not scored.empty() and _deadline_hit():
+				if _deadline_hit():
 					break
 				var id0 = int(my_c[idx].id) if seat == 0 else oid
 				var id1 = oid if seat == 0 else int(my_c[idx].id)
@@ -699,7 +703,11 @@ func think_co(seat = 0):
 					abort = true
 					break
 				scored.append([ev, idx])
-			if not abort and not scored.empty():
+			if not abort and scored.empty() and not r_idx.empty():
+				res.pick = my_c[r_idx[0]]
+				if _alive():
+					res.value = vn.value(state, seat)
+			elif not abort and not scored.empty():
 				if temp > 0.0:
 					var qs = []
 					var best_q = scored[0][0]
@@ -768,33 +776,76 @@ func think_co(seat = 0):
 	if not abort and _alive() and my_pool != null and op_pool != null:
 		var sk_m = min(seed_k, my_pool.size())
 		var sk_o = min(seed_k, op_pool.size())
+		var seed_m = []
+		var seed_o = []
+		for i in range(sk_m):
+			seed_m.append(my_c[my_pool[i]])
+		for j in range(sk_o):
+			seed_o.append(op_c[op_pool[j]])
+
+		# Evaluate seed matrix in concentric shells (1x1 -> 2x2 -> ... -> sk_m x sk_o)
+		# so hitting hard_deadline_us on a slow PC always leaves a complete payoff submatrix.
+		var cur_m = 0
+		var cur_o = 0
+		var max_shell = max(sk_m, sk_o)
+		for sh_i in range(max_shell):
+			if abort or not _alive() or _deadline_hit():
+				break
+			var next_m = min(sh_i + 1, sk_m)
+			var next_o = min(sh_i + 1, sk_o)
+			var shell_ok = true
+			if next_m > cur_m:
+				var cm_new = seed_m[next_m - 1]
+				for j in range(next_o):
+					if _deadline_hit():
+						shell_ok = false
+						break
+					var co = seed_o[j]
+					var id0 = int(cm_new.id) if seat == 0 else int(co.id)
+					var id1 = int(co.id) if seat == 0 else int(cm_new.id)
+					var ev = _eval_pair_co(id0, id1, seat, cache, us, counters)
+					if ev is GDScriptFunctionState:
+						ev = yield(ev, "completed")
+					if abort or not _alive():
+						abort = true
+						shell_ok = false
+						break
+			if shell_ok and next_o > cur_o:
+				var co_new = seed_o[next_o - 1]
+				for i in range(cur_m):
+					if _deadline_hit():
+						shell_ok = false
+						break
+					var cm = seed_m[i]
+					var id0 = int(cm.id) if seat == 0 else int(co_new.id)
+					var id1 = int(co_new.id) if seat == 0 else int(cm.id)
+					var ev = _eval_pair_co(id0, id1, seat, cache, us, counters)
+					if ev is GDScriptFunctionState:
+						ev = yield(ev, "completed")
+					if abort or not _alive():
+						abort = true
+						shell_ok = false
+						break
+			if not shell_ok:
+				break
+			cur_m = next_m
+			cur_o = next_o
+
 		var sub_m_cands = []
 		var sub_o_cands = []
 		var in_m = {}
 		var in_o = {}
-		for i in range(sk_m):
-			var c = my_c[my_pool[i]]
-			sub_m_cands.append(c)
-			in_m[int(c.id)] = true
-		for j in range(sk_o):
-			var c = op_c[op_pool[j]]
-			sub_o_cands.append(c)
-			in_o[int(c.id)] = true
+		for i in range(cur_m):
+			sub_m_cands.append(seed_m[i])
+			in_m[int(seed_m[i].id)] = true
+		for j in range(cur_o):
+			sub_o_cands.append(seed_o[j])
+			in_o[int(seed_o[j].id)] = true
 
-		for cm in sub_m_cands:
-			for co in sub_o_cands:
-				var id0 = int(cm.id) if seat == 0 else int(co.id)
-				var id1 = int(co.id) if seat == 0 else int(cm.id)
-				var ev = _eval_pair_co(id0, id1, seat, cache, us, counters)
-				if ev is GDScriptFunctionState:
-					ev = yield(ev, "completed")
-				if abort or not _alive():
-					abort = true
-					break
-			if abort:
-				break
-
-		if not abort and _alive():
+		if not abort and _alive() and (sub_m_cands.empty() or sub_o_cands.empty()):
+			res.pick = seed_m[0] if not seed_m.empty() else my_c[0]
+			res.value = vn.value(state, seat)
+		elif not abort and _alive():
 			var payoff = _build_payoff_cands(sub_m_cands, sub_o_cands, seat, cache)
 			var sol = _solve_mat(payoff, us)
 			var row_p = sol[0]
@@ -857,6 +908,9 @@ func think_co(seat = 0):
 							var ev_sum = 0.0
 							var ok_row = true
 							for jp in op_sup:
+								if _deadline_hit():
+									ok_row = false
+									break
 								var co = sub_o_cands[jp]
 								var id0 = int(cand_m.id) if seat == 0 else int(co.id)
 								var id1 = int(co.id) if seat == 0 else int(cand_m.id)
@@ -880,14 +934,19 @@ func think_co(seat = 0):
 								fill_prs.append([int(best_c.id), int(co.id)] if seat == 0 else [int(co.id), int(best_c.id)])
 							var need = _need_count(fill_prs, cache)
 							if counters.previews + need <= max_previews + 2:
+								var fill_ok_m = true
 								for pr in fill_prs:
+									if _deadline_hit():
+										fill_ok_m = false
+										break
 									var fv = _eval_pair_co(pr[0], pr[1], seat, cache, us, counters)
 									if fv is GDScriptFunctionState:
 										fv = yield(fv, "completed")
 									if abort or not _alive():
 										abort = true
+										fill_ok_m = false
 										break
-								if not abort:
+								if fill_ok_m and not abort:
 									sub_m_cands.append(best_c)
 									in_m[int(best_c.id)] = true
 									added = true
@@ -911,6 +970,9 @@ func think_co(seat = 0):
 							var ev_sum = 0.0
 							var ok_col = true
 							for ip in my_sup:
+								if _deadline_hit():
+									ok_col = false
+									break
 								var cm = sub_m_cands[ip]
 								var id0 = int(cm.id) if seat == 0 else int(cand_o.id)
 								var id1 = int(cand_o.id) if seat == 0 else int(cm.id)
@@ -934,14 +996,19 @@ func think_co(seat = 0):
 								fill_prs.append([int(cm.id), int(best_c.id)] if seat == 0 else [int(best_c.id), int(cm.id)])
 							var need = _need_count(fill_prs, cache)
 							if counters.previews + need <= max_previews + 2:
+								var fill_ok_o = true
 								for pr in fill_prs:
+									if _deadline_hit():
+										fill_ok_o = false
+										break
 									var fv = _eval_pair_co(pr[0], pr[1], seat, cache, us, counters)
 									if fv is GDScriptFunctionState:
 										fv = yield(fv, "completed")
 									if abort or not _alive():
 										abort = true
+										fill_ok_o = false
 										break
-								if not abort:
+								if fill_ok_o and not abort:
 									sub_o_cands.append(best_c)
 									in_o[int(best_c.id)] = true
 									added = true
@@ -996,6 +1063,9 @@ func think_co(seat = 0):
 							var ev_s = 0.0
 							var ok_v = true
 							for jp in op_sup2:
+								if _deadline_hit():
+									ok_v = false
+									break
 								var co = sub_o_cands[jp]
 								var id0 = int(vc.id) if seat == 0 else int(co.id)
 								var id1 = int(co.id) if seat == 0 else int(vc.id)
@@ -1026,7 +1096,11 @@ func think_co(seat = 0):
 									fill_prs.append([int(vc.id), int(co.id)] if seat == 0 else [int(co.id), int(vc.id)])
 								var need = _need_count(fill_prs, cache)
 								if counters.tdi_previews + need <= tdi_budget + 4:
+									var fill_ok_t = true
 									for pr in fill_prs:
+										if _deadline_hit():
+											fill_ok_t = false
+											break
 										var p_before = counters.previews
 										var fv = _eval_pair_co(pr[0], pr[1], seat, cache, us, counters)
 										if fv is GDScriptFunctionState:
@@ -1034,8 +1108,9 @@ func think_co(seat = 0):
 										counters.tdi_previews += counters.previews - p_before
 										if abort or not _alive():
 											abort = true
+											fill_ok_t = false
 											break
-									if not abort:
+									if fill_ok_t and not abort:
 										sub_m_cands.append(vc)
 										in_m[int(vc.id)] = true
 										added_tdi = true

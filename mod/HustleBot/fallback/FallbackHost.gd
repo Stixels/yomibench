@@ -2,7 +2,8 @@ extends Node
 # Godot 3.5 — HustleBot built-in pure-GDScript fallback host (/root/HustleBot/FallbackHost).
 # Drop-in peer to EngineHost.gd when the compiled engine is unavailable (macOS, Android,
 # unsupported platforms, or blocked installs). Runs in-process with zero external binaries or
-# network calls, slicing work to 5 ms/frame for smooth 60-FPS gameplay up to Intermediate tier.
+# network calls, slicing work to 5 ms/frame while choosing (8 ms/frame after lock-in) for smooth
+# gameplay up to Intermediate tier with deadline-safe degradation on slower hardware.
 #
 # Weights (val_dist_g28_h128_v3.wsw + pol_g28_h96_w48.wsw + manifest.json) live in
 # res://HustleBot/fallback/weights/ and are verified by byte size and SHA-256 before loading.
@@ -19,8 +20,11 @@ const STATE_FAILED = "failed"
 const MAX_DIFFICULTY = "intermediate"
 const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]
 const FALLBACK_ENABLED = false  # gate on after 1.11.0 Steam runtime E2E verification
-const SLICE_US = 5000
-const HARD_CAP_S = 12.0
+const SLICE_US = 5000            # 5 ms/frame while player is still choosing (keeps UI smooth at ~60 FPS)
+const POST_LOCK_SLICE_US = 8000  # 8 ms/frame once player locks in (finishes faster without freezing)
+const START_SLICE_US = 12000     # 12 ms/frame during hidden match-start cover (avoids slow-PC start timeouts)
+const HARD_CAP_S = 18.0          # safe ceiling below BotPlay.FALLBACK_CAP_S (22 s) and WsBot kill (28 s)
+const CLOCK_MARGIN_S = 3.0       # reply >= 3 s before chess clock expires (1.5 s ahead of WsBot BACKSTOP_S)
 
 var state = STATE_OFF
 var reason = ""
@@ -50,6 +54,7 @@ var _sh = null
 var _seats = [false, true]
 var _difficulty = "intermediate"
 var _busy = false
+var _starting = false
 var _match_gen = 0
 var _active_turn = -1
 var _locked_turn = -1
@@ -80,6 +85,10 @@ func retry_if_blocked():
 
 func touch():
 	pass
+
+
+func lock_grace_s():
+	return HARD_CAP_S
 
 
 func status_text():
@@ -227,6 +236,7 @@ func reset_after_timeout(_why = ""):
 	abort_requested = true
 	_match_gen += 1
 	_busy = false
+	_starting = false
 	_cleanup_shadow()
 
 
@@ -240,7 +250,14 @@ func _cleanup_shadow():
 
 # --- slicer interface for Shadow / CoGen / SparseDO ---------------------------------------------------------------
 
+func _cur_slice_us():
+	if _starting:
+		return START_SLICE_US
+	return POST_LOCK_SLICE_US if human_locked else SLICE_US
+
+
 func _begin_slice():
+	slice_us = _cur_slice_us()
 	slice_start = OS.get_ticks_usec()
 	slice_end = slice_start + slice_us
 
@@ -287,6 +304,7 @@ func request(msg, target, method):
 		abort_requested = true
 		_match_gen += 1
 		_busy = false
+		_starting = false
 		_cleanup_shadow()
 		_reply_deferred(target, method, {"type": "ok"})
 		return true
@@ -335,10 +353,12 @@ func _run_match_start(msg, target, method, gen):
 	add_child(_sh)
 	_sh.setup(self, DIR, _shared_vp)
 	_sh.cogen = true
+	_starting = true
 	_begin_slice()
 	var ok = _sh.start_co(settings.duplicate(true), p1, p2, seed_v)
 	if ok is GDScriptFunctionState:
 		ok = yield(ok, "completed")
+	_starting = false
 	_busy = false
 	if gen != _match_gen or abort_requested:
 		return
@@ -406,6 +426,7 @@ func _run_decision(msg, target, method, gen):
 	if gen != _match_gen or _sh == null or not is_instance_valid(_sh.m):
 		_busy = false
 		return
+	var req_t0_us = OS.get_ticks_usec()
 	var turn_i = int(msg.get("turn", 0))
 	_active_turn = turn_i
 	human_locked = (_locked_turn >= turn_i)
@@ -453,11 +474,10 @@ func _run_decision(msg, target, method, gen):
 
 	var cap_s = HARD_CAP_S
 	if msg.has("bot_clock_s") and typeof(msg.bot_clock_s) in [TYPE_INT, TYPE_REAL]:
-		cap_s = min(cap_s, max(2.5, float(msg.bot_clock_s) - 2.0))
-	var deadline_us = OS.get_ticks_usec() + int(cap_s * 1e6)
+		cap_s = min(cap_s, max(1.5, float(msg.bot_clock_s) - CLOCK_MARGIN_S))
+	var total_deadline_us = req_t0_us + int(cap_s * 1e6)
 
 	var SparseDOScript = load(DIR + "/SparseDO.gd")
-	var cfg = _tier_cfg(deadline_us)
 	var asked = []
 	for s in range(2):
 		if _seats[s]:
@@ -465,7 +485,13 @@ func _run_decision(msg, target, method, gen):
 
 	var seat_picks = [null, null]
 	var win_est = null
-	for s in asked:
+	var n_asked = asked.size()
+	for si in range(n_asked):
+		var s = asked[si]
+		var now_us = OS.get_ticks_usec()
+		var rem_us = max(0, total_deadline_us - now_us)
+		var seat_deadline_us = now_us + int(rem_us / max(1, n_asked - si))
+		var cfg = _tier_cfg(seat_deadline_us)
 		_begin_slice()
 		var dec = SparseDOScript.new(self, _sh, _vn, _pol, _nash, cfg)
 		var r = dec.think_co(s)

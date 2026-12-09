@@ -79,6 +79,8 @@ func generate_co(g, host, ctx):
 				var p = _cp(host, ctx)
 				if p:
 					yield(p, "completed")
+					if not _alive(g, host, ctx):
+						return []
 	if g.set7.get("multi_xy_base", false):
 		for m in moves:
 			if m.state != null:
