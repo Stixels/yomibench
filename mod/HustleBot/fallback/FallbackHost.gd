@@ -23,7 +23,7 @@ const FALLBACK_ENABLED = false  # gate on after 1.11.0 Steam runtime E2E verific
 const SLICE_US = 5000            # 5 ms/frame while player is still choosing (keeps UI smooth at ~60 FPS)
 const POST_LOCK_SLICE_US = 8000  # 8 ms/frame once player locks in (finishes faster without freezing)
 const START_SLICE_US = 12000     # 12 ms/frame during hidden match-start cover (avoids slow-PC start timeouts)
-const HARD_CAP_S = 18.0          # safe ceiling below BotPlay.FALLBACK_CAP_S (22 s) and WsBot kill (28 s)
+const HARD_CAP_S = 13.5          # stays under ranked's 15 s turn floor (1.5 s margin for in-flight preview)
 const CLOCK_MARGIN_S = 3.0       # reply >= 3 s before chess clock expires (1.5 s ahead of WsBot BACKSTOP_S)
 
 var state = STATE_OFF
@@ -377,7 +377,7 @@ func _tier_cfg(deadline_us):
 			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 32,
 			"max_rounds": 8, "k_single": 32, "diverse": true,
 			"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
-			"floor_mixed": true, "temp": 0.035,
+			"floor_mixed": true, "temp": 0.012,
 			"tdi_budget": 0, "tdi_single_budget": 0,
 			"sliced_preview": true, "skip_legal_leaf": true,
 			"hard_deadline_us": deadline_us,

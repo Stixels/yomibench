@@ -336,12 +336,13 @@ def test_builtin_fallback_host_and_wiring():
     # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
     # adaptive post-lock / startup slicing, and honest post-lock status text.
     wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
-    assert "const FALLBACK_CAP_S = 22.0" in botplay
+    assert "const FALLBACK_CAP_S = 18.0" in botplay
     assert "bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S" in botplay
     assert "const POST_LOCK_SLICE_US = 8000" in fb_host
     assert "const START_SLICE_US = 12000" in fb_host
-    assert "const HARD_CAP_S = 18.0" in fb_host
+    assert "const HARD_CAP_S = 13.5" in fb_host
     assert "const CLOCK_MARGIN_S = 3.0" in fb_host
+    assert '"temp": 0.012,' in fb_host
     assert "func lock_grace_s():" in fb_host
     assert fb_host.index("var req_t0_us = OS.get_ticks_usec()") < fb_host.index("_sh.step_co(inps)")
     assert 'engine.has_method("lock_grace_s")' in wsbot

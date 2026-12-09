@@ -67,7 +67,7 @@ const RANKED = {
 }
 const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
-const FALLBACK_CAP_S = 22.0  # gives FallbackHost (18 s hard cap) ample margin before WsBot timeout (28 s < 30 s watchdog)
+const FALLBACK_CAP_S = 18.0  # matches native cap; 10.5 s cushion beyond FallbackHost's 13.5 s cap before 24 s WsBot timeout
 const ENGINE_DEV = false  # dev test builds only; never true in releases
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")

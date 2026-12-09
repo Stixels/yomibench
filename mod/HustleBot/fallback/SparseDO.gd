@@ -6,7 +6,7 @@ extends Reference
 #     the human thinks, stopping cleanly once human locks in), Support Toggle/DI pass (20 / 10),
 #     solve_iters=1000, floor_mixed_strategy (2% floor, 10% cap, Burst exempt).
 #   - Casual:       seed_k=4, pool_k=24, max_previews=64, no TDI, temp=0.0, floor_mixed_strategy.
-#   - Beginner:     seed_k=4, pool_k=24, max_previews=64, no TDI, temp=0.035 plain value-softmax.
+#   - Beginner:     seed_k=4, pool_k=24, max_previews=64, no TDI, temp=0.012 plain value-softmax.
 #
 # Smooth 60-FPS execution: yields between slice checks inside policy scoring, fresh-slice copy
 # starts, individual simulation ticks, candidate expansion, and value evaluation.
