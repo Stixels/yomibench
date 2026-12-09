@@ -534,11 +534,14 @@ func status_text():
 		var target_us = hard_us
 		var p = _person_seat()
 		if p >= 0 and lockin_usec[p] > 0:
+			var grace_s = float(engine.lock_grace_s()) if engine != null and engine.has_method("lock_grace_s") else ENGINE_LOCK_GRACE_S
 			var start_us = engine_sent_usec if engine_sent_tick == decision_tick and engine_sent_usec > 0 else decision_usec
-			var lock_us = max(start_us, lockin_usec[p]) + int(ENGINE_LOCK_GRACE_S * 1e6)
+			var lock_us = max(start_us, lockin_usec[p]) + int(grace_s * 1e6)
 			target_us = min(hard_us, lock_us) if hard_us > 0 else lock_us
 		var left = (target_us - OS.get_ticks_usec()) / 1e6
-		return "HustleBot: finishing... %d s" % int(ceil(max(0.0, left)))
+		if left <= 0.0:
+			return "HustleBot: finishing..."
+		return "HustleBot: finishing... %d s" % int(ceil(left))
 	return "HustleBot: thinking..."
 
 

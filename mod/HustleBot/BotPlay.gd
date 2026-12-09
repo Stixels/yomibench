@@ -67,6 +67,7 @@ const RANKED = {
 }
 const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
+const FALLBACK_CAP_S = 22.0  # gives FallbackHost (18 s hard cap) ample margin before WsBot timeout (28 s < 30 s watchdog)
 const ENGINE_DEV = false  # dev test builds only; never true in releases
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
@@ -256,7 +257,7 @@ func _maybe_begin_match(main, g):
 	bot.engine_use_think_time = full
 	bot.engine_cpu_mode = ("full" if full else "light")
 	bot.engine_show_estimate = show_est
-	bot.engine_cap_s = ENGINE_CAP_S
+	bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S
 	match_over_seen = false
 	session_game = g.get_instance_id()
 	bot.begin_match(main, [false, true])

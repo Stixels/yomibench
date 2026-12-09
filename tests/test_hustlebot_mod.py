@@ -269,7 +269,7 @@ def test_builtin_fallback_host_and_wiring():
             assert f"fallback/{target}" in EXPECTED_FILES, f"{gd.name} loads missing fallback/{target}"
 
     # SparseDO v3 invariants: SeedFix (min_rank_n = seed_k), floor_mixed_strategy, no strongest style,
-    # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards.
+    # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards, and deadline-safe shells.
     assert "func floor_mixed_strategy(" in sdo
     assert "strongest" not in sdo
     assert "FRESH_COPY_SLICE_US" in sdo
@@ -277,3 +277,23 @@ def test_builtin_fallback_host_and_wiring():
     assert "host.get(\"human_locked\") == true" in sdo
     assert "_rank_co(state, seat, my_c, pool_k, us, seed_k)" in sdo
     assert "var carry_dirty = false" in ym
+    assert "var fill_ok_m = true" in sdo and "var fill_ok_o = true" in sdo and "var fill_ok_t = true" in sdo
+    assert "var shell_ok = true" in sdo
+
+    # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
+    # adaptive post-lock / startup slicing, and honest post-lock status text.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert "const FALLBACK_CAP_S = 22.0" in botplay
+    assert "bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S" in botplay
+    assert "const POST_LOCK_SLICE_US = 8000" in fb_host
+    assert "const START_SLICE_US = 12000" in fb_host
+    assert "const HARD_CAP_S = 18.0" in fb_host
+    assert "const CLOCK_MARGIN_S = 3.0" in fb_host
+    assert "func lock_grace_s():" in fb_host
+    assert fb_host.index("var req_t0_us = OS.get_ticks_usec()") < fb_host.index("_sh.step_co(inps)")
+    assert 'engine.has_method("lock_grace_s")' in wsbot
+    assert 'return "HustleBot: finishing..."' in wsbot
+
+    # CoGen must check _alive() after every yield.
+    cogen = (MOD / "fallback" / "CoGen.gd").read_text(encoding="utf-8")
+    assert cogen.count('yield(p, "completed")') == cogen.count("if not _alive(g, host, ctx):")
