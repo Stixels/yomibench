@@ -71,7 +71,7 @@ var mod_notice_count = 0
 # Compiled engine state (EngineHost.gd)
 var engine = null
 var engine_mode = false
-var engine_style = "unpredictable"
+var engine_difficulty = "hustlebot"
 var engine_use_think_time = true
 var engine_show_estimate = false
 var engine_cpu_mode = "light"
@@ -848,7 +848,8 @@ func _engine_frame():
 			"settings": settings,
 			"seats": seats.duplicate(),
 			"think": ENGINE_THINK,
-			"style": engine_style,
+			"difficulty": engine_difficulty,
+			"style": "unpredictable",  # older engines read this; HustleBot always mixes its moves
 			"use_think_time": engine_use_think_time,
 			"cpu_mode": engine_cpu_mode,
 			"show_estimate": engine_show_estimate,
