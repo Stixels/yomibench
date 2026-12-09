@@ -1,19 +1,20 @@
 # Play against HustleBot
 
 Play an offline singleplayer match against **HustleBot** inside your own copy of *Your Only Move Is HUSTLE*
-(version 1.11.0) — on **Windows** and **Linux / Steam Deck** via Steam Workshop (full compiled engine, all 5 tiers),
-or via **mod.io** / built-in mode (zero external binaries, up to *Intermediate* on Windows, Linux, macOS, and Android).
+(version 1.11.0) — on **Windows** and **Linux / Steam Deck** with the bundled offline compiled engine (all 5 tiers),
+or in built-in pure-GDScript mode (up to *Intermediate*, zero external binaries, intended for mod.io, macOS, and
+Android/mobile as well as desktop).
 
-> **Open front-end, two distribution options.** The MIT-licensed GDScript front-end lives in
-> [mod/HustleBot/](../mod/HustleBot/). The **Steam Workshop** package bundles the offline compiled engine (all 5 tiers)
-> plus automatic built-in fallback; the **mod.io** package ships the lightweight built-in mode (`~1.6 MB`, zero native
-> binaries) for cross-platform and mobile installs.
+> **Coming to Steam Workshop and mod.io.** The MIT-licensed GDScript front-end lives in
+> [mod/HustleBot/](../mod/HustleBot/). The Steam Workshop package will bundle the offline compiled engine (all 5 tiers)
+> plus automatic built-in fallback; the planned mod.io package will ship the lightweight built-in mode (`~1.6 MB`,
+> zero native binaries) for cross-platform and mobile installs.
 
 ## How to play
 
-1. **Install the HustleBot mod** from the **Steam Workshop** (recommended on Windows / Linux / Steam Deck for full
-   strength) or the in-game **mod.io** browser (built-in mode, works on macOS and mobile too) — or place `HustleBot.zip`
-   in the game's `mods/` folder with mods enabled.
+1. **Install the HustleBot mod** once published on Steam Workshop (recommended on Windows / Linux / Steam Deck for full
+   strength) or mod.io (built-in mode), or place a packaged `HustleBot.zip` in the game's `mods/` folder with mods
+   enabled.
 2. **Start the game** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
 3. **Pick the fighters and options:**
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
