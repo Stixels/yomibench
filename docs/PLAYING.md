@@ -1,16 +1,20 @@
 # Play against HustleBot
 
-Play an offline singleplayer match against **HustleBot** inside your own Steam copy of *Your Only Move Is HUSTLE*
-(version 1.11.0) on **Windows** or **Linux / Steam Deck**.
+Play an offline singleplayer match against **HustleBot** inside your own copy of *Your Only Move Is HUSTLE*
+(version 1.11.0) — on **Windows** and **Linux / Steam Deck** via Steam Workshop (full compiled engine, all 5 tiers),
+or via **mod.io** / built-in mode (zero external binaries, up to *Intermediate* on Windows, Linux, macOS, and Android).
 
-> **Coming to Steam Workshop.** The mod's MIT-licensed GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/);
-> the complete packaged mod (with its bundled offline engine) will be published on the Steam Workshop.
+> **Open front-end, two distribution options.** The MIT-licensed GDScript front-end lives in
+> [mod/HustleBot/](../mod/HustleBot/). The **Steam Workshop** package bundles the offline compiled engine (all 5 tiers)
+> plus automatic built-in fallback; the **mod.io** package ships the lightweight built-in mode (`~1.6 MB`, zero native
+> binaries) for cross-platform and mobile installs.
 
 ## How to play
 
-1. **Install the HustleBot mod** from the Steam Workshop (or place the packaged `HustleBot.zip` in the game's `mods/`
-   folder and make sure mods are enabled in the game's settings).
-2. **Start the game from Steam** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
+1. **Install the HustleBot mod** from the **Steam Workshop** (recommended on Windows / Linux / Steam Deck for full
+   strength) or the in-game **mod.io** browser (built-in mode, works on macOS and mobile too) — or place `HustleBot.zip`
+   in the game's `mods/` folder with mods enabled.
+2. **Start the game** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
 3. **Pick the fighters and options:**
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
    - **Difficulty:** *HustleBot* (default; full strength, mixing its moves so it cannot be read), then *Hard*,
@@ -58,6 +62,6 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
 | Refused: another gameplay mod / custom character | HustleBot only plays the five base characters without gameplay-altering mods active. |
 | Refused: online session / Steam lobby | Leave the lobby or online session; HustleBot is strictly offline singleplayer only. |
 
-To remove the mod, unsubscribe on the Steam Workshop (or delete `HustleBot.zip` from `mods/`) and optionally delete
+To remove the mod, unsubscribe in Steam Workshop / mod.io (or delete `HustleBot.zip` from `mods/`) and optionally delete
 `hustlebot.cfg` and the `hustlebot/` folder inside the game's user data directory (`%APPDATA%\YourOnlyMoveIsHUSTLE` on
 Windows).

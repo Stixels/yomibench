@@ -1,4 +1,4 @@
-HustleBot: an AI opponent for Your Only Move Is HUSTLE, offline on your own PC.
+HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.0).
 
 How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> Start.
 - Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
@@ -52,9 +52,9 @@ itself when you play), and exits when the game exits. The game itself stays smoo
 Windows Security note: if antivirus blocks hustlebot-engine.exe, open Windows Security -> Virus & threat protection ->
 Protection history -> Allow on device (or add an exclusion for %APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\engine\), then
 reopen HustleBot's panel.
-Built-in fallback mode: on platforms without a compiled engine (such as macOS or Android) or if the compiled engine is
-blocked, HustleBot automatically falls back to its built-in GDScript mode (fallback/) when bundled weights are present,
-playing Intermediate, Casual, and Beginner in-process with zero external binaries.
+Built-in fallback / mod.io mode: on platforms without a compiled engine (mod.io installs, macOS, Android) or if the
+compiled engine is blocked, HustleBot automatically switches to its built-in GDScript mode (fallback/) when bundled
+weights are present, playing Intermediate, Casual, and Beginner in-process with zero external binaries.
 Files: only in the game's user folder: user://hustlebot.cfg (the panel's choices) and user://hustlebot/ (a copy of the
 engine, its status files and small logs; delete the folder to remove them). No record of your games is kept.
 Achievements: in a match against HustleBot they follow the game's usual singleplayer rules.

@@ -19,7 +19,7 @@ const STATE_FAILED = "failed"
 
 const MAX_DIFFICULTY = "intermediate"
 const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]
-const FALLBACK_ENABLED = false  # gate on after 1.11.0 Steam runtime E2E verification
+const FALLBACK_ENABLED = true
 const SLICE_US = 5000            # 5 ms/frame while player is still choosing (keeps UI smooth at ~60 FPS)
 const POST_LOCK_SLICE_US = 8000  # 8 ms/frame once player locks in (finishes faster without freezing)
 const START_SLICE_US = 12000     # 12 ms/frame during hidden match-start cover (avoids slow-PC start timeouts)

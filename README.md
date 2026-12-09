@@ -13,7 +13,9 @@ the previous best in a test whose rule is fixed before any game, before it's pro
 - **Leaderboard and videos:** [stixels.github.io/yomibench](https://stixels.github.io/yomibench/): the Arena, every
   HustleBot generation, its rating, and replays of its games.
 - **Play against it:** the offline **HustleBot** singleplayer mod ([mod/HustleBot/](mod/HustleBot/) and
-  [docs/PLAYING.md](docs/PLAYING.md)) — coming to Steam Workshop for Windows and Linux / Steam Deck.
+  [docs/PLAYING.md](docs/PLAYING.md)) — five difficulty tiers (*HustleBot* down to *Beginner*), distributed via Steam
+  Workshop (with the bundled compiled engine on Windows and Linux / Steam Deck) and **mod.io** (built-in pure-GDScript
+  mode up to *Intermediate*, with zero external binaries — works on macOS, Android, and desktop).
 
 ## What's in the box
 
@@ -30,7 +32,7 @@ uv sync --extra train --extra test          # Python 3.11+
 uv run yomibench arena --engine toy --bots random,greedy,matrix --pairs 4
 ```
 
-With the game installed through Steam (version 1.10.0):
+With the game installed through Steam (version 1.11.0):
 
 ```
 uv run yomibench arena --engine game-pool:auto --bots matrix,matrix-do --characters Cowboy,Ninja --pairs 2
@@ -49,7 +51,7 @@ More: [docs/METHODOLOGY.md](docs/METHODOLOGY.md).
 
 ## Limits and honesty
 
-- **Your own copy of the game is required.** The harness only runs your own Steam install (version 1.10.0).
+- **Your own copy of the game is required.** The harness only runs your own Steam install (version 1.11.0).
   Nothing from the game is included here; headless copies are made from your install, on your PC.
 - **Speed:** the real game is slow to simulate. One PC plays tens to low hundreds of games an hour.
 - **HustleBot's nets** were trained with a private fast simulator that isn't part of this repository. They're
