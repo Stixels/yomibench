@@ -69,6 +69,10 @@ const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
 const FALLBACK_CAP_S = 18.0  # matches native cap; 10.5 s cushion beyond FallbackHost's 13.5 s cap before 24 s WsBot timeout
 const ENGINE_DEV = false  # dev test builds only; never true in releases
+const INLINE_MODS_MAX = 3             # up to this many incompatible mods are named in the console; more open a list
+const MODS_MODAL_SIZE = Vector2(460, 260)
+const MODS_HEADER = "Unsubscribe / remove (1.10.0 loads every installed mod):"
+const MODS_MODAL_HINT = "Fix these, then restart the game."
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 const BOT_STYLE = preload("res://HustleBot/BotStyle.gd")
@@ -114,6 +118,14 @@ var match_over_seen = false
 var session_game = 0
 var _fb_ui_active = false
 var _forced_fb_diff = false
+var mods_modal = null                 # "View all N mods..." list: dimmer + centred scrollable panel
+var mods_list_box = null
+var mods_copy_timer = null            # single restartable timer for "Copied!" feedback
+var mods_issues = {}                  # cached env_unsupported_issues() for the open panel
+var mods_why = ""                     # cached env_issues_summary(mods_issues)
+var mods_n = 0                        # cached count of incompatible mods shown in panel / button / modal
+var mods_status_str = ""              # cached panel status text when mods_why != ""
+var modal_issues = {}                 # snapshot displayed in the open modal (copied verbatim by "Copy list")
 
 
 func _ready():
@@ -176,7 +188,10 @@ func online_reason(main_ = null, with_replay = true):
 
 func _input(event):
 	if panel != null and panel.visible and not starting and event.is_action_pressed("ui_cancel"):
-		_close_panel(get_tree().current_scene)
+		if mods_modal != null and mods_modal.visible:
+			_close_mods_modal()
+		else:
+			_close_panel(get_tree().current_scene)
 		get_tree().set_input_as_handled()
 
 
@@ -194,6 +209,7 @@ func _process(_delta):
 		menu_hidden_by_panel = false
 		if not starting:
 			start_cover.hide()
+			_close_mods_modal(false)
 			panel.hide()
 			armed = false
 			if not rematch:
@@ -354,14 +370,13 @@ func _refused(main, why):
 
 func _menu_frame(main):
 	if panel.visible and opts.has("engine"):
-		var env_why = WSBOT_SCRIPT.env_unsupported_reason()
 		var et = ""
 		var use_fb = _using_fallback()
 		_sync_difficulty_items(use_fb)
 		var host = _active_host()
-		var can_play = env_why == "" and host.can_start()
-		if env_why != "":
-			et = "HustleBot is off: " + env_why
+		var can_play = mods_why == "" and host.can_start()
+		if mods_why != "":
+			et = mods_status_str
 		elif use_fb:
 			if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_OFF:
 				fallback_host.ensure_started()
@@ -411,6 +426,7 @@ func _menu_frame(main):
 		if online_reason(null, false) != "" or _other_screen_open(main):
 			_close_panel(main)
 		elif not menu_hidden_by_panel and not single.is_visible_in_tree():
+			_close_mods_modal(false)
 			panel.hide()
 	if rematch and single.is_visible_in_tree() and not starting:
 		rematch = false
@@ -477,7 +493,8 @@ func _open_panel(main):
 	if mm != null and mm.visible:
 		mm.hide()
 		menu_hidden_by_panel = true
-	if WSBOT_SCRIPT.env_unsupported_reason() == "":
+	_refresh_env_issues()
+	if mods_why == "":
 		engine_host.retry_if_blocked()
 		engine_host.ensure_started()
 	_fill_panel()
@@ -489,6 +506,7 @@ func _close_panel(main = null):
 	var fo = panel.get_focus_owner()
 	if fo != null and (fo == panel or panel.is_a_parent_of(fo)):
 		fo.release_focus()
+	_close_mods_modal(false)
 	panel.hide()
 	if main == null:
 		main = get_tree().current_scene
@@ -502,6 +520,168 @@ func _close_panel(main = null):
 
 func _on_back_pressed():
 	_close_panel(get_tree().current_scene)
+
+
+# --- incompatible mods (inline status + "View all N mods..." list) ------------------------------------------------
+# 1.10.0 loads every ZIP in mods/ and every subscribed Workshop item, and its Mods menu has no per-mod switch,
+# so the only fix is to unsubscribe/remove each one (no 1-click Disable / Restore on this build).
+
+func _mods_names(issues):
+	var gp = Array(issues.get("gameplay", [])).duplicate()
+	if issues.get("gameplay_unknown", false):
+		gp.append("another gameplay mod" if gp.empty() else "1 more gameplay mod")
+	for n in Array(issues.get("overwrite", [])):
+		gp.append(n)
+	return gp
+
+
+func _refresh_env_issues():
+	mods_issues = WSBOT_SCRIPT.env_unsupported_issues()
+	mods_why = WSBOT_SCRIPT.env_issues_summary(mods_issues)
+	var names = _mods_names(mods_issues)
+	mods_n = 0 if str(mods_issues.get("version", "")) != "" else names.size()
+	if str(mods_issues.get("version", "")) != "":
+		mods_status_str = "HustleBot is off: " + str(mods_issues.version)
+	elif mods_n > 0:
+		mods_status_str = _mods_status_text(names, mods_n)
+	elif mods_why != "":
+		mods_status_str = "HustleBot is off: " + mods_why
+	else:
+		mods_status_str = ""
+	if opts.has("view_mods"):
+		if mods_n > INLINE_MODS_MAX:
+			opts.view_mods.text = "View all %d mods..." % mods_n
+		opts.view_mods.visible = mods_n > INLINE_MODS_MAX
+
+
+func _mods_status_text(names, n_mods):
+	if n_mods > INLINE_MODS_MAX:
+		return "HustleBot is off: %d gameplay mods must be unsubscribed/removed." % n_mods
+	return "HustleBot is off:\nUnsubscribe/remove: " + PoolStringArray(names).join(", ")
+
+
+func _make_mods_modal(theme):
+	mods_modal = Control.new()
+	if theme:
+		mods_modal.theme = theme
+	mods_modal.rect_position = Vector2(0, 0)
+	mods_modal.rect_size = Vector2(640, 360)
+	mods_modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	mods_modal.hide()
+	ui.add_child(mods_modal)
+	var dim = ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.rect_size = Vector2(640, 360)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mods_modal.add_child(dim)
+	var win = PanelContainer.new()
+	win.rect_position = (Vector2(640, 360) - MODS_MODAL_SIZE) / 2
+	win.rect_size = MODS_MODAL_SIZE
+	win.rect_min_size = MODS_MODAL_SIZE
+	mods_modal.add_child(win)
+	var v = VBoxContainer.new()
+	v.add_constant_override("separation", 4)
+	win.add_child(v)
+	opts["mods_title"] = Label.new()
+	opts.mods_title.align = Label.ALIGN_CENTER
+	v.add_child(opts.mods_title)
+	opts["mods_hint"] = Label.new()
+	opts.mods_hint.text = MODS_MODAL_HINT
+	opts.mods_hint.align = Label.ALIGN_CENTER
+	opts.mods_hint.modulate = Color(1, 1, 1, 0.7)
+	v.add_child(opts.mods_hint)
+	v.add_child(HSeparator.new())
+	var scroll = ScrollContainer.new()
+	scroll.scroll_horizontal_enabled = false
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(scroll)
+	mods_list_box = VBoxContainer.new()
+	mods_list_box.add_constant_override("separation", 1)
+	mods_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(mods_list_box)
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGN_CENTER
+	row.add_constant_override("separation", 10)
+	v.add_child(row)
+	opts["mods_copy"] = Button.new()
+	opts.mods_copy.text = "Copy list"
+	opts.mods_copy.rect_min_size = Vector2(86, 0)
+	opts.mods_copy.connect("pressed", self, "_on_copy_mods_pressed")
+	row.add_child(opts.mods_copy)
+	opts["mods_close"] = Button.new()
+	opts.mods_close.text = "Close"
+	opts.mods_close.rect_min_size = Vector2(86, 0)
+	opts.mods_close.connect("pressed", self, "_close_mods_modal")
+	row.add_child(opts.mods_close)
+	mods_copy_timer = Timer.new()
+	mods_copy_timer.one_shot = true
+	mods_copy_timer.wait_time = 1.5
+	mods_copy_timer.connect("timeout", self, "_reset_copy_label")
+	mods_modal.add_child(mods_copy_timer)
+
+
+func _mods_checklist_text(issues):
+	var lines = ["HustleBot: incompatible mods", "", MODS_HEADER]
+	for n in _mods_names(issues):
+		lines.append("- " + str(n))
+	return PoolStringArray(lines).join("\n")
+
+
+func _open_mods_modal():
+	var src = mods_issues if not mods_issues.empty() else WSBOT_SCRIPT.env_unsupported_issues()
+	modal_issues = {
+		"version": str(src.get("version", "")),
+		"gameplay": Array(src.get("gameplay", [])).duplicate(),
+		"overwrite": Array(src.get("overwrite", [])).duplicate(),
+		"gameplay_unknown": bool(src.get("gameplay_unknown", false)),
+		"gameplay_ids": Array(src.get("gameplay_ids", [])).duplicate(),
+	}
+	for c in mods_list_box.get_children():
+		c.free()
+	var names = _mods_names(modal_issues)
+	if not names.empty():
+		var h = Label.new()
+		h.text = MODS_HEADER
+		h.autowrap = true
+		h.add_color_override("font_color", Color("ff7a7a"))
+		mods_list_box.add_child(h)
+	for mod_name in names:
+		var l = Label.new()
+		l.text = "  " + str(mod_name)
+		l.autowrap = true
+		mods_list_box.add_child(l)
+	opts.mods_title.text = "Incompatible mods (%d)" % names.size()
+	if mods_copy_timer != null:
+		mods_copy_timer.stop()
+	opts.mods_copy.text = "Copy list"
+	mods_modal.show()
+	mods_modal.raise()
+	opts.mods_close.grab_focus()
+
+
+func _close_mods_modal(restore_focus = true):
+	if mods_copy_timer != null:
+		mods_copy_timer.stop()
+	if opts.has("mods_copy") and is_instance_valid(opts.mods_copy):
+		opts.mods_copy.text = "Copy list"
+	if mods_modal == null or not mods_modal.visible:
+		return
+	mods_modal.hide()
+	if restore_focus and panel.visible and opts.has("view_mods") and opts.view_mods.is_visible_in_tree():
+		opts.view_mods.grab_focus()
+
+
+func _on_copy_mods_pressed():
+	var issues = modal_issues if not modal_issues.empty() else mods_issues
+	OS.set_clipboard(_mods_checklist_text(issues))
+	opts.mods_copy.text = "Copied!"
+	if mods_copy_timer != null:
+		mods_copy_timer.start(1.5)
+
+
+func _reset_copy_label():
+	if opts.has("mods_copy") and is_instance_valid(opts.mods_copy):
+		opts.mods_copy.text = "Copy list"
 
 
 func _make_ui():
@@ -563,6 +743,14 @@ func _make_ui():
 	opts.engine.autowrap = true
 	opts.engine.rect_min_size = Vector2(250, 0)
 	box.add_child(opts.engine)
+	# "View all N mods..." (only when there are too many incompatible mods to name inline, keeping the panel compact).
+	opts["view_mods"] = Button.new()
+	opts.view_mods.text = "View all mods..."
+	opts.view_mods.rect_min_size = Vector2(110, 0)
+	opts.view_mods.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	opts.view_mods.connect("pressed", self, "_open_mods_modal")
+	opts.view_mods.hide()
+	box.add_child(opts.view_mods)
 	var row = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGN_CENTER
 	row.add_constant_override("separation", 10)
@@ -578,6 +766,7 @@ func _make_ui():
 	opts.back.connect("pressed", self, "_on_back_pressed")
 	row.add_child(opts.back)
 	panel.hide()
+	_make_mods_modal(theme)
 	# Bottom status bar (640x360 UI row split around the bottom-center "^" button).
 	status_l = Label.new()
 	status_l.rect_position = Vector2(4, 346)

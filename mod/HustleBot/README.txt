@@ -34,8 +34,11 @@ stops without another move if one of those starts. It plays the five base charac
 Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
 stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
 ("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
-(a mod that may change the base characters). Your move: HustleBot only learns THAT you locked in; your move itself is
-used only after the turn plays out, never for its own choice.
+(a mod that may change the base characters). The panel lists every incompatible mod at once ("View all N mods..."
+with "Copy list" when there are more than three). Game version 1.10.0 loads every installed mod and has no per-mod
+switch, so unsubscribe/remove the listed mods, then restart the game. Avoid keeping both a local mods/HustleBot.zip
+and the Workshop copy installed at the same time. Your move: HustleBot only learns THAT you locked in; your move itself
+is used only after the turn plays out, never for its own choice.
 
 It plays only through the game's own action panel, with the same moves a person could pick. If the engine stops
 responding or hits an error, HustleBot hands its seat back to you. No script of the game is replaced or extended.

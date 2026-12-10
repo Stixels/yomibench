@@ -225,20 +225,77 @@ static func is_character_mod(m):
 	return false
 
 
-static func env_unsupported_reason():
+static func _mod_display_name(meta):
+	return str(meta.get("friendly_name", meta.get("name", "?")))
+
+
+# Every reason HustleBot is off, collected in full (no early return) so players fix them all in one restart.
+# Same shape as the 0.4.x build; on 1.10.0 every ZIP in mods/ (and every subscribed Workshop item) is loaded and
+# active - there is no per-mod toggle in the game's Mods menu - so each one must be unsubscribed/removed:
+#   version          non-empty when the game version is unsupported (nothing else is checked then)
+#   gameplay         active gameplay mods to unsubscribe/remove
+#   overwrite        always [] on 1.10.0 (no disabled-but-mounted mods)
+#   gameplay_unknown an active server-side mod hash reported by Network that could not be named
+#   gameplay_ids     exact metadata names of the gameplay mods
+static func env_unsupported_issues():
+	var out = {"version": "", "gameplay": [], "overwrite": [], "gameplay_unknown": false, "gameplay_ids": []}
 	if str(Global.VERSION) != GAME_VERSION:
-		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
+		out.version = "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
+		return out
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
-	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
-		return "another gameplay mod is on"
 	var ml = root.get_node_or_null("ModLoader")
+	# Deduplicate by archive/mod identity (not display name) so unrelated mods with the same friendly name stay distinct.
+	var gameplay_keys = {}
+	var gameplay_id_seen = {}
+	var classified_hashes = {}
 	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
-				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
-	return ""
+				if m.size() >= 2:
+					classified_hashes[str(m[0])] = true
+				var gkey = "active:" + str(meta.get("zip_path", "")) + "|" + str(meta.get("name", ""))
+				if not gameplay_keys.has(gkey):
+					gameplay_keys[gkey] = true
+					out.gameplay.append(_mod_display_name(meta))
+				var gid = str(meta.get("name", ""))
+				if gid != "" and not gameplay_id_seen.has(gid):
+					gameplay_id_seen[gid] = true
+					out.gameplay_ids.append(gid)
+	# Server-side mods reported by CharacterSelect (Network.normal_mods holds hashes on 1.10.0) that the loop
+	# above could not attribute to a named active mod.
+	if net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY:
+		for mh in net.normal_mods:
+			if not classified_hashes.has(str(mh)):
+				out.gameplay_unknown = true
+				break
+	return out
+
+
+# Short one-line summary of env_unsupported_issues() for logs, notices and refusals ("" = HustleBot can play).
+static func env_unsupported_reason():
+	return env_issues_summary(env_unsupported_issues())
+
+
+static func env_issues_summary(issues):
+	if str(issues.version) != "":
+		return str(issues.version)
+	var gp = Array(issues.gameplay).duplicate()
+	var ow = issues.overwrite
+	if issues.gameplay_unknown:
+		gp.append("another gameplay mod" if gp.empty() else "1 more gameplay mod")
+	var total = gp.size() + ow.size()
+	if total == 0:
+		return ""
+	if total == 1:
+		if ow.size() == 1:
+			return "a mod overwrites game files (%s)" % ow[0]
+		if issues.gameplay_unknown:
+			return "another gameplay mod is on"
+		return "another gameplay mod is on (%s)" % gp[0]
+	var names = gp + Array(ow)
+	return "%d incompatible mods: unsubscribe/remove %s" % [total, PoolStringArray(names).join(", ")]
 
 
 static func unsupported_reason(md):

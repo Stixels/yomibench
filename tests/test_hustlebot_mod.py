@@ -364,3 +364,86 @@ def test_legacy_110_branch_stays_on_game_version_1100():
     for p in (MOD / "README.txt", ROOT / "docs" / "PLAYING.md"):
         text = p.read_text(encoding="utf-8")
         assert "1.10.0" in text and "1.11" not in text, p.name
+
+
+def _gd_func_body(text: str, header: str) -> str:
+    start = text.index(header)
+    m = re.search(r"\n(?:static )?func |\n# ---", text[start + len(header):])
+    return text[start: start + len(header) + (m.start() if m else len(text))]
+
+
+def test_legacy_110_env_issues_collects_every_incompatible_mod():
+    # PR #72 backport: every active gameplay mod is reported at once (no early return). 1.10.0 has no
+    # inactive_mods / per-mod switches, so there is no overwrite scan and everything is unsubscribe/remove.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    body = _gd_func_body(wsbot, "static func env_unsupported_issues():")
+    assert '{"version": "", "gameplay": [], "overwrite": [], "gameplay_unknown": false, "gameplay_ids": []}' in body
+    assert [ln.strip() for ln in body.splitlines() if ln.strip().startswith("return")] == ["return out", "return out"]
+    assert body.index("out.version =") < body.index("return out")
+    assert "if str(Global.VERSION) != GAME_VERSION:" in body
+    assert "for m in ml.active_mods:" in body
+    for gone in ("inactive_mods", "_modZipFiles", "normal_folders", "_zip_replaces_vanilla", "out.overwrite.append"):
+        assert gone not in body
+    # Dedup by archive / mod identity, not display name.
+    assert 'var gkey = "active:" + str(meta.get("zip_path", "")) + "|" + str(meta.get("name", ""))' in body
+    assert body.count("out.gameplay_ids.append(") == 1 and "gameplay_id_seen.has(gid)" in body
+    assert 'not bool(meta.get("client_side", false)) and not is_character_mod(m)' in body
+    # Hash-only Network.normal_mods fallback checks each hash against classified active mods.
+    assert "classified_hashes[str(m[0])] = true" in body
+    assert "if not classified_hashes.has(str(mh)):" in body
+    reason = _gd_func_body(wsbot, "static func env_unsupported_reason():")
+    assert "return env_issues_summary(env_unsupported_issues())" in reason
+    summary = _gd_func_body(wsbot, "static func env_issues_summary(issues):")
+    assert '"another gameplay mod is on (%s)"' in summary
+    assert '"%d incompatible mods: unsubscribe/remove %s"' in summary
+    assert summary.index('gp.append("another gameplay mod" if gp.empty() else "1 more gameplay mod")') < summary.index("var total = gp.size() + ow.size()")
+
+
+def test_legacy_110_panel_lists_incompatible_mods_inline_or_in_modal():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "const INLINE_MODS_MAX = 3" in botplay
+    assert "const MODS_MODAL_SIZE = Vector2(460, 260)" in botplay
+    menu = _gd_func_body(botplay, "func _menu_frame(main):")
+    assert "env_unsupported_issues()" not in menu and "env_unsupported_reason()" not in menu
+    assert 'var can_play = mods_why == "" and host.can_start()' in menu
+    assert "et = mods_status_str" in menu
+    assert "_refresh_env_issues()" in _gd_func_body(botplay, "func _open_panel(main):")
+    refresh = _gd_func_body(botplay, "func _refresh_env_issues():")
+    assert "mods_issues = WSBOT_SCRIPT.env_unsupported_issues()" in refresh
+    assert "mods_why = WSBOT_SCRIPT.env_issues_summary(mods_issues)" in refresh
+    assert 'opts.view_mods.text = "View all %d mods..." % mods_n' in refresh
+    assert "opts.view_mods.visible = mods_n > INLINE_MODS_MAX" in refresh
+    status = _gd_func_body(botplay, "func _mods_status_text(names, n_mods):")
+    assert '"HustleBot is off:\\nUnsubscribe/remove: "' in status
+    assert '"HustleBot is off: %d gameplay mods must be unsubscribed/removed."' in status
+    ui = _gd_func_body(botplay, "func _make_ui():")
+    assert ui.index("box.add_child(opts.engine)") < ui.index("box.add_child(opts.view_mods)") < ui.index("row.add_child(opts.back)")
+    assert '"_open_mods_modal"' in ui and "_make_mods_modal(theme)" in ui
+    # The modal is a full-screen layer on the CanvasLayer (the 270 px PanelContainer would squeeze it).
+    modal = _gd_func_body(botplay, "func _make_mods_modal(theme):")
+    assert "ui.add_child(mods_modal)" in modal and "panel.add_child(mods_modal)" not in modal
+    assert "ScrollContainer.new()" in modal and "scroll.scroll_horizontal_enabled = false" in modal
+    assert 'opts.mods_copy.text = "Copy list"' in modal and 'opts.mods_close.text = "Close"' in modal
+    assert "mods_copy_timer = Timer.new()" in modal
+    copy = _gd_func_body(botplay, "func _on_copy_mods_pressed():")
+    assert "OS.set_clipboard(_mods_checklist_text(issues))" in copy
+    assert "var issues = modal_issues if not modal_issues.empty() else mods_issues" in copy
+    assert "mods_copy_timer.start(1.5)" in copy and "create_timer" not in copy
+    opened = _gd_func_body(botplay, "func _open_mods_modal():")
+    assert "modal_issues = {" in opened and '"gameplay_ids": Array(src.get("gameplay_ids", [])).duplicate(),' in opened
+    # GO re-checks the environment freshly.
+    assert "var env_why = WSBOT_SCRIPT.env_unsupported_reason()" in _gd_func_body(botplay, "func _on_start_pressed():")
+    # Escape closes the modal first; every path that hides the panel hides the modal too.
+    inp = _gd_func_body(botplay, "func _input(event):")
+    assert inp.index("_close_mods_modal()") < inp.index("_close_panel(")
+    assert "_close_mods_modal(false)" in _gd_func_body(botplay, "func _close_panel(main = null):")
+    assert botplay.count("_close_mods_modal(false)\n") == 3
+
+
+def test_legacy_110_has_no_one_click_mod_toggles():
+    # 1.10.0's ModLoaderMenu has no _set_toggle_state / file_manager / _current_state.ymhlist (every installed mod
+    # loads), so the 0.4.x 1-click Disable / Restore is intentionally not backported.
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    for gone in ("_set_toggle_state", "persist_selected_list", "ymhlist", "disabled_mods.json", "_disable_gameplay_mods",
+                 "_restore_disabled_mods", "opts.disable_mods", "opts.restore_mods", "mods_fix"):
+        assert gone not in botplay, gone

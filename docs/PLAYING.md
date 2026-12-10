@@ -42,7 +42,10 @@ Play an offline singleplayer match against **HustleBot** inside your own Steam c
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
 - **Characters & other mods:** Plays the five base characters on game version 1.10.0-steam. Client-side mods (menus,
   stages, Character Codex Library) and custom character mods can stay installed; HustleBot turns itself off while
-  another gameplay mod is active.
+  another gameplay mod is active, and its panel lists every incompatible mod at once (**View all N mods...** with
+  **Copy list** when there are more than three). Game version 1.10.0 loads every installed mod and has no per-mod
+  switch, so unsubscribe/remove the listed mods, then restart YOMI Hustle. Avoid keeping both a local
+  `mods/HustleBot.zip` and the Steam Workshop copy installed at the same time.
 - **Open front-end:** The mod's GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/) under the MIT license.
   The compiled engine binary is distributed inside the Workshop package under [mod/HustleBot/NOTICE-engine.txt](../mod/HustleBot/NOTICE-engine.txt)
   with Ivy Sly's permission.
