@@ -387,3 +387,13 @@ def test_completed_matches_autosave_replay_once():
     assert 'if not main.get("singleplayer") or online_reason(main, true) != "":' in botplay
     assert 'rm.get("playback") or rm.get("replaying_ingame") or g.get("is_in_replay")' in botplay
     assert 'rm.save_replay_mp(md, "You", p2_tag)' in botplay
+
+
+def test_xyplot_updates_compatible_with_1111():
+    # YOMI Hustle 1.11.1 narrowed XYPlot.update_value() to 2 args and moved ignore_snap onto _update_value_impl().
+    cands = (MOD / "fallback" / "Candidates.gd").read_text(encoding="utf-8")
+    assert "static func _xy_update(n, p, set_buffer_update = false, ignore_snap = true):" in cands
+    assert 'n.has_method("_update_value_impl")' in cands
+    # Only the legacy fallback inside _xy_update may call 3-arg .update_value(...).
+    three_arg = re.findall(r"\.update_value\([^)]*,[^)]*,", cands)
+    assert len(three_arg) == 1, f"unexpected 3-arg update_value calls in fallback/Candidates.gd: {three_arg}"
