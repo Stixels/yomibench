@@ -611,7 +611,7 @@ details[open] .tog .h { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
-  .card:hover, .tl-card:hover { transform: none; }
+  a.card:hover, .tl-card:hover { transform: none; }
 }
 .stack { display: flex; flex-direction: column; gap: var(--s5); min-width: 0; }
 .status { display: flex; flex-wrap: wrap; gap: 6px; }
