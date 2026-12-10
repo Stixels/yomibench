@@ -37,7 +37,10 @@ replays, and it stops without another move if one of those starts. It plays the 
 Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
 stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
 ("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
-(or a disabled mod overwrites game files). Avoid keeping both a local mods/HustleBot.zip and the Workshop copy
+(or a disabled mod overwrites game files). The panel's "Disable N mods" button switches those gameplay mods off in
+the game's Mods list for you (restart the game to apply; mods that overwrite game files must still be removed by
+hand), and "Restore N mods" switches them back on (restart again). The list of mods it turned off is kept in
+user://hustlebot/disabled_mods.json until restored. Avoid keeping both a local mods/HustleBot.zip and the Workshop copy
 installed at the same time. Your move: HustleBot only learns THAT you locked in; your move itself is used only after
 the turn plays out, never for its own choice.
 

@@ -91,6 +91,9 @@ const INLINE_MODS_MAX = 3             # up to this many incompatible mods are na
 const MODS_MODAL_SIZE = Vector2(460, 260)
 const GAMEPLAY_HEADER = "Disable in Mods (gameplay mods):"
 const OVERWRITE_HEADER = "Unsubscribe / remove (overwrite game files even when disabled):"
+const MODS_MODAL_HINT = "Fix these, then restart the game."
+# Mods switched off by HustleBot's 1-click "Disable N mods" (their ModLoaderMenu.mods keys), so "Restore N mods" can undo it.
+const DISABLED_MODS_PATH = "user://hustlebot/disabled_mods.json"
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 const BOT_STYLE = preload("res://HustleBot/BotStyle.gd")
@@ -155,7 +158,16 @@ var menu_kind = ""
 var menu_entries = []
 var mods_modal = null                 # "View all N mods..." list: dimmer + centred scrollable panel
 var mods_list_box = null
-var mods_issues = {}                  # env_unsupported_issues() shown in the panel (and its modal)
+var mods_copy_timer = null            # single restartable timer for "Copied!" feedback
+var mods_issues = {}                  # cached env_unsupported_issues() for the open panel
+var mods_why = ""                     # cached env_issues_summary(mods_issues)
+var mods_n = 0                        # cached count of incompatible mods shown in panel / button / modal
+var mods_status_str = ""              # cached panel status text when mods_why != ""
+var modal_issues = {}                 # snapshot displayed in the open modal (copied verbatim by "Copy list")
+var mods_disableable = []             # gameplay_ids still switched on in the game's Mods menu (1-click Disable)
+var mods_pending = []                 # gameplay_ids already switched off in the Mods menu (applies after a restart)
+var mods_restorable = []              # DISABLED_MODS_PATH names still switched off in the Mods menu (1-click Restore)
+var mods_note = ""                    # extra line under the panel status after Disable / Restore (reset on open)
 
 
 func _ready():
@@ -406,24 +418,13 @@ func _refused(main, why):
 
 func _menu_frame(main):
 	if panel.visible and opts.has("engine"):
-		var issues = WSBOT_SCRIPT.env_unsupported_issues()
-		var env_why = WSBOT_SCRIPT.env_issues_summary(issues)
 		var et = ""
 		var use_fb = _using_fallback()
 		_sync_difficulty_items(use_fb)
 		var host = _active_host()
-		var can_play = env_why == "" and host.can_start()
-		var n_mods = 0 if issues.version != "" else issues.gameplay.size() + issues.overwrite.size()
-		mods_issues = issues
-		if n_mods > INLINE_MODS_MAX:
-			opts.view_mods.text = "View all %d mods..." % n_mods
-		opts.view_mods.visible = n_mods > INLINE_MODS_MAX
-		if issues.version != "":
-			et = "HustleBot is off: " + issues.version
-		elif n_mods > 0:
-			et = _mods_status_text(issues, n_mods)
-		elif env_why != "":
-			et = "HustleBot is off: " + env_why
+		var can_play = mods_why == "" and host.can_start()
+		if mods_why != "":
+			et = mods_status_str
 		elif use_fb:
 			if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_OFF:
 				fallback_host.ensure_started()
@@ -445,6 +446,8 @@ func _menu_frame(main):
 					et = "Engine: starts with the match"
 				_:
 					et = engine_host.status_text()
+		if mods_note != "":
+			et = mods_note if et == "" else et + "\n" + mods_note
 		if opts.engine.text != et:
 			opts.engine.text = et
 		opts.start.disabled = not can_play
@@ -549,7 +552,9 @@ func _open_panel(main):
 	if mm != null and mm.visible:
 		mm.hide()
 		menu_hidden_by_panel = true
-	if WSBOT_SCRIPT.env_unsupported_reason() == "":
+	mods_note = ""
+	_refresh_env_issues()
+	if mods_why == "":
 		engine_host.retry_if_blocked()
 		engine_host.ensure_started()
 	_fill_panel()
@@ -686,14 +691,39 @@ func _make_ui():
 	opts.engine.autowrap = true
 	opts.engine.rect_min_size = Vector2(CONSOLE_W - 12, 0)
 	box.add_child(opts.engine)
-	# Shown only when there are too many incompatible mods to name inline (keeps the console inside 640x360).
+	# Mods utility row above Quit/GO: "View all N mods..." (only when there are too many incompatible mods to name
+	# inline, keeping the console inside 640x360), 1-click "Disable N mods", and its "Restore N mods" undo.
+	# Restore drops to a second row only when all three would show at once (keeps the row inside the console).
+	opts["mods_row"] = HBoxContainer.new()
+	opts.mods_row.alignment = BoxContainer.ALIGN_CENTER
+	opts.mods_row.add_constant_override("separation", 6)
+	opts.mods_row.hide()
+	box.add_child(opts.mods_row)
+	opts["mods_row2"] = HBoxContainer.new()
+	opts.mods_row2.alignment = BoxContainer.ALIGN_CENTER
+	opts.mods_row2.hide()
+	box.add_child(opts.mods_row2)
 	opts["view_mods"] = Button.new()
 	opts.view_mods.text = "View all mods..."
 	opts.view_mods.rect_min_size = Vector2(110, 0)
 	opts.view_mods.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	opts.view_mods.connect("pressed", self, "_open_mods_modal")
 	opts.view_mods.hide()
-	box.add_child(opts.view_mods)
+	opts.mods_row.add_child(opts.view_mods)
+	opts["disable_mods"] = Button.new()
+	opts.disable_mods.text = "Disable mods"
+	opts.disable_mods.rect_min_size = Vector2(86, 0)
+	opts.disable_mods.hint_tooltip = "Switches these gameplay mods off\nin the game's Mods menu. Takes\neffect after a restart; Restore\nundoes it."
+	opts.disable_mods.connect("pressed", self, "_disable_gameplay_mods", [false])
+	opts.disable_mods.hide()
+	opts.mods_row.add_child(opts.disable_mods)
+	opts["restore_mods"] = Button.new()
+	opts.restore_mods.text = "Restore mods"
+	opts.restore_mods.rect_min_size = Vector2(86, 0)
+	opts.restore_mods.hint_tooltip = "Switches the mods HustleBot\nturned off back on in the\nMods menu (after a restart)."
+	opts.restore_mods.connect("pressed", self, "_restore_disabled_mods")
+	opts.restore_mods.hide()
+	opts.mods_row.add_child(opts.restore_mods)
 	var row = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGN_CENTER
 	row.add_constant_override("separation", 10)
@@ -1122,17 +1152,255 @@ func _mods_gameplay_names(issues):
 	return gp
 
 
-func _mods_status_text(issues, n_mods):
-	var gp = issues.gameplay
-	var ow = issues.overwrite
+func _refresh_env_issues():
+	mods_issues = WSBOT_SCRIPT.env_unsupported_issues()
+	mods_why = WSBOT_SCRIPT.env_issues_summary(mods_issues)
+	var gnames = _mods_gameplay_names(mods_issues)
+	var ow = Array(mods_issues.get("overwrite", []))
+	mods_n = 0 if str(mods_issues.get("version", "")) != "" else gnames.size() + ow.size()
+	if str(mods_issues.get("version", "")) != "":
+		mods_status_str = "HustleBot is off: " + str(mods_issues.version)
+	elif mods_n > 0:
+		mods_status_str = _mods_status_text(gnames, ow, mods_n)
+	elif mods_why != "":
+		mods_status_str = "HustleBot is off: " + mods_why
+	else:
+		mods_status_str = ""
+	_refresh_mod_menu_state()
+	if mods_n > 0 and str(mods_issues.get("version", "")) == "" and mods_disableable.empty() and not mods_pending.empty():
+		mods_status_str = _mods_restart_text(mods_pending.size(), ow, mods_n, bool(mods_issues.get("gameplay_unknown", false)))
+	if opts.has("view_mods"):
+		if mods_n > INLINE_MODS_MAX:
+			opts.view_mods.text = "View all %d mods..." % mods_n
+		opts.view_mods.visible = mods_n > INLINE_MODS_MAX
+	_sync_mods_buttons()
+
+
+func _n_mods(n, noun = "mod"):
+	return "%d %s%s" % [n, noun, "" if n == 1 else "s"]
+
+
+# Status after 1-click Disable: the switched-off mods only unload on restart, so HustleBot stays off until then.
+func _mods_restart_text(n_off, ow, n_total, unknown):
+	var s = "Disabled %s." % _n_mods(n_off, "gameplay mod")
+	if ow.empty():
+		s += " Restart YOMI Hustle to play."
+	elif n_total <= INLINE_MODS_MAX:
+		s += " Also unsubscribe/remove (overwrites game files even when disabled): %s, then restart." % PoolStringArray(ow).join(", ")
+	else:
+		s += " Also unsubscribe/remove %s, then restart." % _n_mods(ow.size(), "file-overwriting mod")
+	if unknown:
+		s += "\nAnother gameplay mod may still need disabling in Mods."
+	return s
+
+
+func _sync_mods_buttons():
+	if not opts.has("mods_row"):
+		return
+	var nd = mods_disableable.size()
+	var nr = mods_restorable.size()
+	opts.disable_mods.visible = nd > 0
+	if nd > 0:
+		opts.disable_mods.text = "Disable " + _n_mods(nd)
+	opts.restore_mods.visible = nr > 0
+	if nr > 0:
+		opts.restore_mods.text = "Restore " + _n_mods(nr)
+	var want = opts.mods_row2 if (opts.view_mods.visible and nd > 0 and nr > 0) else opts.mods_row
+	if opts.restore_mods.get_parent() != want:
+		opts.restore_mods.get_parent().remove_child(opts.restore_mods)
+		want.add_child(opts.restore_mods)
+	opts.mods_row.visible = opts.view_mods.visible or nd > 0 or (nr > 0 and want == opts.mods_row)
+	opts.mods_row2.visible = nr > 0 and want == opts.mods_row2
+	_sync_modal_fix()
+
+
+# --- 1-click Disable / Restore through the game's own Mods menu (ModLoaderMenu) ------------------------------------
+# Toggles go through ModLoaderMenu._set_toggle_state + file_manager.persist_selected_list(), exactly what clicking each
+# mod's switch in Mods does, so the game's user://lists/mods/_current_state.ymhlist decides what loads on restart.
+
+func _find_mod_menu(main):
+	if main == null or not is_instance_valid(main):
+		return null
+	var layer = main.get_node_or_null("UILayer")
+	if layer == null:
+		return null
+	for c in layer.get_children():
+		if c.has_method("_set_toggle_state") and typeof(c.get("mods")) == TYPE_DICTIONARY and c.get("file_manager") != null and c.file_manager.has_method("persist_selected_list"):
+			return c
+	return null
+
+
+func _menu_entry(menu, mod_name):
+	var entry = menu.mods.get(mod_name)
+	if typeof(entry) == TYPE_DICTIONARY and entry.has("mod") and entry.has("toggle") and entry.has("button"):
+		return entry
+	return null
+
+
+func _load_saved_disabled():
+	var out = []
+	var f = File.new()
+	if not f.file_exists(DISABLED_MODS_PATH) or f.open(DISABLED_MODS_PATH, File.READ) != OK:
+		return out
+	var d = parse_json(f.get_as_text())
+	f.close()
+	if typeof(d) == TYPE_DICTIONARY and typeof(d.get("mods")) == TYPE_ARRAY:
+		for x in d.mods:
+			var n = str(x)
+			if n != "" and not (n in out):
+				out.append(n)
+	return out
+
+
+func _save_disabled(ids):
+	var dir = Directory.new()
+	if not dir.dir_exists("user://hustlebot"):
+		dir.make_dir_recursive("user://hustlebot")
+	var f = File.new()
+	if f.open(DISABLED_MODS_PATH, File.WRITE) == OK:
+		f.store_string(JSON.print({"mods": ids}))
+		f.close()
+
+
+func _clear_saved_disabled():
+	var dir = Directory.new()
+	if dir.file_exists(DISABLED_MODS_PATH):
+		dir.remove(DISABLED_MODS_PATH)
+
+
+func _refresh_mod_menu_state():
+	mods_disableable = []
+	mods_pending = []
+	mods_restorable = []
+	var menu = _find_mod_menu(get_tree().current_scene) if is_inside_tree() else null
+	if menu == null:
+		return
+	for id in Array(mods_issues.get("gameplay_ids", [])):
+		var entry = _menu_entry(menu, str(id))
+		if entry != null:
+			if bool(entry.get("active", false)):
+				mods_disableable.append(str(id))
+			else:
+				mods_pending.append(str(id))
+	var saved = _load_saved_disabled()
+	for id in saved:
+		var entry = _menu_entry(menu, id)
+		if entry != null and not bool(entry.get("active", false)):
+			mods_restorable.append(id)
+	# Re-enabled by hand in Mods (or uninstalled): forget them so Restore never lingers. Wait for the menu's
+	# deferred list build first, or a half-built list would look like "nothing left to restore".
+	if not saved.empty() and mods_restorable.empty() and menu.get("_prebuilding") != true and menu.get("_prebuilt") != false:
+		_clear_saved_disabled()
+
+
+func _set_mods_active(menu, names, on):
+	var changed = []
+	for mod_name in names:
+		var entry = _menu_entry(menu, mod_name)
+		if entry != null and bool(entry.get("active", false)) != on:
+			menu._set_toggle_state(on, entry.mod, entry.toggle, entry.button)
+			changed.append(mod_name)
+	if not changed.empty():
+		if menu.has_method("_sort_mod_buttons"):
+			menu._sort_mod_buttons()
+		menu.file_manager.persist_selected_list()
+	return changed
+
+
+func _disable_gameplay_mods(from_modal = false):
+	var src = modal_issues if from_modal and not modal_issues.empty() else mods_issues
+	var menu = _find_mod_menu(get_tree().current_scene)
+	if menu == null:
+		mods_note = "Disable them in the game's Mods menu, then restart."
+		return
+	var toggled = _set_mods_active(menu, Array(src.get("gameplay_ids", [])), false)
+	if not toggled.empty():
+		var saved = _load_saved_disabled()
+		for n in toggled:
+			if not (n in saved):
+				saved.append(n)
+		_save_disabled(saved)
+	mods_note = ""
+	_refresh_env_issues()
+	if opts.restore_mods.is_visible_in_tree() and not (mods_modal != null and mods_modal.visible):
+		opts.restore_mods.grab_focus()
+
+
+func _restore_disabled_mods():
+	var menu = _find_mod_menu(get_tree().current_scene)
+	if menu == null:
+		return
+	var names = []
+	for id in _load_saved_disabled():
+		var entry = _menu_entry(menu, id)
+		if entry != null and not bool(entry.get("active", false)):
+			names.append(id)
+	var restored = _set_mods_active(menu, names, true)
+	_clear_saved_disabled()
+	mods_note = ""
+	_refresh_env_issues()
+	if mods_why == "" and not restored.empty():
+		mods_note = "Restored %s. Restart YOMI Hustle to re-enable them." % _n_mods(restored.size())
+	if mods_modal != null and mods_modal.visible:
+		return
+	if opts.disable_mods.is_visible_in_tree():
+		opts.disable_mods.grab_focus()
+	elif opts.start.is_visible_in_tree():
+		opts.start.grab_focus()
+
+
+# The open modal's own Disable / Restore button and its subtitle (the list itself stays the frozen snapshot).
+func _sync_modal_fix():
+	if not opts.has("mods_fix"):
+		return
+	var nd = 0
+	var menu = _find_mod_menu(get_tree().current_scene) if is_inside_tree() and not modal_issues.empty() else null
+	if menu != null:
+		for id in Array(modal_issues.get("gameplay_ids", [])):
+			var entry = _menu_entry(menu, str(id))
+			if entry != null and bool(entry.get("active", false)):
+				nd += 1
+	var hint = MODS_MODAL_HINT
+	if nd > 0:
+		opts.mods_fix.text = "Disable " + _n_mods(nd)
+		opts.mods_fix.set_meta("action", "disable")
+		opts.mods_fix.show()
+	elif not mods_restorable.empty():
+		opts.mods_fix.text = "Restore " + _n_mods(mods_restorable.size())
+		opts.mods_fix.set_meta("action", "restore")
+		opts.mods_fix.show()
+		if not mods_pending.empty():
+			var n_ow = Array(modal_issues.get("overwrite", [])).size()
+			if n_ow == 0:
+				hint = "Disabled %s - restart YOMI Hustle to apply." % _n_mods(mods_pending.size(), "gameplay mod")
+			else:
+				hint = "Disabled %s. Remove the %s, then restart." % [_n_mods(mods_pending.size(), "gameplay mod"), _n_mods(n_ow, "overwrite mod")]
+	else:
+		opts.mods_fix.hide()
+	opts.mods_hint.text = hint
+
+
+func _on_mods_fix_pressed():
+	var was_focus = opts.mods_fix.has_focus()
+	if str(opts.mods_fix.get_meta("action")) == "disable":
+		_disable_gameplay_mods(true)
+	else:
+		_restore_disabled_mods()
+	if was_focus:
+		if opts.mods_fix.visible:
+			opts.mods_fix.grab_focus()
+		else:
+			opts.mods_close.grab_focus()
+
+
+func _mods_status_text(gnames, ow, n_mods):
 	if n_mods > INLINE_MODS_MAX:
 		if ow.empty():
 			return "HustleBot is off: %d gameplay mods must be disabled." % n_mods
-		if gp.empty():
+		if gnames.empty():
 			return "HustleBot is off: %d mods overwrite game files and must be removed." % n_mods
-		return "HustleBot is off: %d incompatible mods (%d to disable, %d to remove)." % [n_mods, gp.size(), ow.size()]
+		return "HustleBot is off: %d incompatible mods (%d to disable, %d to remove)." % [n_mods, gnames.size(), ow.size()]
 	var lines = ["HustleBot is off:"]
-	var gnames = _mods_gameplay_names(issues)
 	if not gnames.empty():
 		lines.append("Disable in Mods: " + PoolStringArray(gnames).join(", "))
 	if not ow.empty():
@@ -1162,11 +1430,11 @@ func _make_mods_modal():
 	opts["mods_title"] = Label.new()
 	opts.mods_title.align = Label.ALIGN_CENTER
 	v.add_child(opts.mods_title)
-	var hint = Label.new()
-	hint.text = "Fix these, then restart the game."
-	hint.align = Label.ALIGN_CENTER
-	hint.modulate = Color(1, 1, 1, 0.7)
-	v.add_child(hint)
+	opts["mods_hint"] = Label.new()
+	opts.mods_hint.text = MODS_MODAL_HINT
+	opts.mods_hint.align = Label.ALIGN_CENTER
+	opts.mods_hint.modulate = Color(1, 1, 1, 0.7)
+	v.add_child(opts.mods_hint)
 	v.add_child(HSeparator.new())
 	var scroll = ScrollContainer.new()
 	scroll.scroll_horizontal_enabled = false
@@ -1180,6 +1448,13 @@ func _make_mods_modal():
 	row.alignment = BoxContainer.ALIGN_CENTER
 	row.add_constant_override("separation", 10)
 	v.add_child(row)
+	opts["mods_fix"] = Button.new()
+	opts.mods_fix.text = "Disable mods"
+	opts.mods_fix.rect_min_size = Vector2(86, 0)
+	opts.mods_fix.set_meta("action", "disable")
+	opts.mods_fix.connect("pressed", self, "_on_mods_fix_pressed")
+	opts.mods_fix.hide()
+	row.add_child(opts.mods_fix)
 	opts["mods_copy"] = Button.new()
 	opts.mods_copy.text = "Copy list"
 	opts.mods_copy.rect_min_size = Vector2(86, 0)
@@ -1190,6 +1465,11 @@ func _make_mods_modal():
 	opts.mods_close.rect_min_size = Vector2(86, 0)
 	opts.mods_close.connect("pressed", self, "_close_mods_modal")
 	row.add_child(opts.mods_close)
+	mods_copy_timer = Timer.new()
+	mods_copy_timer.one_shot = true
+	mods_copy_timer.wait_time = 1.5
+	mods_copy_timer.connect("timeout", self, "_reset_copy_label")
+	mods_modal.add_child(mods_copy_timer)
 
 
 func _mods_groups(issues):
@@ -1198,7 +1478,7 @@ func _mods_groups(issues):
 	if not gp.empty():
 		groups.append([GAMEPLAY_HEADER, gp])
 	if not Array(issues.get("overwrite", [])).empty():
-		groups.append([OVERWRITE_HEADER, issues.overwrite])
+		groups.append([OVERWRITE_HEADER, Array(issues.get("overwrite", [])).duplicate()])
 	return groups
 
 
@@ -1214,11 +1494,18 @@ func _mods_checklist_text(issues):
 
 func _open_mods_modal():
 	_close_menus()
-	var issues = mods_issues if not mods_issues.empty() else WSBOT_SCRIPT.env_unsupported_issues()
+	var src = mods_issues if not mods_issues.empty() else WSBOT_SCRIPT.env_unsupported_issues()
+	modal_issues = {
+		"version": str(src.get("version", "")),
+		"gameplay": Array(src.get("gameplay", [])).duplicate(),
+		"overwrite": Array(src.get("overwrite", [])).duplicate(),
+		"gameplay_unknown": bool(src.get("gameplay_unknown", false)),
+		"gameplay_ids": Array(src.get("gameplay_ids", [])).duplicate(),
+	}
 	for c in mods_list_box.get_children():
 		c.free()
 	var n = 0
-	for g in _mods_groups(issues):
+	for g in _mods_groups(modal_issues):
 		if mods_list_box.get_child_count() > 0:
 			var gap = Control.new()
 			gap.rect_min_size = Vector2(0, 4)
@@ -1235,12 +1522,19 @@ func _open_mods_modal():
 			mods_list_box.add_child(l)
 			n += 1
 	opts.mods_title.text = "Incompatible mods (%d)" % n
+	if mods_copy_timer != null:
+		mods_copy_timer.stop()
 	opts.mods_copy.text = "Copy list"
+	_sync_modal_fix()
 	mods_modal.show()
 	opts.mods_close.grab_focus()
 
 
 func _close_mods_modal():
+	if mods_copy_timer != null:
+		mods_copy_timer.stop()
+	if opts.has("mods_copy") and is_instance_valid(opts.mods_copy):
+		opts.mods_copy.text = "Copy list"
 	if mods_modal == null or not mods_modal.visible:
 		return
 	mods_modal.hide()
@@ -1249,10 +1543,11 @@ func _close_mods_modal():
 
 
 func _on_copy_mods_pressed():
-	var issues = mods_issues if not mods_issues.empty() else WSBOT_SCRIPT.env_unsupported_issues()
+	var issues = modal_issues if not modal_issues.empty() else mods_issues
 	OS.set_clipboard(_mods_checklist_text(issues))
 	opts.mods_copy.text = "Copied!"
-	get_tree().create_timer(1.5).connect("timeout", self, "_reset_copy_label")
+	if mods_copy_timer != null:
+		mods_copy_timer.start(1.5)
 
 
 func _reset_copy_label():
