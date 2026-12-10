@@ -1,4 +1,4 @@
-HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.0).
+HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.x).
 
 How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> GO.
 - Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
@@ -26,13 +26,14 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
   chosen and waits for you, its clock is stopped. The status bar sits across the top of the screen between the
   fighter names, and hides automatically when Pause is open or the HUD is hidden.
-- After the match: Rematch (the same choices again), Change settings (returns directly to HustleBot's panel), Main menu,
-  or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
+- After the match: completed matches autosave to YOMI Hustle's Replays -> Autosave list (just like online matches).
+  The post-match card offers Rematch (the same choices again), Change settings (returns directly to HustleBot's panel),
+  Main menu, or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
 
 Singleplayer only. It refuses to run in online matches, lobbies, crossplay/LAN rooms, direct connect, spectating and
 replays, and it stops without another move if one of those starts. It plays the five base characters, on game version
-1.11.0.
+1.11.x.
 Character mods (custom characters such as Vixen) and client-side mods (menus, stages, Character Codex Library) can
 stay installed: HustleBot still plays a base-character match. It won't play as or against a custom character
 ("HustleBot plays the five base characters for now"), and it turns itself off while any other gameplay mod is enabled
