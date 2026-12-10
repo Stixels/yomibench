@@ -334,3 +334,33 @@ def test_fallback_status_and_dropdown_reason_copy():
     assert 'return " (blocked)"' in botplay
     assert "opts.difficulty.set_item_text(i, want_text)" in botplay
 
+
+
+def test_legacy_110_bottom_bar_hides_under_game_modals():
+    # 1.10.0 shows its own hotkey hint (%TopInfo) across the top strip while you choose, so this branch keeps the
+    # v0.3.2 bottom row (split around the "^" button) instead of 0.4.x's 1.11 top-strip placement.
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "status_l.rect_position = Vector2(4, 346)" in botplay
+    assert "status_r.rect_position = Vector2(336, 346)" in botplay
+    assert "Vector2(112, 4)" not in botplay and "Vector2(332, 4)" not in botplay
+    for modal in ("%PausePanel", "%OptionsBar", "%ReplayWindow", "%MissingCharConfirmDialog",
+                  "%OldVersionConfirmDialog", "%ModWarningWindow"):
+        assert f'"{modal}"' in botplay
+    assert "for path in BAR_MODALS:" in botplay
+    assert "if panel.visible or card.visible or start_cover.visible:" in botplay
+
+
+def test_legacy_110_branch_stays_on_game_version_1100():
+    # legacy/1.10 backports the non-1.11-UI fixes from 0.4.x but must keep targeting YOMI Hustle 1.10.0.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    engine_host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    meta = json.loads((MOD / "_metadata").read_text(encoding="utf-8"))
+    assert 'const GAME_VERSION = "1.10.0-steam"' in wsbot
+    assert "1.11" not in wsbot and "1.11" not in engine_host
+    assert meta["version"].startswith("0.3.")
+    # 1.11-only matchup screen (SelectionArt splash, PR #67) is not part of this branch.
+    assert "SelectionArt" not in botplay
+    for p in (MOD / "README.txt", ROOT / "docs" / "PLAYING.md"):
+        text = p.read_text(encoding="utf-8")
+        assert "1.10.0" in text and "1.11" not in text, p.name

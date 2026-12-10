@@ -881,18 +881,22 @@ func _char_button(css, name):
 
 # --- in-match bottom bar and post-match result card ---------------------------------------------------------------
 
+# 1.10.0 keeps the bottom bar: its top strip carries the game's own hotkey hint (%TopInfo) while you choose.
+# The bar hides under the "^" options bar, Pause, and the game's modals (all unique names in 1.10.0's Main.tscn).
+const BAR_MODALS = ["%PausePanel", "%OptionsBar", "%ReplayWindow", "%MissingCharConfirmDialog",
+		"%OldVersionConfirmDialog", "%ModWarningWindow"]
+
+
 func _bar_room(main):
 	if panel.visible or card.visible or start_cover.visible:
 		return false
 	var ui_l = main.get("ui_layer")
 	if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:
 		return false
-	var pp = main.get_node_or_null("%PausePanel")
-	if pp != null and pp.is_visible_in_tree():
-		return false
-	var ob = main.get_node_or_null("%OptionsBar")
-	if ob != null and ob.is_visible_in_tree():
-		return false
+	for path in BAR_MODALS:
+		var m = main.get_node_or_null(path)
+		if m != null and m.is_visible_in_tree():
+			return false
 	return true
 
 
