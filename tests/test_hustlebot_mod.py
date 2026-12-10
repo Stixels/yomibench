@@ -52,7 +52,7 @@ def test_metadata_is_client_side_and_release_clean():
     assert meta["name"] == "HustleBot"
     assert meta["client_side"] is True
     assert meta["overwrites"] is False
-    assert meta["version"] == "0.4.0"
+    assert meta["version"] == "1.0.0-rc.1"
     assert "test" not in meta["version"].lower()
     assert "TEST BUILD" not in meta["description"]
 
