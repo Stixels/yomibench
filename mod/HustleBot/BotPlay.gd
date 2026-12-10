@@ -168,6 +168,7 @@ var mods_disableable = []             # gameplay_ids still switched on in the ga
 var mods_pending = []                 # gameplay_ids already switched off in the Mods menu (applies after a restart)
 var mods_restorable = []              # DISABLED_MODS_PATH names still switched off in the Mods menu (1-click Restore)
 var mods_note = ""                    # extra line under the panel status after Disable / Restore (reset on open)
+var mods_menu_waiting = false         # true while waiting for ModLoaderMenu._prebuild_list() to finish
 
 
 func _ready():
@@ -418,6 +419,9 @@ func _refused(main, why):
 
 func _menu_frame(main):
 	if panel.visible and opts.has("engine"):
+		if mods_menu_waiting and _mod_menu_ready(_find_mod_menu(main)):
+			mods_menu_waiting = false
+			_refresh_env_issues()
 		var et = ""
 		var use_fb = _using_fallback()
 		_sync_difficulty_items(use_fb)
@@ -1167,8 +1171,9 @@ func _refresh_env_issues():
 	else:
 		mods_status_str = ""
 	_refresh_mod_menu_state()
+	var n_unresolved_gp = max(0, gnames.size() - mods_pending.size())
 	if mods_n > 0 and str(mods_issues.get("version", "")) == "" and mods_disableable.empty() and not mods_pending.empty():
-		mods_status_str = _mods_restart_text(mods_pending.size(), ow, mods_n, bool(mods_issues.get("gameplay_unknown", false)))
+		mods_status_str = _mods_restart_text(mods_pending.size(), ow, mods_n, n_unresolved_gp)
 	if opts.has("view_mods"):
 		if mods_n > INLINE_MODS_MAX:
 			opts.view_mods.text = "View all %d mods..." % mods_n
@@ -1180,17 +1185,20 @@ func _n_mods(n, noun = "mod"):
 	return "%d %s%s" % [n, noun, "" if n == 1 else "s"]
 
 
-# Status after 1-click Disable: the switched-off mods only unload on restart, so HustleBot stays off until then.
-func _mods_restart_text(n_off, ow, n_total, unknown):
+# Status after 1-click Disable: only give restart-only guidance once every gameplay blocker is accounted for.
+func _mods_restart_text(n_off, ow, n_total, unresolved_gp):
 	var s = "Disabled %s." % _n_mods(n_off, "gameplay mod")
+	if unresolved_gp > 0:
+		s += " %s still must be disabled in Mods." % _n_mods(unresolved_gp, "other gameplay mod")
+		if not ow.empty():
+			s += " Also unsubscribe/remove %s." % _n_mods(ow.size(), "file-overwriting mod")
+		return s
 	if ow.empty():
 		s += " Restart YOMI Hustle to play."
 	elif n_total <= INLINE_MODS_MAX:
 		s += " Also unsubscribe/remove (overwrites game files even when disabled): %s, then restart." % PoolStringArray(ow).join(", ")
 	else:
 		s += " Also unsubscribe/remove %s, then restart." % _n_mods(ow.size(), "file-overwriting mod")
-	if unknown:
-		s += "\nAnother gameplay mod may still need disabling in Mods."
 	return s
 
 
@@ -1230,6 +1238,10 @@ func _find_mod_menu(main):
 	return null
 
 
+func _mod_menu_ready(menu):
+	return menu != null and menu.get("_prebuilding") != true and menu.get("_prebuilt") != false
+
+
 func _menu_entry(menu, mod_name):
 	var entry = menu.mods.get(mod_name)
 	if typeof(entry) == TYPE_DICTIONARY and entry.has("mod") and entry.has("toggle") and entry.has("button"):
@@ -1255,11 +1267,15 @@ func _load_saved_disabled():
 func _save_disabled(ids):
 	var dir = Directory.new()
 	if not dir.dir_exists("user://hustlebot"):
-		dir.make_dir_recursive("user://hustlebot")
+		if dir.make_dir_recursive("user://hustlebot") != OK:
+			return false
 	var f = File.new()
-	if f.open(DISABLED_MODS_PATH, File.WRITE) == OK:
-		f.store_string(JSON.print({"mods": ids}))
-		f.close()
+	if f.open(DISABLED_MODS_PATH, File.WRITE) != OK:
+		return false
+	f.store_string(JSON.print({"mods": ids}))
+	var ok = f.get_error() == OK
+	f.close()
+	return ok and File.new().file_exists(DISABLED_MODS_PATH)
 
 
 func _clear_saved_disabled():
@@ -1268,13 +1284,43 @@ func _clear_saved_disabled():
 		dir.remove(DISABLED_MODS_PATH)
 
 
+func _persisted_mod_state_matches(names, want_active):
+	var f = File.new()
+	var path = "user://lists/mods/_current_state.ymhlist"
+	if not f.file_exists(path) or f.open(path, File.READ) != OK:
+		return false
+	var d = parse_json(f.get_as_text())
+	f.close()
+	if typeof(d) != TYPE_DICTIONARY or typeof(d.get("data")) != TYPE_DICTIONARY:
+		return false
+	var active = d.data.get("active")
+	var inactive = d.data.get("inactive")
+	if typeof(active) != TYPE_ARRAY or typeof(inactive) != TYPE_ARRAY:
+		return false
+	for n in names:
+		if want_active:
+			if not (n in active) or (n in inactive):
+				return false
+		else:
+			if not (n in inactive) or (n in active):
+				return false
+	return true
+
+
 func _refresh_mod_menu_state():
 	mods_disableable = []
 	mods_pending = []
 	mods_restorable = []
 	var menu = _find_mod_menu(get_tree().current_scene) if is_inside_tree() else null
 	if menu == null:
+		mods_menu_waiting = false
 		return
+	# Gate Disable / Restore until ModLoaderMenu._prebuild_list() finishes so persist_selected_list() never saves a
+	# partially built menu dictionary and Restore never drops undo entries for mods not yet added to menu.mods.
+	if not _mod_menu_ready(menu):
+		mods_menu_waiting = true
+		return
+	mods_menu_waiting = false
 	for id in Array(mods_issues.get("gameplay_ids", [])):
 		var entry = _menu_entry(menu, str(id))
 		if entry != null:
@@ -1287,9 +1333,8 @@ func _refresh_mod_menu_state():
 		var entry = _menu_entry(menu, id)
 		if entry != null and not bool(entry.get("active", false)):
 			mods_restorable.append(id)
-	# Re-enabled by hand in Mods (or uninstalled): forget them so Restore never lingers. Wait for the menu's
-	# deferred list build first, or a half-built list would look like "nothing left to restore".
-	if not saved.empty() and mods_restorable.empty() and menu.get("_prebuilding") != true and menu.get("_prebuilt") != false:
+	# Re-enabled by hand in Mods (or uninstalled): forget them so Restore never lingers.
+	if not saved.empty() and mods_restorable.empty():
 		_clear_saved_disabled()
 
 
@@ -1310,16 +1355,25 @@ func _set_mods_active(menu, names, on):
 func _disable_gameplay_mods(from_modal = false):
 	var src = modal_issues if from_modal and not modal_issues.empty() else mods_issues
 	var menu = _find_mod_menu(get_tree().current_scene)
-	if menu == null:
-		mods_note = "Disable them in the game's Mods menu, then restart."
+	if not _mod_menu_ready(menu):
+		mods_note = "Wait for Mods to finish loading, or disable them in the game's Mods menu."
 		return
-	var toggled = _set_mods_active(menu, Array(src.get("gameplay_ids", [])), false)
-	if not toggled.empty():
+	var to_disable = []
+	for id in Array(src.get("gameplay_ids", [])):
+		var s = str(id)
+		var entry = _menu_entry(menu, s)
+		if entry != null and bool(entry.get("active", false)) and not (s in to_disable):
+			to_disable.append(s)
+	if not to_disable.empty():
 		var saved = _load_saved_disabled()
-		for n in toggled:
+		for n in to_disable:
 			if not (n in saved):
 				saved.append(n)
-		_save_disabled(saved)
+		# Stage and verify the undo file before changing the game's Mods list so a write error never strands disabled mods.
+		if not _save_disabled(saved):
+			mods_note = "Could not save undo list; disable them in the game's Mods menu instead."
+			return
+		_set_mods_active(menu, to_disable, false)
 	mods_note = ""
 	_refresh_env_issues()
 	if opts.restore_mods.is_visible_in_tree() and not (mods_modal != null and mods_modal.visible):
@@ -1328,18 +1382,30 @@ func _disable_gameplay_mods(from_modal = false):
 
 func _restore_disabled_mods():
 	var menu = _find_mod_menu(get_tree().current_scene)
-	if menu == null:
+	if not _mod_menu_ready(menu):
 		return
-	var names = []
+	var to_restore = []
+	var unresolved = []
 	for id in _load_saved_disabled():
 		var entry = _menu_entry(menu, id)
-		if entry != null and not bool(entry.get("active", false)):
-			names.append(id)
-	var restored = _set_mods_active(menu, names, true)
-	_clear_saved_disabled()
+		if entry == null:
+			unresolved.append(id)
+		elif not bool(entry.get("active", false)):
+			to_restore.append(id)
+	var restored = _set_mods_active(menu, to_restore, true)
+	var save_ok = true
+	if not restored.empty():
+		save_ok = _persisted_mod_state_matches(restored, true)
+	if save_ok:
+		if unresolved.empty():
+			_clear_saved_disabled()
+		else:
+			_save_disabled(unresolved)
 	mods_note = ""
 	_refresh_env_issues()
-	if mods_why == "" and not restored.empty():
+	if not save_ok:
+		mods_note = "Could not verify saved mod list; check Mods before restarting."
+	elif mods_why == "" and not restored.empty():
 		mods_note = "Restored %s. Restart YOMI Hustle to re-enable them." % _n_mods(restored.size())
 	if mods_modal != null and mods_modal.visible:
 		return
@@ -1355,7 +1421,8 @@ func _sync_modal_fix():
 		return
 	var nd = 0
 	var menu = _find_mod_menu(get_tree().current_scene) if is_inside_tree() and not modal_issues.empty() else null
-	if menu != null:
+	var ready = _mod_menu_ready(menu)
+	if ready:
 		for id in Array(modal_issues.get("gameplay_ids", [])):
 			var entry = _menu_entry(menu, str(id))
 			if entry != null and bool(entry.get("active", false)):
@@ -1365,13 +1432,18 @@ func _sync_modal_fix():
 		opts.mods_fix.text = "Disable " + _n_mods(nd)
 		opts.mods_fix.set_meta("action", "disable")
 		opts.mods_fix.show()
-	elif not mods_restorable.empty():
+	elif ready and not mods_restorable.empty():
 		opts.mods_fix.text = "Restore " + _n_mods(mods_restorable.size())
 		opts.mods_fix.set_meta("action", "restore")
 		opts.mods_fix.show()
 		if not mods_pending.empty():
 			var n_ow = Array(modal_issues.get("overwrite", [])).size()
-			if n_ow == 0:
+			var n_unres = max(0, _mods_gameplay_names(modal_issues).size() - mods_pending.size())
+			if n_unres > 0:
+				hint = "Disabled %s; %s still must be disabled in Mods." % [_n_mods(mods_pending.size(), "gameplay mod"), _n_mods(n_unres, "other gameplay mod")]
+				if n_ow > 0:
+					hint += " Also remove %s." % _n_mods(n_ow, "overwrite mod")
+			elif n_ow == 0:
 				hint = "Disabled %s - restart YOMI Hustle to apply." % _n_mods(mods_pending.size(), "gameplay mod")
 			else:
 				hint = "Disabled %s. Remove the %s, then restart." % [_n_mods(mods_pending.size(), "gameplay mod"), _n_mods(n_ow, "overwrite mod")]

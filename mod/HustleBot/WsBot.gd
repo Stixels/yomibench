@@ -430,6 +430,7 @@ static func env_unsupported_issues():
 	var overwrite_keys = {}
 	var gameplay_keys = {}
 	var gameplay_id_seen = {}
+	var classified_hashes = {}
 	var inactive_folders = {}
 	var gameplay_folders = {}
 	var zip_names = {}  # active mods' zip_path -> display name, so an overwriting active mod is named, not its file
@@ -473,6 +474,8 @@ static func env_unsupported_issues():
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
+				if m.size() >= 2:
+					classified_hashes[str(m[0])] = true
 				for f in _mod_folders(ml, m):
 					gameplay_folders[f] = true
 				var zp = str(meta.get("zip_path", ""))
@@ -509,8 +512,11 @@ static func env_unsupported_issues():
 					out.gameplay_ids.append(fid)
 			else:
 				out.gameplay_unknown = true
-	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty() and out.gameplay.empty():
-		out.gameplay_unknown = true
+	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY:
+		for mh in net.normal_mods:
+			if not classified_hashes.has(str(mh)):
+				out.gameplay_unknown = true
+				break
 	return out
 
 

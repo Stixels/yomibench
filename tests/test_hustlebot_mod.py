@@ -539,21 +539,31 @@ def test_panel_one_click_disable_and_restore_mods():
     assert "menu.file_manager.persist_selected_list()" in setter
     dis = _gd_func_body(botplay, "func _disable_gameplay_mods(from_modal = false):")
     assert "var src = modal_issues if from_modal and not modal_issues.empty() else mods_issues" in dis
-    assert '_set_mods_active(menu, Array(src.get("gameplay_ids", [])), false)' in dis
-    assert "_save_disabled(saved)" in dis and "_load_saved_disabled()" in dis
-    assert "Disable them in the game's Mods menu, then restart." in dis
+    assert "if not _mod_menu_ready(menu):" in dis
+    assert "if not _save_disabled(saved):" in dis and "_load_saved_disabled()" in dis
+    assert dis.index("if not _save_disabled(saved):") < dis.index("_set_mods_active(menu, to_disable, false)")
     res = _gd_func_body(botplay, "func _restore_disabled_mods():")
-    assert "_set_mods_active(menu, names, true)" in res and "_clear_saved_disabled()" in res
+    assert "if not _mod_menu_ready(menu):" in res
+    assert "_set_mods_active(menu, to_restore, true)" in res
+    assert "_persisted_mod_state_matches(restored, true)" in res
+    assert "_clear_saved_disabled()" in res and "_save_disabled(unresolved)" in res
     assert '"Restored %s. Restart YOMI Hustle to re-enable them."' in res
-    # Restore only lists mods still switched off; a stale file is forgotten once the menu has finished building.
+    # Gate Disable / Restore on ModLoaderMenu finishing _prebuild_list(), refreshing once ready.
+    ready = _gd_func_body(botplay, "func _mod_menu_ready(menu):")
+    assert 'menu.get("_prebuilding") != true and menu.get("_prebuilt") != false' in ready
     state = _gd_func_body(botplay, "func _refresh_mod_menu_state():")
+    assert "if not _mod_menu_ready(menu):" in state and "mods_menu_waiting = true" in state
     assert 'not bool(entry.get("active", false))' in state
-    assert 'menu.get("_prebuilding") != true and menu.get("_prebuilt") != false' in state
     assert "_clear_saved_disabled()" in state
     assert "_refresh_mod_menu_state()" in _gd_func_body(botplay, "func _refresh_env_issues():")
-    restart = _gd_func_body(botplay, "func _mods_restart_text(n_off, ow, n_total, unknown):")
+    restart = _gd_func_body(botplay, "func _mods_restart_text(n_off, ow, n_total, unresolved_gp):")
+    assert "if unresolved_gp > 0:" in restart
     assert '" Restart YOMI Hustle to play."' in restart
     assert '" Also unsubscribe/remove %s, then restart."' in restart
+    # Hash-only Network.normal_mods fallback checks each hash against classified active mods.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert "classified_hashes[str(m[0])] = true" in wsbot
+    assert "if not classified_hashes.has(str(mh)):" in wsbot
     sync = _gd_func_body(botplay, "func _sync_mods_buttons():")
     assert 'opts.disable_mods.text = "Disable " + _n_mods(nd)' in sync
     assert 'opts.restore_mods.text = "Restore " + _n_mods(nr)' in sync
