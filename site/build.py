@@ -2780,24 +2780,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             return f"]({REPO}/blob/main/docs/{m.group(1)}{m.group(2) or ''})"  # a doc that isn't a site page
         return re.sub(r"\]\((?:\.\./)?(?:docs/)?([A-Z]+\.md)(#[\w-]+)?\)", link, t)
 
-    def with_copy(page: str, key: str) -> str:
-        """Every code block gets a copy icon, in a wrapper outside the block's own scroll box, so the icon stays put
-        when a long line scrolls and its label isn't clipped. It copies the block's text, with `\\` continuations
-        joined (one_line)."""
-        n = 0
-
-        def box(m):
-            nonlocal n
-            n += 1
-            pid = f"code-{key}-{n}"
-            text = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).rstrip("\n")
-            return (f'<div class="codebox"><pre id="{pid}">{m.group(1)}{m.group(2)}</code></pre>'
-                    f'{copy_button(pid, "Copy", one_line(text), small=True, native_title=False)}</div>')
-        return re.sub(r"<pre>(<code[^>]*>)(.*?)</code></pre>", box, page, flags=re.S)
-
-    def doc_html(text, copy_key=""):  # tables scroll inside their own box
-        page = md(fix(text)).replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
-        return with_copy(page, copy_key) if copy_key else page
+    def doc_html(text):  # tables scroll inside their own box
+        return md(fix(text)).replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
 
     sections = {"/enter/setup/": "enter", "/enter/training/": "enter", "/hustlebot/how-it-works/": "hustlebot"}
     for name, path in DOC_ROUTES.items():
@@ -2809,8 +2793,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         top = ""
         sub = (subnav(LAB_NAV, path, "HustleBot") if sections[path] == "hustlebot" else
                subnav(ENTER_NAV, path, "Enter a bot") if sections[path] == "enter" else "")
-        copy_key = {"/play/": "play"}.get(path, "")  # the pages people copy commands from
-        routes[path] = (title, sections[path], f'{sub}{top}<article class="doc">{doc_html(text, copy_key)}</article>')
+        routes[path] = (title, sections[path], f'{sub}{top}<article class="doc">{doc_html(text)}</article>')
     # /submit/ is the Hugging Face entry form once arena/submit.json says the Arena is open (or --submit-open previews
     # it); until then it's only the paused note, so old links land somewhere, and nothing on the site links here.
     if sub_open_now:
@@ -2867,6 +2850,7 @@ HEADER = ('<a class="skip" href="#main">Skip to content</a><header class="top"><
           f'{THEME_ICON}</button><a class="gh" href="{REPO}" aria-label="yomibench on GitHub">{GITHUB}</a></div></div>'
           '</header>')
 SUBMIT_LINK = f'<a href="{L("/submit/")}">Submit</a>'
+PLAY_LINK = "@@PLAY_LINK@@"  # the footer's Play link, filled in per build from WORKSHOP_URL
 FOOTER = ('<footer class="foot"><div class="footin"><div class="footgrid"><div class="footabout"><a class="brand" '
           f'href="{L("/")}"><span class="mark" aria-hidden="true"></span><span>yomibench</span></a>'
           '<p><b>yomibench</b> is open source (MIT), '
@@ -2874,7 +2858,7 @@ FOOTER = ('<footer class="foot"><div class="footin"><div class="footgrid"><div c
           'Sly\'s game; no game files are distributed here, and the harness runs on your own copy from Steam.</p></div>'
           f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/replays/")}">Replays</a>'
           f'<a href="{L("/hustlebot/")}">HustleBot\'s journey</a><a href="{L("/hustlebot/records/")}">Record book</a>'
-          + (f'<a href="{esc(WORKSHOP_URL)}">Play HustleBot</a>' if PLAY_PUBLIC else "") + '</nav>'
+          + PLAY_LINK + '</nav>'
           f'<nav aria-label="Build"><b>Build</b><a href="{L("/enter/")}">Enter a bot</a>{SUBMIT_LINK}'
           f'<a href="{L("/enter/training/")}">Training guide</a><a href="{REPO}/releases">Releases</a>'
           f'<a href="{REPO}">Source</a></nav></div>'
@@ -2998,7 +2982,8 @@ CTA = {"label": "Enter a bot", "open": True}  # set per build: the header button
 
 def footer_html() -> str:
     """The footer; while submissions are closed it has no Submit link."""
-    return FOOTER if CTA["open"] else FOOTER.replace(SUBMIT_LINK, "")
+    foot = FOOTER.replace(PLAY_LINK, f'<a href="{esc(WORKSHOP_URL)}">Play HustleBot</a>' if PLAY_PUBLIC else "")
+    return foot if CTA["open"] else foot.replace(SUBMIT_LINK, "")
 
 
 def header_html(section: str) -> str:
