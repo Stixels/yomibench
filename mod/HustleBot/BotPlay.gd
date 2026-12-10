@@ -1252,7 +1252,10 @@ func _menu_entry(menu, mod_name):
 func _load_saved_disabled():
 	var out = []
 	var f = File.new()
-	if not f.file_exists(DISABLED_MODS_PATH) or f.open(DISABLED_MODS_PATH, File.READ) != OK:
+	var path = DISABLED_MODS_PATH
+	if not f.file_exists(path) and f.file_exists(DISABLED_MODS_PATH + ".bak"):
+		path = DISABLED_MODS_PATH + ".bak"
+	if not f.file_exists(path) or f.open(path, File.READ) != OK:
 		return out
 	var d = parse_json(f.get_as_text())
 	f.close()
@@ -1280,14 +1283,18 @@ func _save_disabled(ids):
 		dir.remove(tmp)
 		return false
 	# Replace via temp + backup so a write or rename error never truncates existing undo entries on Windows/POSIX.
-	if dir.rename(tmp, DISABLED_MODS_PATH) == OK:
-		return true
 	var bak = DISABLED_MODS_PATH + ".bak"
-	if dir.file_exists(bak):
-		dir.remove(bak)
-	var backed = dir.file_exists(DISABLED_MODS_PATH) and dir.rename(DISABLED_MODS_PATH, bak) == OK
 	if dir.rename(tmp, DISABLED_MODS_PATH) == OK:
-		if backed:
+		if dir.file_exists(bak):
+			dir.remove(bak)
+		return true
+	var backed = false
+	if dir.file_exists(DISABLED_MODS_PATH):
+		if dir.file_exists(bak):
+			dir.remove(bak)
+		backed = dir.rename(DISABLED_MODS_PATH, bak) == OK
+	if dir.rename(tmp, DISABLED_MODS_PATH) == OK:
+		if dir.file_exists(bak):
 			dir.remove(bak)
 		return true
 	if backed:
@@ -1300,6 +1307,8 @@ func _clear_saved_disabled():
 	var dir = Directory.new()
 	if dir.file_exists(DISABLED_MODS_PATH):
 		dir.remove(DISABLED_MODS_PATH)
+	if dir.file_exists(DISABLED_MODS_PATH + ".bak"):
+		dir.remove(DISABLED_MODS_PATH + ".bak")
 
 
 func _persisted_mod_state_matches(names, want_active):

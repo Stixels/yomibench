@@ -531,7 +531,9 @@ def test_panel_one_click_disable_and_restore_mods():
     assert 'var tmp = DISABLED_MODS_PATH + ".tmp"' in save and "f.open(tmp, File.WRITE)" in save
     assert "dir.rename(tmp, DISABLED_MODS_PATH)" in save
     assert "dir.remove(DISABLED_MODS_PATH)" in _gd_func_body(botplay, "func _clear_saved_disabled():")
-    assert 'typeof(d.get("mods")) == TYPE_ARRAY' in _gd_func_body(botplay, "func _load_saved_disabled():")
+    assert 'dir.remove(DISABLED_MODS_PATH + ".bak")' in _gd_func_body(botplay, "func _clear_saved_disabled():")
+    load_dis = _gd_func_body(botplay, "func _load_saved_disabled():")
+    assert 'typeof(d.get("mods")) == TYPE_ARRAY' in load_dis and 'DISABLED_MODS_PATH + ".bak"' in load_dis
     # Toggles go through the game's own Mods menu and its list persistence (what the switches themselves do).
     setter = _gd_func_body(botplay, "func _set_mods_active(menu, names, on):")
     assert 'bool(entry.get("active", false)) != on' in setter
