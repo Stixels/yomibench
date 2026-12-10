@@ -117,8 +117,11 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     # In a match the notice sits above the game's 156 px BottomBar (action panels), not over it.
     assert 'var bottom = -160 if is_instance_valid(main.get("game")) else -68' in botplay
     assert "static func env_unsupported_reason():" in wsbot
-    assert 'const GAME_VERSION = "1.11.0"' in wsbot
+    assert 'const GAME_VERSION = "1.11.x"' in wsbot
+    assert 'const GAME_VERSION_MINOR = "1.11"' in wsbot
     assert "static func version_supported(ver):" in wsbot
+    assert 'base.ends_with("-steam")' in wsbot
+    assert "patch.is_valid_integer()" in wsbot
     assert "static func _base_game_version(ver):" in wsbot
     assert "static func _split_folders(raw):" in wsbot
     assert "static func _zip_path_replaces_vanilla(ml, zip_path):" in wsbot

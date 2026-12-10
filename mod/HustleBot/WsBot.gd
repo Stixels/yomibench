@@ -27,7 +27,8 @@ const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout n
 const ENGINE_LOCK_GRACE_S = 1.5   # matches ENGINE_THINK ("ranked") base & post-lock grace window
 const LOCKIN_DEBOUNCE_S = 0.25    # mirrors multiplayer's 0.25 s Spacebar lock-in delay
 const ENGINE_THINK = "ranked"
-const GAME_VERSION = "1.11.0"
+const GAME_VERSION = "1.11.x"
+const GAME_VERSION_MINOR = "1.11"
 const CHARACTERS = ["Ninja", "Cowboy", "Wizard", "Robot", "Mutant"]
 const BASE_ONLY = "plays the five base characters for now"
 const SENTINEL_ACTIONS = ["Continue", "ContinueAuto", "Forfeit", "Undo"]
@@ -245,7 +246,13 @@ static func _base_game_version(ver):
 
 static func version_supported(ver):
 	var base = _base_game_version(ver)
-	return base == GAME_VERSION or base == GAME_VERSION + "-steam"
+	if base.ends_with("-steam"):
+		base = base.substr(0, base.length() - 6)
+	var prefix = GAME_VERSION_MINOR + "."
+	if not base.begins_with(prefix):
+		return false
+	var patch = base.substr(prefix.length())
+	return patch.length() > 0 and patch.is_valid_integer() and int(patch) >= 0 and str(int(patch)) == patch
 
 
 static func _split_folders(raw):
