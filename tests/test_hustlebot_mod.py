@@ -414,3 +414,172 @@ def test_fallback_status_and_dropdown_reason_copy():
     assert 'return " (blocked)"' in botplay
     assert "opts.difficulty.set_item_text(i, want_text)" in botplay
 
+
+
+def _gd_func_body(text: str, header: str) -> str:
+    start = text.index(header)
+    m = re.search(r"\n(?:static )?func |\n# ---", text[start + len(header):])
+    return text[start: start + len(header) + (m.start() if m else len(text))]
+
+
+def test_env_issues_collects_every_incompatible_mod():
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    body = _gd_func_body(wsbot, "static func env_unsupported_issues():")
+    assert '{"version": "", "gameplay": [], "overwrite": [], "gameplay_unknown": false, "gameplay_ids": []}' in body
+    # Only the version refusal and the final return: every mod loop runs to completion.
+    assert [ln.strip() for ln in body.splitlines() if ln.strip().startswith("return")] == ["return out", "return out"]
+    assert body.index("out.version =") < body.index("return out")
+    for loop in ("for m in ml.inactive_mods:", "for zp in ml._modZipFiles:", "for m in ml.active_mods:",
+                 "for nf in net.normal_folders:"):
+        assert loop in body
+    # Dedup by archive / mod identity, not display name; active mods inside an overwriting ZIP are listed once.
+    assert "_append_unique" not in wsbot
+    assert 'var okey = "zip:" + zp if zp != "" else "mod:" + str(meta.get("name", ""))' in body
+    assert "out.overwrite.append(_mod_display_name(meta))" in body
+    assert "out.overwrite.append(str(zip_names.get(s, s.get_file())))" in body
+    assert "if zp != \"\" and overwrite_zips.has(zp):" in body
+    assert "if fzp != \"\" and overwrite_zips.has(fzp):" in body
+    assert 'var gkey = "active:" + zp + "|" + str(meta.get("name", ""))' in body
+    assert 'var gkey = "folder:" + f' in body
+    # Exact ModLoaderMenu.mods keys (metadata names) for the 1-click Disable, deduplicated.
+    assert body.count("out.gameplay_ids.append(") == 2
+    assert 'var gid = str(meta.get("name", ""))' in body and "var fid = str(md.name)" in body
+    assert body.count("gameplay_id_seen.has(") == 2
+    # Unreadable folders always count (order-independent), not only when nothing else was named.
+    assert "elif out.gameplay.empty():\n\t\t\t\tout.gameplay_unknown = true" not in body
+    assert "gameplay_folders[f] = true" in body
+    assert "inactive_folders.has(f) or gameplay_folders.has(f)" in body
+    assert 'ml._readMetadata(f + "/_metadata")' in body
+    assert "out.gameplay_unknown = true" in body
+    assert 'not bool(meta.get("client_side", false)) and not is_character_mod(m)' in body
+    # The one-line reason is a summary of the issues, so existing callers keep working.
+    reason = _gd_func_body(wsbot, "static func env_unsupported_reason():")
+    assert "return env_issues_summary(env_unsupported_issues())" in reason
+    summary = _gd_func_body(wsbot, "static func env_issues_summary(issues):")
+    assert '"a mod overwrites game files even when disabled (%s)"' in summary
+    assert '"another gameplay mod is on (%s)"' in summary
+    assert '"%d incompatible mods: %s"' in summary
+    assert '"disable " + PoolStringArray(gp).join(", ")' in summary
+    assert '"unsubscribe/remove " + PoolStringArray(ow).join(", ")' in summary
+    # gameplay_unknown counts toward the total instead of a trailing note.
+    assert "var gp = Array(issues.gameplay).duplicate()" in summary
+    assert summary.index('gp.append("another gameplay mod" if gp.empty() else "1 more gameplay mod")') < summary.index("var total = gp.size() + ow.size()")
+    assert "(and another gameplay mod)" not in summary
+
+
+def test_panel_lists_incompatible_mods_inline_or_in_modal():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "const INLINE_MODS_MAX = 3" in botplay
+    assert "const MODS_MODAL_SIZE = Vector2(460, 260)" in botplay
+    menu = _gd_func_body(botplay, "func _menu_frame(main):")
+    # Codex fix: issues are cached when the panel opens, not rescanned every frame.
+    assert "env_unsupported_issues()" not in menu
+    assert "var can_play = mods_why == \"\" and host.can_start()" in menu
+    assert "et = mods_status_str" in menu
+    assert "_refresh_env_issues()" in _gd_func_body(botplay, "func _open_panel(main):")
+    refresh = _gd_func_body(botplay, "func _refresh_env_issues():")
+    assert "mods_issues = WSBOT_SCRIPT.env_unsupported_issues()" in refresh
+    assert "mods_why = WSBOT_SCRIPT.env_issues_summary(mods_issues)" in refresh
+    # One count (gameplay incl. unknown + overwrite) drives the inline text, the button and the modal.
+    assert "mods_n = 0 if str(mods_issues.get(\"version\", \"\")) != \"\" else gnames.size() + ow.size()" in refresh
+    assert 'opts.view_mods.text = "View all %d mods..." % mods_n' in refresh
+    assert "opts.view_mods.visible = mods_n > INLINE_MODS_MAX" in refresh
+    status = _gd_func_body(botplay, "func _mods_status_text(gnames, ow, n_mods):")
+    assert '"Disable in Mods: "' in status
+    assert '"Unsubscribe/remove (overwrites game files even when disabled): "' in status
+    assert '"HustleBot is off: %d incompatible mods (%d to disable, %d to remove)."' in status
+    assert '"HustleBot is off: %d gameplay mods must be disabled."' in status
+    # "View all" sits between the status line and the Quit/GO row.
+    ui = _gd_func_body(botplay, "func _make_ui():")
+    assert ui.index("box.add_child(opts.engine)") < ui.index("box.add_child(opts.mods_row)") < ui.index("row.add_child(opts.back)")
+    assert "opts.mods_row.add_child(opts.view_mods)" in ui
+    assert '"_open_mods_modal"' in ui and "_make_mods_modal()" in ui
+    modal = _gd_func_body(botplay, "func _make_mods_modal():")
+    assert "ScrollContainer.new()" in modal and "scroll.scroll_horizontal_enabled = false" in modal
+    assert 'opts.mods_copy.text = "Copy list"' in modal and 'opts.mods_close.text = "Close"' in modal
+    assert 'const GAMEPLAY_HEADER = "Disable in Mods (gameplay mods):"' in botplay
+    assert 'const OVERWRITE_HEADER = "Unsubscribe / remove (overwrite game files even when disabled):"' in botplay
+    copy = _gd_func_body(botplay, "func _on_copy_mods_pressed():")
+    assert "OS.set_clipboard(_mods_checklist_text(issues))" in copy
+    assert 'opts.mods_copy.text = "Copied!"' in copy
+    # Codex fixes: Copy list copies the modal's frozen snapshot; a single restartable "Copied!" timer.
+    assert "var issues = modal_issues if not modal_issues.empty() else mods_issues" in copy
+    assert "mods_copy_timer.start(1.5)" in copy and "create_timer" not in copy
+    assert "mods_copy_timer = Timer.new()" in modal
+    opened = _gd_func_body(botplay, "func _open_mods_modal():")
+    assert "modal_issues = {" in opened and "for g in _mods_groups(modal_issues):" in opened
+    assert '"gameplay_ids": Array(src.get("gameplay_ids", [])).duplicate(),' in opened
+    # Codex fix: GO re-checks the environment freshly.
+    assert "var env_why = WSBOT_SCRIPT.env_unsupported_reason()" in _gd_func_body(botplay, "func _on_start_pressed():")
+    # Escape closes the modal first; closing menus / the panel hides it.
+    inp = _gd_func_body(botplay, "func _input(event):")
+    assert inp.index("_close_mods_modal()") < inp.index("_close_menus()")
+    assert "_close_mods_modal()" in _gd_func_body(botplay, "func _close_menus():")
+    assert "_close_menus()" in _gd_func_body(botplay, "func _close_panel(main = null):")
+
+
+def test_panel_one_click_disable_and_restore_mods():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert 'const DISABLED_MODS_PATH = "user://hustlebot/disabled_mods.json"' in botplay
+    find = _gd_func_body(botplay, "func _find_mod_menu(main):")
+    assert 'main.get_node_or_null("UILayer")' in find
+    assert ('c.has_method("_set_toggle_state") and typeof(c.get("mods")) == TYPE_DICTIONARY and c.get("file_manager") != null'
+            ' and c.file_manager.has_method("persist_selected_list")') in find
+    # Saved list lives only under user://hustlebot/ as {"mods": [...]}, replaced via temp + backup.
+    save = _gd_func_body(botplay, "func _save_disabled(ids):")
+    assert 'dir.make_dir_recursive("user://hustlebot")' in save and 'JSON.print({"mods": ids})' in save
+    assert 'var tmp = DISABLED_MODS_PATH + ".tmp"' in save and "f.open(tmp, File.WRITE)" in save
+    assert "dir.rename(tmp, DISABLED_MODS_PATH)" in save
+    assert "dir.remove(DISABLED_MODS_PATH)" in _gd_func_body(botplay, "func _clear_saved_disabled():")
+    assert 'dir.remove(DISABLED_MODS_PATH + ".bak")' in _gd_func_body(botplay, "func _clear_saved_disabled():")
+    load_dis = _gd_func_body(botplay, "func _load_saved_disabled():")
+    assert 'typeof(d.get("mods")) == TYPE_ARRAY' in load_dis and 'DISABLED_MODS_PATH + ".bak"' in load_dis
+    # Toggles go through the game's own Mods menu and its list persistence (what the switches themselves do).
+    setter = _gd_func_body(botplay, "func _set_mods_active(menu, names, on):")
+    assert 'bool(entry.get("active", false)) != on' in setter
+    assert "menu._set_toggle_state(on, entry.mod, entry.toggle, entry.button)" in setter
+    assert 'if menu.has_method("_sort_mod_buttons"):' in setter
+    assert "menu.file_manager.persist_selected_list()" in setter
+    dis = _gd_func_body(botplay, "func _disable_gameplay_mods(from_modal = false):")
+    assert "var src = modal_issues if from_modal and not modal_issues.empty() else mods_issues" in dis
+    assert "if not _mod_menu_ready(menu):" in dis
+    assert "if not _save_disabled(saved):" in dis and "_load_saved_disabled()" in dis
+    assert dis.index("if not _save_disabled(saved):") < dis.index("_set_mods_active(menu, to_disable, false)")
+    res = _gd_func_body(botplay, "func _restore_disabled_mods():")
+    assert "if not _mod_menu_ready(menu):" in res
+    assert "_set_mods_active(menu, to_restore, true)" in res
+    assert "_persisted_mod_state_matches(restored, true)" in res
+    assert "_clear_saved_disabled()" in res and "_save_disabled(unresolved)" in res
+    assert "menu._set_toggle_state(false, entry.mod, entry.toggle, entry.button)" in res
+    assert '"Restored %s. Restart YOMI Hustle to re-enable them."' in res
+    # Gate Disable / Restore on ModLoaderMenu finishing _prebuild_list(), refreshing once ready.
+    ready = _gd_func_body(botplay, "func _mod_menu_ready(menu):")
+    assert 'menu.get("_prebuilding") != true and menu.get("_prebuilt") != false' in ready
+    state = _gd_func_body(botplay, "func _refresh_mod_menu_state():")
+    assert "if not _mod_menu_ready(menu):" in state and "mods_menu_waiting = true" in state
+    assert "has_unresolved_saved = true" in state
+    assert "not has_unresolved_saved:" in state
+    assert 'not bool(entry.get("active", false))' in state
+    assert "_clear_saved_disabled()" in state
+    assert "_refresh_mod_menu_state()" in _gd_func_body(botplay, "func _refresh_env_issues():")
+    restart = _gd_func_body(botplay, "func _mods_restart_text(n_off, ow, n_total, unresolved_gp):")
+    assert "if unresolved_gp > 0:" in restart
+    assert '" Restart YOMI Hustle to play."' in restart
+    assert '" Also unsubscribe/remove %s, then restart."' in restart
+    # Hash-only Network.normal_mods fallback checks each hash against classified active mods.
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert "classified_hashes[str(m[0])] = true" in wsbot
+    assert "if not classified_hashes.has(str(mh)):" in wsbot
+    sync = _gd_func_body(botplay, "func _sync_mods_buttons():")
+    assert 'opts.disable_mods.text = "Disable " + _n_mods(nd)' in sync
+    assert 'opts.restore_mods.text = "Restore " + _n_mods(nr)' in sync
+    # Panel: Disable / Restore share the utility row above Quit/GO; modal: Disable/Restore, Copy list, Close.
+    ui = _gd_func_body(botplay, "func _make_ui():")
+    assert ui.index("opts.mods_row.add_child(opts.disable_mods)") < ui.index("opts.mods_row.add_child(opts.restore_mods)") < ui.index("row.add_child(opts.back)")
+    assert '"_disable_gameplay_mods", [false]' in ui and '"_restore_disabled_mods"' in ui
+    modal = _gd_func_body(botplay, "func _make_mods_modal():")
+    assert modal.index("row.add_child(opts.mods_fix)") < modal.index("row.add_child(opts.mods_copy)") < modal.index("row.add_child(opts.mods_close)")
+    fix = _gd_func_body(botplay, "func _sync_modal_fix():")
+    assert '"Disabled %s - restart YOMI Hustle to apply."' in fix
+    assert 'opts.mods_fix.text = "Restore " + _n_mods(mods_restorable.size())' in fix
+    assert "_disable_gameplay_mods(true)" in _gd_func_body(botplay, "func _on_mods_fix_pressed():")
