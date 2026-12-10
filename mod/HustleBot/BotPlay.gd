@@ -69,6 +69,24 @@ const MENU_BUTTON = "HustleBotVersusButton"
 const ENGINE_CAP_S = 18.0
 const FALLBACK_CAP_S = 18.0  # matches native cap; 10.5 s cushion beyond FallbackHost's 13.5 s cap before 24 s WsBot timeout
 const ENGINE_DEV = false  # dev test builds only; never true in releases
+# Matchup screen (640x360): the game's own Character Select splash art behind a compact centred console.
+const SELECTION_ART = "res://ui/CSS/SelectionArt.tscn"
+const P2_LOAD_DONE = "hustlebot_load_done"
+const BACKDROP_COLOR = Color(0.035, 0.04, 0.055, 1.0)
+const P1_ACCENT = Color("aca2ff")      # the game's P1 colour
+const P2_ACCENT = Color("3a9ae8")      # HustleBot's electric blue (BotStyle extra_color_1)
+const P2_BG_TINT = Color("16305c")     # HustleBot's navy (BotStyle outline_color)
+const ART_CENTER_X = [70, 570]         # SelectionArt's revealed LeftOffset / RightOffset x
+const RANDOM_BOX_W = 120
+const CONSOLE_W = 240
+const ROW_LABEL_W = 62
+const FIGHTER_BTN_W = 24
+const PILL_MARGIN = 6
+# Player 1's style picker, same sources as Character Select's P1 display ("styles" and the "?" random style list).
+const STYLE_LIST_DIR = "user://lists/custom"
+const STYLE_LIST_SCRIPT = "res://ui/CustomizationScreen/StyleListButton.gd"
+const HELP_ICON = "res://ui/help_button.png"
+const MENU_ITEM_H = 14
 
 const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 const BOT_STYLE = preload("res://HustleBot/BotStyle.gd")
@@ -94,6 +112,7 @@ var prefs = {
 	"difficulty": "hustlebot",
 	"mode": "full",
 	"show_estimate": false,
+	"p1_style_list": "",   # random style list picked with "?" ("" = none); the equipped style lives in playerdata
 }
 var session = {}
 var armed = false            # true while waiting for our panel-launched singleplayer match
@@ -114,6 +133,22 @@ var match_over_seen = false
 var session_game = 0
 var _fb_ui_active = false
 var _forced_fb_diff = false
+var panel_pick = {1: "Ninja", 2: "Ninja"}   # fighters shown on the matchup screen (saved to prefs on Start)
+var art_layer = null
+var art = null                        # SelectionArt instance, made on first open
+var art_failed = false
+var art_on = false
+var art_cache = {}                    # fighter name -> portrait data (scene instanced once, then freed)
+var p1_style = null                   # P1's style for the splash art (unset colours dropped)
+var p1_style_raw = null               # the same style as saved, used for the match
+var p1_style_path = ""
+var p1_list = {}                      # random style list picked with "?" (empty = none)
+var style_menu = null                 # styles / random-list popup and its click-outside catcher
+var menu_catcher = null
+var menu_box = null
+var menu_scroll = null
+var menu_kind = ""
+var menu_entries = []
 
 
 func _ready():
@@ -153,6 +188,7 @@ func _load_cfg():
 		if not (str(prefs.difficulty) in DIFFICULTY_KEYS):
 			prefs.difficulty = "hustlebot"
 		prefs.show_estimate = bool(prefs.show_estimate)
+		prefs.p1_style_list = str(prefs.p1_style_list)
 
 
 func _save_cfg():
@@ -176,7 +212,10 @@ func online_reason(main_ = null, with_replay = true):
 
 func _input(event):
 	if panel != null and panel.visible and not starting and event.is_action_pressed("ui_cancel"):
-		_close_panel(get_tree().current_scene)
+		if style_menu != null and style_menu.visible:
+			_close_menus()
+		else:
+			_close_panel(get_tree().current_scene)
 		get_tree().set_input_as_handled()
 
 
@@ -199,6 +238,10 @@ func _process(_delta):
 			if not rematch:
 				session = {}
 		match_over_seen = false
+	if art_on and not panel.visible:
+		_art_close()
+	if style_menu.visible and not panel.visible:
+		_close_menus()
 	var bot_active = bot != null and bot.is_active()
 	if panel.visible or starting or armed or bot_active:
 		engine_host.touch()
@@ -491,10 +534,12 @@ func _open_panel(main):
 		engine_host.ensure_started()
 	_fill_panel()
 	panel.show()
+	_art_open()
 	opts.start.grab_focus()
 
 
 func _close_panel(main = null):
+	_close_menus()
 	var fo = panel.get_focus_owner()
 	if fo != null and (fo == panel or panel.is_a_parent_of(fo)):
 		fo.release_focus()
@@ -535,57 +580,110 @@ func _make_ui():
 	start_cover.add_child(sc_label)
 	start_cover.hide()
 	ui.add_child(start_cover)
-	# Settings panel (centered on 640x360; tooltips kept compact so none clip).
-	panel = PanelContainer.new()
+	# Settings panel: a full-screen "You vs HustleBot" matchup screen. Dark backdrop, the game's own Character
+	# Select splash art (SelectionArt, added on first open) with each side's real style, corner pills, nameplates,
+	# and a compact centred console (tooltips kept compact so none clip on 640x360).
+	panel = Control.new()
 	if theme:
 		panel.theme = theme
-	panel.rect_position = Vector2(185, 68)
-	panel.rect_min_size = Vector2(270, 0)
+	panel.rect_position = Vector2(0, 0)
+	panel.rect_size = Vector2(640, 360)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui.add_child(panel)
+	var backdrop = ColorRect.new()
+	backdrop.color = BACKDROP_COLOR
+	backdrop.rect_size = Vector2(640, 360)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(backdrop)
+	art_layer = Control.new()  # SelectionArt goes here (below every label/button)
+	art_layer.rect_size = Vector2(640, 360)
+	art_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(art_layer)
+	for side in [1, 2]:
+		var acc = P1_ACCENT if side == 1 else P2_ACCENT
+		var rnd = VBoxContainer.new()
+		rnd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rnd.alignment = BoxContainer.ALIGN_CENTER
+		rnd.rect_size = Vector2(RANDOM_BOX_W, 120)
+		rnd.rect_position = Vector2(ART_CENTER_X[side - 1] - RANDOM_BOX_W / 2, 120)
+		var q = Label.new()
+		q.text = "?"
+		q.align = Label.ALIGN_CENTER
+		q.add_font_override("font", _pixel_font(54))
+		q.add_color_override("font_color", acc.lightened(0.35))
+		rnd.add_child(q)
+		var rl = Label.new()
+		rl.text = "RANDOM"
+		rl.align = Label.ALIGN_CENTER
+		rl.add_color_override("font_color", acc.lightened(0.35))
+		rnd.add_child(rl)
+		rnd.hide()
+		panel.add_child(rnd)
+		opts["random_%d" % side] = rnd
+		opts["pill_%d" % side] = _pill(panel, "P%d · %s" % [side, "YOU" if side == 1 else "HUSTLEBOT"], acc, side, 6)
+		if side == 2:
+			opts["sub_2"] = _pill(panel, "", acc, side, 24, true)
+		opts["plate_%d" % side] = _pill(panel, "", acc, side, -1, false, _pixel_font(18))
+	_make_style_row()
+	var center = CenterContainer.new()
+	center.rect_size = Vector2(640, 360)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(center)
+	var console = PanelContainer.new()
+	console.rect_min_size = Vector2(CONSOLE_W, 0)
+	center.add_child(console)
 	var box = VBoxContainer.new()
-	panel.add_child(box)
+	box.add_constant_override("separation", 3)
+	console.add_child(box)
 	var title = Label.new()
 	title.text = "You vs HustleBot"
 	title.align = Label.ALIGN_CENTER
 	box.add_child(title)
-	opts["p1"] = _row(box, "You:", CHARS + [RANDOM], "Your fighter (or Random).")
-	opts["p2"] = _row(box, "HustleBot:", CHARS + [RANDOM], "HustleBot's fighter (or Random).")
-	opts["difficulty"] = _row(box, "Difficulty:", DIFFICULTY_NAMES,
-		"HustleBot: full strength.\nHard down to Beginner: each\nstep is gentler and faster.")
-	opts.difficulty.connect("item_selected", self, "_on_difficulty_selected")
-	opts["mode"] = _row(box, "Bot mode:", MODE_NAMES,
-		"Full: thinks while you decide\n(up to 4 threads).\nLight: 1 thread, low CPU.\nLower tiers always run light.")
-	opts["show_estimate"] = CheckBox.new()
-	opts.show_estimate.text = "Show bot's win estimate"
-	opts.show_estimate.hint_tooltip = "Shows HustleBot's win chance\n(est. NN%) on the status bar."
-	box.add_child(opts.show_estimate)
 	var rules = Label.new()
-	rules.text = "Ranked rules and clock, sadness on"
+	rules.text = "Ranked rules · 15-min chess clock"
 	rules.hint_tooltip = "Stage 600, ceiling 500, 3,000\nticks, 1.5 meter, sadness on.\n15-min chess clock, 15 s floor."
 	rules.mouse_filter = Control.MOUSE_FILTER_PASS
 	rules.align = Label.ALIGN_CENTER
 	rules.modulate = Color(1, 1, 1, 0.7)
 	box.add_child(rules)
+	box.add_child(HSeparator.new())
+	opts["fighters_1"] = _fighter_row(box, "You", 1, "Your fighter")
+	opts["fighters_2"] = _fighter_row(box, "HustleBot", 2, "HustleBot's fighter")
+	box.add_child(HSeparator.new())
+	opts["difficulty"] = _row(box, "Difficulty:", DIFFICULTY_NAMES,
+		"HustleBot: full strength.\nHard down to Beginner: each\nstep is gentler and faster.")
+	opts.difficulty.connect("item_selected", self, "_on_difficulty_selected")
+	opts["mode"] = _row(box, "Bot mode:", MODE_NAMES,
+		"Full: thinks while you decide\n(up to 4 threads).\nLight: 1 thread, low CPU.\nLower tiers always run light.")
+	opts.mode.connect("item_selected", self, "_on_mode_selected")
+	opts["show_estimate"] = CheckBox.new()
+	opts.show_estimate.text = "Show win estimate"
+	opts.show_estimate.hint_tooltip = "Shows HustleBot's win chance\n(est. NN%) on the status bar."
+	box.add_child(opts.show_estimate)
 	opts["engine"] = Label.new()
 	opts.engine.align = Label.ALIGN_CENTER
 	opts.engine.modulate = Color(1, 1, 1, 0.7)
 	opts.engine.autowrap = true
-	opts.engine.rect_min_size = Vector2(250, 0)
+	opts.engine.rect_min_size = Vector2(CONSOLE_W - 12, 0)
 	box.add_child(opts.engine)
 	var row = HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGN_CENTER
 	row.add_constant_override("separation", 10)
 	box.add_child(row)
-	opts["start"] = Button.new()
-	opts.start.text = "Start"
-	opts.start.rect_min_size = Vector2(76, 0)
-	opts.start.connect("pressed", self, "_on_start_pressed")
-	row.add_child(opts.start)
+	# Named and styled like Character Select's own buttons: "Quit" and the blue "GO" (ChallengeButton).
 	opts["back"] = Button.new()
-	opts.back.text = "Back"
+	opts.back.text = "Quit"
 	opts.back.rect_min_size = Vector2(76, 0)
 	opts.back.connect("pressed", self, "_on_back_pressed")
 	row.add_child(opts.back)
+	opts["start"] = Button.new()
+	opts.start.text = "GO"
+	if "theme_type_variation" in opts.start:
+		opts.start.theme_type_variation = "ChallengeButton"
+	opts.start.rect_min_size = Vector2(76, 0)
+	opts.start.connect("pressed", self, "_on_start_pressed")
+	row.add_child(opts.start)
+	_make_style_menu()
 	panel.hide()
 	# Status bar: the empty top strip above the health bars (640x360 UI), split 24 px either side of the centre and
 	# clear of both fighter names. It stays there whether the game's bottom options bar is open or collapsed.
@@ -644,7 +742,7 @@ func _row(box, text, items, tip):
 	box.add_child(row)
 	var l = Label.new()
 	l.text = text
-	l.rect_min_size = Vector2(96, 0)
+	l.rect_min_size = Vector2(ROW_LABEL_W, 0)
 	row.add_child(l)
 	var o = OptionButton.new()
 	o.hint_tooltip = tip
@@ -655,12 +753,507 @@ func _row(box, text, items, tip):
 	return o
 
 
+# One-click fighter picker: Nin Cow Wiz Rob Mut ? (toggle buttons in a group, so exactly one stays pressed).
+func _fighter_row(box, text, side, tip):
+	var row = HBoxContainer.new()
+	row.add_constant_override("separation", 2)
+	box.add_child(row)
+	var l = Label.new()
+	l.text = text
+	l.rect_min_size = Vector2(ROW_LABEL_W, 0)
+	row.add_child(l)
+	var group = ButtonGroup.new()
+	var btns = {}
+	var acc = P1_ACCENT if side == 1 else P2_ACCENT
+	var on = StyleBoxFlat.new()  # the picked fighter: filled in that side's colour
+	on.bg_color = acc.darkened(0.45)
+	on.border_color = acc
+	on.set_border_width_all(1)
+	for n in CHARS + [RANDOM]:
+		var b = Button.new()
+		b.toggle_mode = true
+		b.add_stylebox_override("pressed", on)
+		b.add_color_override("font_color_pressed", Color(1, 1, 1))
+		b.group = group
+		b.text = "?" if n == RANDOM else n.substr(0, 3)
+		b.hint_tooltip = "%s: %s" % [tip, n]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.rect_min_size = Vector2(FIGHTER_BTN_W, 0)
+		b.connect("pressed", self, "_on_fighter_pressed", [side, n])
+		row.add_child(b)
+		btns[n] = b
+	return btns
+
+
+func _pixel_font(size):
+	var base = load("res://ui/default_font.tres")
+	var f = DynamicFont.new()
+	if base is DynamicFont and base.font_data != null:
+		f.font_data = base.font_data
+	f.size = size
+	f.outline_size = max(1, int(size / 9))
+	f.outline_color = Color(0, 0, 0, 1)
+	return f
+
+
+# A small framed label pinned to one side of the screen (corner pills, y >= 0; bottom nameplates, y < 0). Anchored
+# to its own edge so it re-fits its text on its own and never runs off screen.
+func _pill(parent, text, accent, side, y, dim = false, font = null):
+	var p = PanelContainer.new()
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.035, 0.05, 0.88)
+	sb.border_color = accent.darkened(0.35) if dim else accent
+	sb.set_border_width_all(1)
+	if side == 1:
+		sb.border_width_left = 3
+	else:
+		sb.border_width_right = 3
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 2
+	p.add_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l = Label.new()
+	if font != null:
+		l.add_font_override("font", font)
+	l.add_color_override("font_color", Color(0.8, 0.84, 0.9) if dim else Color(1, 1, 1))
+	p.add_child(l)
+	parent.add_child(p)
+	p.set_meta("label", l)
+	if parent is Container:  # laid out by its row
+		_pill_text(p, text)
+		return p
+	var edge = 0.0 if side == 1 else 1.0
+	p.anchor_left = edge
+	p.anchor_right = edge
+	p.grow_horizontal = Control.GROW_DIRECTION_END if side == 1 else Control.GROW_DIRECTION_BEGIN
+	var x = PILL_MARGIN if side == 1 else -PILL_MARGIN
+	p.margin_left = x
+	p.margin_right = x
+	if y < 0:
+		p.anchor_top = 1.0
+		p.anchor_bottom = 1.0
+		p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		p.margin_top = -PILL_MARGIN
+		p.margin_bottom = -PILL_MARGIN
+	else:
+		p.margin_top = y
+		p.margin_bottom = y
+	p.set_meta("label", l)
+	_pill_text(p, text)
+	return p
+
+
+func _pill_text(p, text):
+	var l = p.get_meta("label")
+	if l.text == text and p.visible == (text != ""):
+		return
+	l.text = text
+	p.visible = text != ""
+	if p.get_parent() is Container:
+		return
+	# Collapse to zero width on the anchored edge; the minimum size grows it back over the new text.
+	if p.grow_horizontal == Control.GROW_DIRECTION_BEGIN:
+		p.margin_left = p.margin_right
+	else:
+		p.margin_right = p.margin_left
+
+
+# --- matchup splash art (the game's own Character Select SelectionArt) ----------------------------------------------
+
+func _ensure_art():
+	if art != null or art_failed:
+		return art != null
+	var ps = load(SELECTION_ART) if ResourceLoader.exists(SELECTION_ART) else null
+	var inst = ps.instance() if ps is PackedScene else null
+	if inst == null or not inst.has_method("set_portrait") or not inst.has_method("apply_style"):
+		if inst != null:
+			inst.free()
+		art_failed = true
+		return false
+	art = inst
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_layer.add_child(art)
+	# HustleBot's side: same load-done flash as the game's, settling on HustleBot's electric blue instead of red.
+	var rp = art.get_node_or_null("%RightLoadingAnimPlayer")
+	if rp != null and rp.has_animation("load_done"):
+		var a = rp.get_animation("load_done").duplicate(true)
+		for i in range(a.get_track_count()):
+			var path = str(a.track_get_path(i))
+			var last = a.track_get_key_count(i) - 1
+			if last < 0:
+				continue
+			if path.ends_with("ColorRectEdge:color"):
+				a.track_set_key_value(i, last, P2_ACCENT)
+			elif path.ends_with("BackgroundRight:modulate"):
+				a.track_set_key_value(i, last, P2_BG_TINT)
+		rp.add_animation(P2_LOAD_DONE, a)
+	return true
+
+
+# Vanilla portrait data for one fighter, read the way Character Select reads it; cached so switching is instant.
+func _portrait_data(cname):
+	if art_cache.has(cname):
+		return art_cache[cname]
+	var d = {"border_portrait": null, "border_background": null, "use_custom_default_extra": false,
+		"custom_default_extra_1": Color.white, "custom_default_extra_2": Color.white,
+		"use_extra_color_1": false, "extra_color_1": Color.magenta,
+		"use_extra_color_2": false, "extra_color_2": Color.magenta}
+	var paths = Global.get("name_paths")
+	var path = str(paths.get(cname, "")) if typeof(paths) == TYPE_DICTIONARY else ""
+	var ps = load(path) if path != "" and ResourceLoader.exists(path) else null
+	var scene = ps.instance() if ps is PackedScene else null
+	if scene != null:
+		if "border_portrait" in scene:
+			d.border_portrait = scene.border_portrait
+			d.border_background = scene.border_background
+			d.use_custom_default_extra = bool(scene.use_custom_unstyled_potrait_colors)
+			d.custom_default_extra_1 = scene.unstyled_portrait_extra_1
+			d.custom_default_extra_2 = scene.unstyled_portrait_extra_2
+		if scene.get("use_extra_color_1"):
+			d.use_extra_color_1 = true
+			d.extra_color_1 = scene.extra_color_1
+		if scene.get("use_extra_color_2"):
+			d.use_extra_color_2 = true
+			d.extra_color_2 = scene.extra_color_2
+		scene.free()
+	art_cache[cname] = d
+	return d
+
+
+# --- Player 1 style ("styles" and the "?" random style list, as on Character Select's P1 display) -------------------
+
+func _custom():
+	var c = get_node_or_null("/root/Custom")
+	return c if c != null and c.has_method("load_all_styles") and c.has_method("can_use_style") else null
+
+
+func _file_manager():
+	var fm = get_node_or_null("/root/FileManager")
+	return fm if fm != null and fm.has_method("load_all_lists") else null
+
+
+# Saved styles player 1 may use, in the game's own order: [{style, path}].
+func _usable_styles():
+	var out = []
+	var c = _custom()
+	var all = c.load_all_styles() if c != null else null
+	if typeof(all) != TYPE_ARRAY or all.size() < 2:
+		return out
+	for i in range(min(all[0].size(), all[1].size())):
+		var st = all[0][i]
+		if st is Dictionary and c.can_use_style(1, st):
+			out.append({"style": st, "path": str(all[1][i])})
+	return out
+
+
+func _style_lists():
+	var out = []
+	var fm = _file_manager()
+	if fm == null:
+		return out
+	for l in fm.load_all_lists(STYLE_LIST_DIR):
+		if l is Dictionary and str(l.get("list_name", "")) != "_current_state":
+			out.append(l)
+	return out
+
+
+func _style_name(st, path = ""):
+	return str(st.get("style_name", path.get_file().get_basename())) if st is Dictionary else ""
+
+
+# SelectionArt.apply_style reads keys with defaults, so drop unset (null) colours.
+func _clean_style(st):
+	if not (st is Dictionary):
+		return null
+	var clean = {}
+	for k in st:
+		if st[k] != null:
+			clean[k] = st[k]
+	return clean
+
+
+# P1's look as Character Select would load it: the equipped style (playerdata last_style), else a random style list
+# picked here with "?". A style equipped later on Character Select wins over our remembered list.
+func _load_p1_style():
+	p1_style_raw = null
+	p1_style_path = ""
+	p1_list = {}
+	var pd = Global.get_player_data() if Global.has_method("get_player_data") else null
+	var want = str(pd.get("last_style", "")) if typeof(pd) == TYPE_DICTIONARY else ""
+	if want != "":
+		for e in _usable_styles():
+			if e.path == want:
+				p1_style_raw = e.style
+				p1_style_path = e.path
+				break
+	if p1_style_raw != null:
+		prefs.p1_style_list = ""
+	elif str(prefs.p1_style_list) != "":
+		for l in _style_lists():
+			if str(l.get("list_name", "")) == str(prefs.p1_style_list):
+				p1_list = l
+				break
+		if p1_list.empty():
+			prefs.p1_style_list = ""
+	p1_style = _clean_style(p1_style_raw)
+
+
+# The style P1 plays the match in (picked fresh from the list on every match and rematch); null keeps the game's.
+func _p1_match_style():
+	if not p1_list.empty():
+		var sl = load(STYLE_LIST_SCRIPT) if ResourceLoader.exists(STYLE_LIST_SCRIPT) else null
+		if sl is Script:
+			for m in sl.get_script_method_list():
+				if m.get("name") == "pick_from_list":
+					return sl.pick_from_list(p1_list, 1, randi())
+		return null
+	return p1_style_raw
+
+
+func _p1_style_text():
+	if p1_style_raw != null:
+		return _style_name(p1_style_raw, p1_style_path)
+	if not p1_list.empty():
+		return "random: " + str(p1_list.get("list_name", "list"))
+	return ""
+
+
+func _make_style_row():
+	var row = HBoxContainer.new()
+	row.rect_position = Vector2(PILL_MARGIN, 24)
+	row.add_constant_override("separation", 1)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(row)
+	opts["style_row"] = row
+	opts["style_btn"] = Button.new()
+	opts.style_btn.text = "styles"
+	opts.style_btn.rect_min_size = Vector2(44, 16)
+	opts.style_btn.hint_tooltip = "Your saved styles."
+	opts.style_btn.connect("pressed", self, "_toggle_menu", ["styles"])
+	row.add_child(opts.style_btn)
+	opts["list_btn"] = Button.new()
+	opts.list_btn.rect_min_size = Vector2(18, 16)
+	opts.list_btn.hint_tooltip = "Random style from a list."
+	var icon = load(HELP_ICON) if ResourceLoader.exists(HELP_ICON) else null
+	if icon is Texture:
+		opts.list_btn.icon = icon
+		opts.list_btn.icon_align = Button.ALIGN_CENTER
+	else:
+		opts.list_btn.text = "?"
+	opts.list_btn.connect("pressed", self, "_toggle_menu", ["lists"])
+	row.add_child(opts.list_btn)
+	var gap = Control.new()
+	gap.rect_min_size = Vector2(3, 0)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(gap)
+	opts["sub_1"] = _pill(row, "", P1_ACCENT, 1, 0, true)
+
+
+func _make_style_menu():
+	menu_catcher = Control.new()  # clicking anywhere outside the open list closes it
+	menu_catcher.rect_size = Vector2(640, 360)
+	menu_catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	menu_catcher.connect("gui_input", self, "_on_catcher_input")
+	menu_catcher.hide()
+	panel.add_child(menu_catcher)
+	style_menu = PanelContainer.new()
+	style_menu.hide()
+	panel.add_child(style_menu)
+	menu_scroll = ScrollContainer.new()
+	menu_scroll.scroll_horizontal_enabled = false
+	style_menu.add_child(menu_scroll)
+	menu_box = VBoxContainer.new()
+	menu_box.add_constant_override("separation", 2)
+	menu_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_scroll.add_child(menu_box)
+
+
+func _on_catcher_input(event):
+	if event is InputEventMouseButton and event.pressed:
+		_close_menus()
+		menu_catcher.accept_event()
+
+
+func _close_menus():
+	if style_menu != null:
+		style_menu.hide()
+		menu_catcher.hide()
+	menu_kind = ""
+
+
+func _toggle_menu(kind):
+	var was = menu_kind
+	_close_menus()
+	if was == kind:
+		return
+	_load_p1_style()
+	menu_kind = kind
+	menu_entries = []
+	for c in menu_box.get_children():
+		c.free()
+	if kind == "styles":
+		_menu_add("style: off", {"style": null, "path": ""}, p1_style_raw == null and p1_list.empty())
+		for e in _usable_styles():
+			_menu_add(_style_name(e.style, e.path), e, e.path == p1_style_path)
+	else:
+		_menu_add("random style: off", {}, p1_list.empty())
+		for l in _style_lists():
+			_menu_add(str(l.get("list_name", "default")), l, str(l.get("list_name", "")) == str(prefs.p1_style_list))
+	# Same placement rules as Character Select's style menus: under the button, on screen, scrolling if long.
+	var btn = opts.style_btn if kind == "styles" else opts.list_btn
+	var font = btn.get_font("font")
+	var w = 0.0
+	for c in menu_box.get_children():
+		w = max(w, font.get_string_size(c.text).x)
+	w = clamp(w + 28.0, 160.0, 624.0)
+	var top = btn.rect_global_position.y + btn.rect_size.y + 2
+	var h = menu_entries.size() * (MENU_ITEM_H + 2) - 2
+	menu_scroll.rect_min_size = Vector2(w, min(h, 360 - top - 10))
+	style_menu.rect_size = Vector2.ZERO
+	style_menu.rect_position = Vector2(clamp(btn.rect_global_position.x, 8.0, 632.0 - w), top)
+	menu_catcher.show()
+	style_menu.show()
+
+
+func _menu_add(text, entry, current):
+	var b = Button.new()
+	b.text = text
+	b.clip_text = true
+	b.align = Button.ALIGN_LEFT
+	b.toggle_mode = true
+	b.pressed = current
+	var on = StyleBoxFlat.new()
+	on.bg_color = P1_ACCENT.darkened(0.45)
+	on.border_color = P1_ACCENT
+	on.set_border_width_all(1)
+	b.add_stylebox_override("pressed", on)
+	b.rect_min_size = Vector2(0, MENU_ITEM_H)
+	b.connect("pressed", self, "_on_menu_item", [menu_entries.size()])
+	menu_box.add_child(b)
+	menu_entries.append(entry)
+
+
+func _on_menu_item(idx):
+	var kind = menu_kind
+	_close_menus()
+	if idx < 0 or idx >= menu_entries.size():
+		return
+	var e = menu_entries[idx]
+	if kind == "styles":
+		_set_p1_style(e.style, e.path)
+	elif kind == "lists":
+		_set_p1_list(e)
+
+
+# Like Character Select: picking a style equips it (playerdata last_style) and clears any random list.
+func _set_p1_style(st, path):
+	p1_style_raw = st
+	p1_style_path = path if st != null else ""
+	p1_style = _clean_style(st)
+	p1_list = {}
+	prefs.p1_style_list = ""
+	_save_p1_choice(p1_style_path)
+
+
+# Like Character Select: a random list (or "random style: off") unequips the style; one is drawn at match start.
+func _set_p1_list(l):
+	p1_list = l
+	prefs.p1_style_list = str(l.get("list_name", "")) if not l.empty() else ""
+	p1_style_raw = null
+	p1_style_path = ""
+	p1_style = null
+	_save_p1_choice("")
+
+
+func _save_p1_choice(last_style):
+	if Global.has_method("save_player_data"):
+		Global.save_player_data({"last_style": last_style})
+	var c = ConfigFile.new()
+	c.load(CFG)
+	c.set_value("menu", "p1_style_list", prefs.p1_style_list)
+	c.save(CFG)
+	_pill_text(opts.sub_1, _p1_style_text())
+	if art != null:
+		art.apply_style(1, p1_style)
+
+
+func _art_open():
+	_load_p1_style()
+	opts.style_row.visible = _custom() != null
+	opts.list_btn.visible = _file_manager() != null
+	var has_art = _ensure_art()
+	if has_art:
+		art.reset()
+		art.apply_visibility_setting()  # honours the game's "Show selection art" option, like Character Select
+		art.animate_reveal(1)
+		art.animate_reveal(2)
+		art_on = true
+	for side in [1, 2]:
+		_art_side(side)
+
+
+func _art_close():
+	art_on = false
+	if art != null:
+		art.animate_unreveal(1)
+		art.animate_unreveal(2)
+
+
+func _art_side(side):
+	var cname = str(panel_pick[side])
+	var rnd = cname == RANDOM or not cname in CHARS
+	opts["random_%d" % side].visible = rnd and (art == null or art.visible)
+	_pill_text(opts["plate_%d" % side], "RANDOM" if rnd else cname.to_upper())
+	if side == 1:
+		_pill_text(opts.sub_1, _p1_style_text())
+	if art == null:
+		return
+	var data = {} if rnd else _portrait_data(cname)
+	art.set_portrait(side, data.get("border_portrait"))
+	art.set_background(side, data.get("border_background"))
+	art.set_style_params(side, data if not rnd else null)
+	art.apply_style(side, p1_style if side == 1 else BOT_STYLE.build())
+	if side == 1:
+		art.animate_load_done(1)
+	elif Global.show_selection_art:
+		var rp = art.get_node_or_null("%RightLoadingAnimPlayer")
+		if rp != null and rp.has_animation(P2_LOAD_DONE):
+			rp.play(P2_LOAD_DONE)
+
+
+func _on_fighter_pressed(side, cname):
+	if str(panel_pick[side]) == cname:
+		return
+	panel_pick[side] = cname
+	_art_side(side)
+
+
+# Corner badge under HustleBot's pill: the tier (and Full/Light at the top tier) that Start will play.
+func _refresh_badges():
+	if not opts.has("difficulty"):
+		return
+	var i = max(0, opts.difficulty.selected)
+	var t = DIFFICULTY_NAMES[i].to_upper()
+	if DIFFICULTY_KEYS[i] == "hustlebot":
+		t += " · " + MODE_NAMES[max(0, opts.mode.selected)].to_upper()
+	if _fb_ui_active:
+		t = "BUILT-IN · " + t
+	_pill_text(opts.sub_2, t)
+
+
+func _on_mode_selected(_idx):
+	_refresh_badges()
+
+
 # Bot mode only changes the HustleBot tier, so grey it out (choice kept) for the lower tiers.
 func _on_difficulty_selected(idx):
 	_forced_fb_diff = false
 	var top = DIFFICULTY_KEYS[max(0, idx)] == "hustlebot"
 	opts.mode.disabled = not top
 	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
+	_refresh_badges()
 
 
 func _sync_difficulty_items(use_fb):
@@ -687,12 +1280,15 @@ func _sync_difficulty_items(use_fb):
 		var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
 		opts.mode.disabled = not top
 		opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
+	_refresh_badges()
 
 
 func _fill_panel():
 	_forced_fb_diff = false
-	opts.p1.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p1))))
-	opts.p2.select(max(0, (CHARS + [RANDOM]).find(str(prefs.p2))))
+	for side in [1, 2]:
+		var n = str(prefs["p%d" % side])
+		panel_pick[side] = n if n in CHARS or n == RANDOM else CHARS[0]
+		opts["fighters_%d" % side][panel_pick[side]].pressed = true
 	opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
 	opts.mode.select(max(0, MODE_KEYS.find(str(prefs.mode))))
 	_sync_difficulty_items(_using_fallback())
@@ -700,12 +1296,12 @@ func _fill_panel():
 	opts.mode.disabled = not top
 	opts.mode.get_parent().get_child(0).modulate = Color(1, 1, 1, 1.0 if top else 0.5)
 	opts.show_estimate.pressed = bool(prefs.show_estimate)
+	_refresh_badges()
 
 
 func _on_start_pressed():
-	var names = CHARS + [RANDOM]
-	prefs.p1 = names[max(0, opts.p1.selected)]
-	prefs.p2 = names[max(0, opts.p2.selected)]
+	prefs.p1 = str(panel_pick[1])
+	prefs.p2 = str(panel_pick[2])
 	if not _forced_fb_diff:
 		prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
 	prefs.mode = MODE_KEYS[max(0, opts.mode.selected)]
@@ -726,6 +1322,7 @@ func _on_start_pressed():
 		if why != "" and is_instance_valid(main) and main.has_method("_on_match_ready"):
 			_notice(main, "HustleBot is off: " + why)
 		return
+	_close_menus()
 	panel.hide()
 	menu_hidden_by_panel = false
 	_start(main)
@@ -751,6 +1348,7 @@ func _start(main):
 	for k in ["p1", "p2"]:
 		var n = str(prefs[k])
 		pick.append(CHARS[rng.randi() % CHARS.size()] if n == RANDOM or not n in CHARS else n)
+	_load_p1_style()
 	session = {
 		"p1": pick[0],
 		"p2": pick[1],
@@ -828,12 +1426,13 @@ func _start_co(main):
 		data[k] = v
 	data["singleplayer"] = true
 	var styles = data.get("selected_styles")
-	if typeof(styles) != TYPE_DICTIONARY:
-		styles = {1: null}
-	else:
-		styles = styles.duplicate()
-		if not styles.has(1):
-			styles[1] = null
+	styles = styles.duplicate() if typeof(styles) == TYPE_DICTIONARY else {}
+	if not styles.has(1):
+		styles[1] = null
+	# P1: the style picked on our panel (or a fresh draw from the random list); HustleBot: its signature style.
+	var p1 = _p1_match_style()
+	if p1 != null:
+		styles[1] = p1
 	styles[2] = BOT_STYLE.build()
 	data["selected_styles"] = styles
 	if online_reason(null, false) != "" or get_tree().current_scene != main or not is_instance_valid(css) or not css.is_visible_in_tree():

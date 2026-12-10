@@ -1,11 +1,13 @@
 HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.0).
 
-How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> Start.
+How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> GO.
 - Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
   ranked clock: each side has a 15-minute chess clock that runs only while that side is choosing, and at least 15 s
   every turn. HustleBot manages its ranked clock automatically and answers promptly once you lock in.
 - HustleBot enters every match in its signature look (crisp white with a deep navy outline, electric-blue accents,
   aura, and electric hitsparks; no DLC required). Your fighter's look is not changed.
+- Your style: the "styles" and "?" buttons under "P1 · YOU" work like Character Select's: pick one of your saved
+  styles (it becomes your equipped style) or a random style list (a style is drawn from it every match and rematch).
 - Panel options (saved in user://hustlebot.cfg):
   - Difficulty: HustleBot (default; full strength, mixing its moves so it can't be read), then Hard, Intermediate,
     Casual and Beginner, each a step gentler. The lower tiers answer quickly on 1 low-priority thread. The status bar
@@ -15,7 +17,7 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
     threads at low priority and cores reserved for the game) or Light (stops right after its ~0.4 s base search and
     idles at ~0% CPU on 1 low-priority thread — much lower CPU/battery use). Greyed out for the lower tiers, which
     always run light.
-  - Show bot's win estimate (off by default): shows HustleBot's estimated win chance from the previous turn (est. NN%)
+  - Show win estimate (off by default): shows HustleBot's estimated win chance from the previous turn (est. NN%)
     on the status bar.
 - It plays like an online match: you both lock in at the same time, and HustleBot's move stays hidden until you have
   locked in yours (its panel shows nothing before that). You can click moves on its greyed panel to preview them;
