@@ -25,9 +25,12 @@ Android/mobile as well as desktop).
      threads — extra thinking threads run at low priority and cores are reserved for the game — and answers nearly
      immediately when you lock in) or *Light* (stops after its quick base search on 1 low-priority thread and idles near
      0% CPU while you choose). It is greyed out for the lower tiers, which always run light.
-   - **Show bot's win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the status
+   - **Show win estimate** (optional): shows HustleBot's estimated win chance from the previous turn on the status
      bar.
-4. **Click Start.** Matches use the ranked rules (stage width 600, ceiling 500, 3,000 ticks, 1.5 starting meter, sadness
+   - **Your style** (optional): the **styles** and **?** buttons under *P1 · YOU* work like Character Select's — pick
+     one of your saved styles (it becomes your equipped style) or a random style list (a style is drawn from it every
+     match and rematch). HustleBot always plays in its signature style.
+4. **Click GO.** Matches use the ranked rules (stage width 600, ceiling 500, 3,000 ticks, 1.5 starting meter, sadness
    on) and the ranked chess clock (15-minute bank, 15 s minimum per turn).
 
 ## How it works
