@@ -1269,13 +1269,31 @@ func _save_disabled(ids):
 	if not dir.dir_exists("user://hustlebot"):
 		if dir.make_dir_recursive("user://hustlebot") != OK:
 			return false
+	var tmp = DISABLED_MODS_PATH + ".tmp"
 	var f = File.new()
-	if f.open(DISABLED_MODS_PATH, File.WRITE) != OK:
+	if f.open(tmp, File.WRITE) != OK:
 		return false
 	f.store_string(JSON.print({"mods": ids}))
 	var ok = f.get_error() == OK
 	f.close()
-	return ok and File.new().file_exists(DISABLED_MODS_PATH)
+	if not ok:
+		dir.remove(tmp)
+		return false
+	# Replace via temp + backup so a write or rename error never truncates existing undo entries on Windows/POSIX.
+	if dir.rename(tmp, DISABLED_MODS_PATH) == OK:
+		return true
+	var bak = DISABLED_MODS_PATH + ".bak"
+	if dir.file_exists(bak):
+		dir.remove(bak)
+	var backed = dir.file_exists(DISABLED_MODS_PATH) and dir.rename(DISABLED_MODS_PATH, bak) == OK
+	if dir.rename(tmp, DISABLED_MODS_PATH) == OK:
+		if backed:
+			dir.remove(bak)
+		return true
+	if backed:
+		dir.rename(bak, DISABLED_MODS_PATH)
+	dir.remove(tmp)
+	return false
 
 
 func _clear_saved_disabled():
@@ -1329,12 +1347,15 @@ func _refresh_mod_menu_state():
 			else:
 				mods_pending.append(str(id))
 	var saved = _load_saved_disabled()
+	var has_unresolved_saved = false
 	for id in saved:
 		var entry = _menu_entry(menu, id)
-		if entry != null and not bool(entry.get("active", false)):
+		if entry == null:
+			has_unresolved_saved = true
+		elif not bool(entry.get("active", false)):
 			mods_restorable.append(id)
-	# Re-enabled by hand in Mods (or uninstalled): forget them so Restore never lingers.
-	if not saved.empty() and mods_restorable.empty():
+	# Forget saved undo entries only once every saved entry is present in Mods and already re-enabled.
+	if not saved.empty() and mods_restorable.empty() and not has_unresolved_saved:
 		_clear_saved_disabled()
 
 
@@ -1401,6 +1422,14 @@ func _restore_disabled_mods():
 			_clear_saved_disabled()
 		else:
 			_save_disabled(unresolved)
+	else:
+		# Persistence did not verify on disk: roll back in-memory toggles so UI and undo stay consistent with disk.
+		for mod_name in restored:
+			var entry = _menu_entry(menu, mod_name)
+			if entry != null:
+				menu._set_toggle_state(false, entry.mod, entry.toggle, entry.button)
+		if menu.has_method("_sort_mod_buttons"):
+			menu._sort_mod_buttons()
 	mods_note = ""
 	_refresh_env_issues()
 	if not save_ok:

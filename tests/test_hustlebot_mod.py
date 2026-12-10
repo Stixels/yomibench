@@ -525,10 +525,11 @@ def test_panel_one_click_disable_and_restore_mods():
     assert 'main.get_node_or_null("UILayer")' in find
     assert ('c.has_method("_set_toggle_state") and typeof(c.get("mods")) == TYPE_DICTIONARY and c.get("file_manager") != null'
             ' and c.file_manager.has_method("persist_selected_list")') in find
-    # Saved list lives only under user://hustlebot/ as {"mods": [...]}.
+    # Saved list lives only under user://hustlebot/ as {"mods": [...]}, replaced via temp + backup.
     save = _gd_func_body(botplay, "func _save_disabled(ids):")
     assert 'dir.make_dir_recursive("user://hustlebot")' in save and 'JSON.print({"mods": ids})' in save
-    assert "f.open(DISABLED_MODS_PATH, File.WRITE)" in save
+    assert 'var tmp = DISABLED_MODS_PATH + ".tmp"' in save and "f.open(tmp, File.WRITE)" in save
+    assert "dir.rename(tmp, DISABLED_MODS_PATH)" in save
     assert "dir.remove(DISABLED_MODS_PATH)" in _gd_func_body(botplay, "func _clear_saved_disabled():")
     assert 'typeof(d.get("mods")) == TYPE_ARRAY' in _gd_func_body(botplay, "func _load_saved_disabled():")
     # Toggles go through the game's own Mods menu and its list persistence (what the switches themselves do).
@@ -547,12 +548,15 @@ def test_panel_one_click_disable_and_restore_mods():
     assert "_set_mods_active(menu, to_restore, true)" in res
     assert "_persisted_mod_state_matches(restored, true)" in res
     assert "_clear_saved_disabled()" in res and "_save_disabled(unresolved)" in res
+    assert "menu._set_toggle_state(false, entry.mod, entry.toggle, entry.button)" in res
     assert '"Restored %s. Restart YOMI Hustle to re-enable them."' in res
     # Gate Disable / Restore on ModLoaderMenu finishing _prebuild_list(), refreshing once ready.
     ready = _gd_func_body(botplay, "func _mod_menu_ready(menu):")
     assert 'menu.get("_prebuilding") != true and menu.get("_prebuilt") != false' in ready
     state = _gd_func_body(botplay, "func _refresh_mod_menu_state():")
     assert "if not _mod_menu_ready(menu):" in state and "mods_menu_waiting = true" in state
+    assert "has_unresolved_saved = true" in state
+    assert "not has_unresolved_saved:" in state
     assert 'not bool(entry.get("active", false))' in state
     assert "_clear_saved_disabled()" in state
     assert "_refresh_mod_menu_state()" in _gd_func_body(botplay, "func _refresh_env_issues():")
