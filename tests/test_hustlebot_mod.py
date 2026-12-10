@@ -378,3 +378,12 @@ def test_builtin_fallback_host_and_wiring():
     # CoGen must check _alive() after every yield.
     cogen = (MOD / "fallback" / "CoGen.gd").read_text(encoding="utf-8")
     assert cogen.count('yield(p, "completed")') == cogen.count("if not _alive(g, host, ctx):")
+
+
+def test_completed_matches_autosave_replay_once():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "func _autosave_replay(main, g):" in botplay
+    assert "_autosave_replay(main, g)" in botplay
+    assert 'if not main.get("singleplayer") or online_reason(main, true) != "":' in botplay
+    assert 'rm.get("playback") or rm.get("replaying_ingame") or g.get("is_in_replay")' in botplay
+    assert 'rm.save_replay_mp(md, "You", p2_tag)' in botplay
