@@ -24,8 +24,9 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
   chosen and waits for you, its clock is stopped. The bottom bar hides automatically when Pause or the bottom-center
   "^" options bar is open.
-- After the match: Rematch (the same choices again), Change settings (returns directly to HustleBot's panel), Main menu,
-  or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
+- After the match: completed matches autosave to YOMI Hustle's Replays -> Autosave list (just like online matches).
+  The post-match card offers Rematch (the same choices again), Change settings (returns directly to HustleBot's panel),
+  Main menu, or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
 - Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
 
 Singleplayer only. It refuses to run in online matches, lobbies, direct connect, spectating and replays, and it

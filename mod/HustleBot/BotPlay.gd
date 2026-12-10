@@ -893,6 +893,7 @@ func _end_frame(main, g):
 		return
 	if not match_over_seen:
 		match_over_seen = true
+		_autosave_replay(main, g)
 		card_at = OS.get_ticks_msec() + 1500
 	if card_at > 0 and OS.get_ticks_msec() >= card_at:
 		card_at = 0
@@ -900,6 +901,24 @@ func _end_frame(main, g):
 			opts.card_title.text = _bot_label() + " vs you"
 			card.show()
 			opts.rematch.grab_focus()
+
+
+# Vanilla Singleplayer skips replay autosave (game.gd only autosaves multiplayer/spectated matches).
+# Save each completed HustleBot match once into user://replay/autosave/ just like online matches.
+func _autosave_replay(main, g):
+	if not main.get("singleplayer") or online_reason(main, true) != "":
+		return
+	var rm = get_node_or_null("/root/ReplayManager")
+	if rm == null or not rm.has_method("save_replay_mp"):
+		return
+	if rm.get("playback") or rm.get("replaying_ingame") or g.get("is_in_replay"):
+		return
+	var md = main.get("match_data")
+	if typeof(md) != TYPE_DICTIONARY or not md.has("selected_characters"):
+		return
+	var i = DIFFICULTY_KEYS.find(_difficulty())
+	var p2_tag = "HustleBot" if i <= 0 else "HustleBot-" + DIFFICULTY_NAMES[i]
+	rm.save_replay_mp(md, "You", p2_tag)
 
 
 func _difficulty():
