@@ -414,3 +414,72 @@ def test_fallback_status_and_dropdown_reason_copy():
     assert 'return " (blocked)"' in botplay
     assert "opts.difficulty.set_item_text(i, want_text)" in botplay
 
+
+
+def _gd_func_body(text: str, header: str) -> str:
+    start = text.index(header)
+    m = re.search(r"\n(?:static )?func |\n# ---", text[start + len(header):])
+    return text[start: start + len(header) + (m.start() if m else len(text))]
+
+
+def test_env_issues_collects_every_incompatible_mod():
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    body = _gd_func_body(wsbot, "static func env_unsupported_issues():")
+    assert '{"version": "", "gameplay": [], "overwrite": [], "gameplay_unknown": false}' in body
+    # Only the version refusal and the final return: every mod loop runs to completion.
+    assert [ln.strip() for ln in body.splitlines() if ln.strip().startswith("return")] == ["return out", "return out"]
+    assert body.index("out.version =") < body.index("return out")
+    for loop in ("for m in ml.inactive_mods:", "for zp in ml._modZipFiles:", "for m in ml.active_mods:",
+                 "for nf in net.normal_folders:"):
+        assert loop in body
+    assert "_append_unique(out.overwrite, _mod_display_name(meta))" in body
+    assert "_append_unique(out.overwrite, str(zip_names.get(s, s.get_file())))" in body
+    assert "_append_unique(out.gameplay, n)" in body
+    assert "gameplay_folders[f] = true" in body
+    assert "inactive_folders.has(f) or gameplay_folders.has(f)" in body
+    assert 'ml._readMetadata(f + "/_metadata")' in body
+    assert "out.gameplay_unknown = true" in body
+    assert 'not bool(meta.get("client_side", false)) and not is_character_mod(m)' in body
+    # The one-line reason is a summary of the issues, so existing callers keep working.
+    reason = _gd_func_body(wsbot, "static func env_unsupported_reason():")
+    assert "return env_issues_summary(env_unsupported_issues())" in reason
+    summary = _gd_func_body(wsbot, "static func env_issues_summary(issues):")
+    assert '"a mod overwrites game files even when disabled (%s)"' in summary
+    assert '"another gameplay mod is on (%s)"' in summary
+    assert '"%d incompatible mods: %s"' in summary
+    assert '"disable " + PoolStringArray(gp).join(", ")' in summary
+    assert '"unsubscribe/remove " + PoolStringArray(ow).join(", ")' in summary
+
+
+def test_panel_lists_incompatible_mods_inline_or_in_modal():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "const INLINE_MODS_MAX = 3" in botplay
+    assert "const MODS_MODAL_SIZE = Vector2(460, 260)" in botplay
+    menu = _gd_func_body(botplay, "func _menu_frame(main):")
+    assert "var issues = WSBOT_SCRIPT.env_unsupported_issues()" in menu
+    assert "var env_why = WSBOT_SCRIPT.env_issues_summary(issues)" in menu
+    assert "var can_play = env_why == \"\" and host.can_start()" in menu
+    assert 'opts.view_mods.text = "View all %d mods..." % n_mods' in menu
+    assert "opts.view_mods.visible = n_mods > INLINE_MODS_MAX" in menu
+    status = _gd_func_body(botplay, "func _mods_status_text(issues, n_mods):")
+    assert '"Disable in Mods: "' in status
+    assert '"Unsubscribe/remove (overwrites game files even when disabled): "' in status
+    assert '"HustleBot is off: %d incompatible mods (%d to disable, %d to remove)."' in status
+    assert '"HustleBot is off: %d gameplay mods must be disabled."' in status
+    # "View all" sits between the status line and the Quit/GO row.
+    ui = _gd_func_body(botplay, "func _make_ui():")
+    assert ui.index("box.add_child(opts.engine)") < ui.index("box.add_child(opts.view_mods)") < ui.index("row.add_child(opts.back)")
+    assert '"_open_mods_modal"' in ui and "_make_mods_modal()" in ui
+    modal = _gd_func_body(botplay, "func _make_mods_modal():")
+    assert "ScrollContainer.new()" in modal and "scroll.scroll_horizontal_enabled = false" in modal
+    assert 'opts.mods_copy.text = "Copy list"' in modal and 'opts.mods_close.text = "Close"' in modal
+    assert 'const GAMEPLAY_HEADER = "Disable in Mods (gameplay mods):"' in botplay
+    assert 'const OVERWRITE_HEADER = "Unsubscribe / remove (overwrite game files even when disabled):"' in botplay
+    copy = _gd_func_body(botplay, "func _on_copy_mods_pressed():")
+    assert "OS.set_clipboard(_mods_checklist_text(issues))" in copy
+    assert 'opts.mods_copy.text = "Copied!"' in copy
+    # Escape closes the modal first; closing menus / the panel hides it.
+    inp = _gd_func_body(botplay, "func _input(event):")
+    assert inp.index("_close_mods_modal()") < inp.index("_close_menus()")
+    assert "_close_mods_modal()" in _gd_func_body(botplay, "func _close_menus():")
+    assert "_close_menus()" in _gd_func_body(botplay, "func _close_panel(main = null):")

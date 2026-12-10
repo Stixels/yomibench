@@ -404,15 +404,39 @@ static func is_character_mod(m):
 	return false
 
 
-static func env_unsupported_reason():
+static func _mod_display_name(meta):
+	return str(meta.get("friendly_name", meta.get("name", "?")))
+
+
+static func _append_unique(arr, v):
+	if not (v in arr):
+		arr.append(v)
+
+
+# Every reason HustleBot is off, collected in full (no early return) so players fix them all in one restart:
+#   version          non-empty when the game version is unsupported (nothing else is checked then)
+#   gameplay         active gameplay mods to disable in the game's Mods menu
+#   overwrite        mods (disabled or active) / mounted archives that overwrite game files; must be unsubscribed/removed
+#   gameplay_unknown an active server-side mod folder reported by Network that could not be named
+static func env_unsupported_issues():
+	var out = {"version": "", "gameplay": [], "overwrite": [], "gameplay_unknown": false}
 	if not version_supported(Global.VERSION):
-		return "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
+		out.version = "made for game version %s (this is %s)" % [GAME_VERSION, str(Global.VERSION)]
+		return out
 	var root = Engine.get_main_loop().root
 	var net = root.get_node_or_null("Network")
 	var ml = root.get_node_or_null("ModLoader")
 	# Every mounted ZIP (active, disabled, or duplicate-skipped) is loaded with replace_files=true in 1.11.
 	var checked_zips = {}
 	var inactive_folders = {}
+	var gameplay_folders = {}
+	var zip_names = {}  # active mods' zip_path -> display name, so an overwriting active mod is named, not its file
+	var has_active = ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY
+	if has_active:
+		for m in ml.active_mods:
+			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
+			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("zip_path", "")) != "":
+				zip_names[str(meta.zip_path)] = _mod_display_name(meta)
 	if ml != null and typeof(ml.get("inactive_mods")) == TYPE_ARRAY:
 		for m in ml.inactive_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
@@ -421,7 +445,7 @@ static func env_unsupported_reason():
 				if zp != "":
 					checked_zips[zp] = true
 				if _zip_replaces_vanilla(ml, meta):
-					return "a disabled mod overwrites game files (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
+					_append_unique(out.overwrite, _mod_display_name(meta))
 				for f in _mod_folders(ml, m):
 					inactive_folders[f] = true
 	if ml != null and typeof(ml.get("_modZipFiles")) == TYPE_ARRAY:
@@ -431,20 +455,62 @@ static func env_unsupported_reason():
 				continue
 			checked_zips[s] = true
 			if _zip_path_replaces_vanilla(ml, s):
-				return "a mounted mod archive overwrites game files (%s)" % s.get_file()
-	if ml != null and typeof(ml.get("active_mods")) == TYPE_ARRAY:
+				_append_unique(out.overwrite, str(zip_names.get(s, s.get_file())))
+	if has_active:
 		for m in ml.active_mods:
 			var meta = m[m.size() - 1] if typeof(m) == TYPE_ARRAY and m.size() > 0 else null
 			if typeof(meta) == TYPE_DICTIONARY and str(meta.get("name", "")) != "HustleBot" and not bool(meta.get("client_side", false)) and not is_character_mod(m):
-				return "another gameplay mod is on (%s)" % str(meta.get("friendly_name", meta.get("name", "?")))
-	# Check per-folder server mods reported by CharacterSelect, ignoring non-overwriting disabled siblings in a shared ZIP.
+				for f in _mod_folders(ml, m):
+					gameplay_folders[f] = true
+				var n = _mod_display_name(meta)
+				# An active mod that also overwrites game files is listed once, under unsubscribe/remove.
+				if not (n in out.overwrite):
+					_append_unique(out.gameplay, n)
+	# Per-folder server mods reported by CharacterSelect, ignoring non-overwriting disabled siblings in a shared ZIP
+	# and folders already named above.
 	if net != null and typeof(net.get("normal_folders")) == TYPE_ARRAY:
 		for nf in net.normal_folders:
-			if not inactive_folders.has(str(nf)):
-				return "another gameplay mod is on"
-	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty():
-		return "another gameplay mod is on"
-	return ""
+			var f = str(nf)
+			if inactive_folders.has(f) or gameplay_folders.has(f):
+				continue
+			var md = ml._readMetadata(f + "/_metadata") if ml != null and ml.has_method("_readMetadata") else null
+			if typeof(md) == TYPE_DICTIONARY and str(md.get("name", "")) != "":
+				var n = _mod_display_name(md)
+				if not (n in out.gameplay) and not (n in out.overwrite):
+					out.gameplay.append(n)
+			elif out.gameplay.empty():
+				out.gameplay_unknown = true
+	elif net != null and typeof(net.get("normal_mods")) == TYPE_ARRAY and not net.normal_mods.empty() and out.gameplay.empty():
+		out.gameplay_unknown = true
+	return out
+
+
+# Short one-line summary of env_unsupported_issues() for logs, notices and refusals ("" = HustleBot can play).
+static func env_unsupported_reason():
+	return env_issues_summary(env_unsupported_issues())
+
+
+static func env_issues_summary(issues):
+	if str(issues.version) != "":
+		return str(issues.version)
+	var gp = issues.gameplay
+	var ow = issues.overwrite
+	var total = gp.size() + ow.size()
+	if total == 0:
+		return "another gameplay mod is on" if issues.gameplay_unknown else ""
+	if total == 1 and not issues.gameplay_unknown:
+		if ow.size() == 1:
+			return "a mod overwrites game files even when disabled (%s)" % ow[0]
+		return "another gameplay mod is on (%s)" % gp[0]
+	var parts = []
+	if not gp.empty():
+		parts.append("disable " + PoolStringArray(gp).join(", "))
+	if not ow.empty():
+		parts.append("unsubscribe/remove " + PoolStringArray(ow).join(", "))
+	var s = "%d incompatible mods: %s" % [total, PoolStringArray(parts).join("; ")]
+	if issues.gameplay_unknown:
+		s += " (and another gameplay mod)"
+	return s
 
 
 static func unsupported_reason(md):

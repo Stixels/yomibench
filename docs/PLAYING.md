@@ -51,7 +51,8 @@ Android/mobile as well as desktop).
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
 - **Characters & other mods:** Plays the five base characters on game version 1.11.0. Client-side mods (menus,
   stages, Character Codex Library) and custom character mods can stay installed; HustleBot turns itself off while
-  another gameplay mod is active (or a disabled mod overwrites game files). Avoid keeping both a local
+  another gameplay mod is active (or a disabled mod overwrites game files), and its panel lists every incompatible mod
+  at once (**View all N mods...** with **Copy list** when there are more than three). Avoid keeping both a local
   `mods/HustleBot.zip` and the Steam Workshop copy installed at the same time.
 - **Open front-end:** The mod's GDScript front-end lives in [mod/HustleBot/](../mod/HustleBot/) under the MIT license.
   The compiled engine binary is distributed inside the Workshop package under [mod/HustleBot/NOTICE-engine.txt](../mod/HustleBot/NOTICE-engine.txt)
