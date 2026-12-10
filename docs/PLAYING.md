@@ -1,20 +1,17 @@
 # Play against HustleBot
 
 Play an offline singleplayer match against **HustleBot** inside your own copy of *Your Only Move Is HUSTLE*
-(version 1.11.0) — on **Windows** and **Linux / Steam Deck** with the bundled offline compiled engine (all 5 tiers),
-or in built-in pure-GDScript mode (up to *Intermediate*, zero external binaries, intended for mod.io, macOS, and
-Android/mobile as well as desktop).
+(version 1.11.x).
 
-> **Coming to Steam Workshop and mod.io.** The MIT-licensed GDScript front-end lives in
-> [mod/HustleBot/](../mod/HustleBot/). The Steam Workshop package will bundle the offline compiled engine (all 5 tiers)
-> plus automatic built-in fallback; the planned mod.io package will ship the lightweight built-in mode (`~1.6 MB`,
-> zero native binaries) for cross-platform and mobile installs.
+- **[Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=WORKSHOP_ID)** (Windows, Linux / Steam Deck): all 5 tiers, with a bundled offline engine and an automatic
+  built-in fallback.
+- **[mod.io](https://mod.io/g/youronlymoveishustle/m/hustlebot-ai)** (made for Android, works on PC): the built-in mode, *Beginner* to *Intermediate*, with no external
+  programs.
 
 ## How to play
 
-1. **Install the HustleBot mod** once published on Steam Workshop (recommended on Windows / Linux / Steam Deck for full
-   strength) or mod.io (built-in mode), or place a packaged `HustleBot.zip` in the game's `mods/` folder with mods
-   enabled.
+1. **Install the HustleBot mod** from Steam Workshop or mod.io (or place a packaged `HustleBot.zip` in the game's
+   `mods/` folder with mods enabled).
 2. **Start the game** and click **Singleplayer (HustleBot)** in the main menu (right under Singleplayer).
 3. **Pick the fighters and options:**
    - **Your fighter** and **HustleBot's fighter** (any of the five base characters: Ninja, Cowboy, Wizard, Mutant, or Robot).
@@ -42,14 +39,14 @@ Android/mobile as well as desktop).
   engine that starts in under a second, runs outside the game loop (reserving cores for the game, with extra thinking
   threads at low priority in Full mode and the whole engine at low priority on 1 thread in Light mode) so the game stays
   at full frame rate, sleeps automatically about a minute after your last HustleBot match, and exits when the game
-  closes. If the compiled engine is unavailable or blocked (for example on macOS, Android, or restricted PCs), HustleBot
+  closes. If the compiled engine is unavailable or blocked (for example on Android or restricted PCs), HustleBot
   automatically switches to its built-in GDScript mode (up to **Intermediate**, plus **Casual** and **Beginner**) with
   zero external binaries.
 - **Strictly singleplayer & local-only:** HustleBot refuses to run in online matches, Steam lobbies, crossplay/LAN
   rooms, direct connect, spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are
   never touched.
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
-- **Characters & other mods:** Plays the five base characters on game version 1.11.0. Client-side mods (menus,
+- **Characters & other mods:** Plays the five base characters on game version 1.11.x. Client-side mods (menus,
   stages, Character Codex Library) and custom character mods can stay installed; HustleBot turns itself off while
   another gameplay mod is active (or a disabled mod overwrites game files). Avoid keeping both a local
   `mods/HustleBot.zip` and the Steam Workshop copy installed at the same time.

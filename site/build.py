@@ -20,7 +20,7 @@ any base path; --site-url adds canonical links and the 404 page's base):
     /hustlebot/how-it-works/  /hustlebot/writeups/NAME/
     /enter/                   Enter a bot: the steps from a copy of the game to an entry, the era's rules, questions
     /enter/setup/  /enter/training/  /submit/ (the Hugging Face form; a short note while closed)
-    /play/                    the HustleBot Workshop mod's page, only with PLAY_PUBLIC (otherwise a redirect to the Arena)
+    /play/                    a redirect to the Arena (the Play links go to the Steam Workshop and mod.io pages)
 
 Pages that moved keep their URL as a redirect: /arena/ (the home page), /history/ and /lab/ (HustleBot's journey),
 /history/records/ and /lab/records/, /lab/how-it-works/ and /lab/mod/, /lab/training/, /get-started/ (Enter a bot),
@@ -52,15 +52,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
-# The HustleBot play page (PLAYING.md at /play/) and links to it stay off the site until the Workshop mod ships;
-# /play/ redirects to the Arena meanwhile, and links to PLAYING.md go to GitHub like any other doc.
-PLAY_PUBLIC = False
+# HustleBot's store pages. The site links out to them rather than hosting its own play page, so downloads and visits
+# are counted there. Until WORKSHOP_URL is set the Play links stay hidden; /play/ always redirects to the Arena, and
+# links to PLAYING.md go to GitHub like any other doc.
+WORKSHOP_URL = ""
+MODIO_URL = "https://mod.io/g/youronlymoveishustle/m/hustlebot-ai"
+PLAY_PUBLIC = bool(WORKSHOP_URL)
 # Public docs and where they live on the site.
-DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/",
-              **({"PLAYING.md": "/play/"} if PLAY_PUBLIC else {})}
+DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/"}
 REPO = "https://github.com/Stixels/yomibench"
-NAV = [("/", "Arena", "arena"), ("/replays/", "Replays", "replays"), ("/hustlebot/", "HustleBot", "hustlebot")] + \
-    ([("/play/", "Play", "play")] if PLAY_PUBLIC else [])
+NAV = [("/", "Arena", "arena"), ("/replays/", "Replays", "replays"), ("/hustlebot/", "HustleBot", "hustlebot")]
 # The Lab is HustleBot's own story: the climb, how it works, the record book.
 LAB_NAV = [("/hustlebot/", "The climb"), ("/hustlebot/how-it-works/", "How it works"), ("/hustlebot/records/", "Record book")]
 # Building a bot for the Arena, in the order a builder needs it.
@@ -2149,7 +2150,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     champ = board[0] if board else None
     # Public starter weights stop at gen-20; gen-21 and newer keep their weights private.
     weights_lag = {house(r["generation"]) for r in rels if r["generation"] > PUBLIC_WEIGHTS_MAX_GEN}
-    has_play = PLAY_PUBLIC and (docs / "PLAYING.md").exists()
+    has_play = PLAY_PUBLIC
     routes: dict[str, tuple[str, str, str]] = {}  # path -> (title, section, body)
     redirects: dict[str, str] = {"/arena/": "/"}  # path -> the route it moved to
 
@@ -2185,7 +2186,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                 f'{esc(short(champ))} play</a>'] if any(v["bots"][0] == champ and v.get("group") == "featured"
                                                         for v in vids) else []  # its page's #in-action section
         if has_play and is_house(champ):
-            btns.append(f'<a class="btn ghost" href="{L("/play/")}">Play against HustleBot</a>')
+            btns.append(f'<a class="btn ghost" href="{esc(WORKSHOP_URL)}">Play against HustleBot</a>')
         vid = ""
         if best:
             a = best["bots"][0]
@@ -2344,8 +2345,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         f'<a class="btn ghost" href="{L("/replays/")}">{PLAY_ICON}Watch replays</a>'
     cta_cards = (
         '<section class="cards two cta">'
-        + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
-           f'the real game with the HustleBot Workshop mod.</span></a>' if has_play else
+        + (f'<div class="card">{ICONS["mod"]}<b><a href="{esc(WORKSHOP_URL)}">Play HustleBot</a></b><span>Take on the '
+           f'house bot in the real game: <a href="{esc(WORKSHOP_URL)}">Steam Workshop</a>'
+           + (f' or <a href="{esc(MODIO_URL)}">mod.io</a>' if MODIO_URL else "") + '.</span></div>' if has_play else
            f'<a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
            f'games, the quickest knockouts, the narrowest promotions.</span></a>')
         + f'<a class="card" href="{L("/hustlebot/")}">{ICONS["chart"]}<b>HustleBot\'s journey</b><span>Every generation, '
@@ -2606,8 +2608,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'game.</span></a></section>{CREDITS}')
     routes["/hustlebot/"] = ("HustleBot's journey", "hustlebot", body)
     redirects["/history/"] = "/hustlebot/"
-    if not PLAY_PUBLIC:
-        redirects["/play/"] = "/"
+    redirects["/play/"] = "/"
     redirects["/lab/generations/"] = "/hustlebot/"
 
     # HustleBot: the record book ------------------------------------------------------------------------------------
@@ -2798,7 +2799,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         page = md(fix(text)).replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
         return with_copy(page, copy_key) if copy_key else page
 
-    sections = {"/enter/setup/": "enter", "/enter/training/": "enter", "/hustlebot/how-it-works/": "hustlebot", "/play/": "play"}
+    sections = {"/enter/setup/": "enter", "/enter/training/": "enter", "/hustlebot/how-it-works/": "hustlebot"}
     for name, path in DOC_ROUTES.items():
         src = docs / name
         if not src.exists():
@@ -2873,7 +2874,7 @@ FOOTER = ('<footer class="foot"><div class="footin"><div class="footgrid"><div c
           'Sly\'s game; no game files are distributed here, and the harness runs on your own copy from Steam.</p></div>'
           f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/replays/")}">Replays</a>'
           f'<a href="{L("/hustlebot/")}">HustleBot\'s journey</a><a href="{L("/hustlebot/records/")}">Record book</a>'
-          + (f'<a href="{L("/play/")}">Play HustleBot</a>' if PLAY_PUBLIC else "") + '</nav>'
+          + (f'<a href="{esc(WORKSHOP_URL)}">Play HustleBot</a>' if PLAY_PUBLIC else "") + '</nav>'
           f'<nav aria-label="Build"><b>Build</b><a href="{L("/enter/")}">Enter a bot</a>{SUBMIT_LINK}'
           f'<a href="{L("/enter/training/")}">Training guide</a><a href="{REPO}/releases">Releases</a>'
           f'<a href="{REPO}">Source</a></nav></div>'
