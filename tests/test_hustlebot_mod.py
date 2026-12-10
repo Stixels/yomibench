@@ -397,3 +397,20 @@ def test_xyplot_updates_compatible_with_1111():
     # Only the legacy fallback inside _xy_update may call 3-arg .update_value(...).
     three_arg = re.findall(r"\.update_value\([^)]*,[^)]*,", cands)
     assert len(three_arg) == 1, f"unexpected 3-arg update_value calls in fallback/Candidates.gd: {three_arg}"
+
+
+def test_fallback_status_and_dropdown_reason_copy():
+    botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    assert "func _fallback_status_note():" in botplay
+    assert "func _fallback_tier_suffix():" in botplay
+    assert "var fb_note = _fallback_status_note()" in botplay
+    for code in ("FAIL_PLATFORM", "FAIL_MISSING", "FAIL_BLOCKED"):
+        assert f"ENGINE_HOST_SCRIPT.{code}:" in botplay
+    assert "HustleBot & Hard require the Windows or Linux / Steam Deck engine." in botplay
+    assert "Get the Steam Workshop mod on PC to unlock HustleBot & Hard." in botplay
+    assert "HustleBot & Hard unlock once allowed." in botplay
+    assert 'return " (PC only)"' in botplay
+    assert 'return " (Steam Workshop)"' in botplay
+    assert 'return " (blocked)"' in botplay
+    assert "opts.difficulty.set_item_text(i, want_text)" in botplay
+

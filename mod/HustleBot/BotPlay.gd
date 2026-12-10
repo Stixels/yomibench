@@ -409,8 +409,9 @@ func _menu_frame(main):
 			if fallback_host.state == FALLBACK_HOST_SCRIPT.STATE_OFF:
 				fallback_host.ensure_started()
 			et = fallback_host.status_text()
-			if engine_host.fail_code == ENGINE_HOST_SCRIPT.FAIL_BLOCKED:
-				et += "\n" + engine_host.panel_reason()
+			var fb_note = _fallback_status_note()
+			if fb_note != "":
+				et += "\n" + fb_note
 		else:
 			match engine_host.state:
 				ENGINE_HOST_SCRIPT.STATE_READY:
@@ -1256,14 +1257,43 @@ func _on_difficulty_selected(idx):
 	_refresh_badges()
 
 
+func _fallback_status_note():
+	match engine_host.fail_code:
+		ENGINE_HOST_SCRIPT.FAIL_PLATFORM:
+			return "HustleBot & Hard require the Windows or Linux / Steam Deck engine."
+		ENGINE_HOST_SCRIPT.FAIL_MISSING:
+			return "Get the Steam Workshop mod on PC to unlock HustleBot & Hard."
+		ENGINE_HOST_SCRIPT.FAIL_BLOCKED:
+			return engine_host.panel_reason() + " HustleBot & Hard unlock once allowed."
+		_:
+			return "Full engine unavailable (" + engine_host.public_reason() + ")."
+
+
+func _fallback_tier_suffix():
+	match engine_host.fail_code:
+		ENGINE_HOST_SCRIPT.FAIL_PLATFORM:
+			return " (PC only)"
+		ENGINE_HOST_SCRIPT.FAIL_MISSING:
+			return " (Steam Workshop)"
+		ENGINE_HOST_SCRIPT.FAIL_BLOCKED:
+			return " (blocked)"
+		_:
+			return " (needs engine)"
+
+
 func _sync_difficulty_items(use_fb):
 	if not opts.has("difficulty"):
 		return
 	var need_update = false
+	var dis_suffix = _fallback_tier_suffix() if use_fb else ""
 	for i in range(DIFFICULTY_KEYS.size()):
 		var dis = use_fb and not (DIFFICULTY_KEYS[i] in FALLBACK_HOST_SCRIPT.ALLOWED_DIFFICULTIES)
 		if opts.difficulty.is_item_disabled(i) != dis:
 			opts.difficulty.set_item_disabled(i, dis)
+			need_update = true
+		var want_text = DIFFICULTY_NAMES[i] + (dis_suffix if dis else "")
+		if opts.difficulty.get_item_text(i) != want_text:
+			opts.difficulty.set_item_text(i, want_text)
 			need_update = true
 	if use_fb and opts.difficulty.is_item_disabled(max(0, opts.difficulty.selected)):
 		var fb_idx = max(0, DIFFICULTY_KEYS.find(FALLBACK_HOST_SCRIPT.MAX_DIFFICULTY))
