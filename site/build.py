@@ -2278,6 +2278,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         f'{replay_grid(arena_feat, show_gen=False)}</section>'
     ) if arena_feat else ""
     cum_vals = [c for r in rels if (c := _pos_int(r.get("cumulative_games"))) is not None]
+    all_cum = bool(rels) and len(cum_vals) == len(rels)
     total_trained = max(cum_vals) if cum_vals else sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
     sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
@@ -2562,7 +2563,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         pv = next((v["poster"] for v in vids if v["gen"] == r["generation"] and v.get("poster")
                    and v.get("group") == "featured"), None)
         d = delta(hb)
-        cg = _pos_int(r.get("cumulative_games"))
+        cg = _pos_int(r.get("cumulative_games")) if all_cum else None
         games_txt = big_count(cg) if cg is not None else (kcount(r.get("games_trained")) if r.get("games_trained") else "")
         dest.append(
             f'<li class="tl-item{" champ" if hb == champ else ""}"><a class="tl-card" href="{L(bot_route(hb))}">'
@@ -2583,7 +2584,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         n, g = r["generation"], r["gate"]["pooled"]
         hb = house(n)
         d = delta(hb)
-        cg = _pos_int(r.get("cumulative_games"))
+        cg = _pos_int(r.get("cumulative_games")) if all_cum else None
         games_cell = (f'{big_count(cg)}<span class="ci">{kcount(r.get("games_trained"))} window</span>'
                       if cg is not None and r.get("games_trained") else
                       (big_count(cg) if cg is not None else kcount(r.get("games_trained"))))
@@ -2656,9 +2657,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     for e in dict.fromkeys(json.dumps(r["era"], sort_keys=True) for r in rels):
         members = [r for r in rels if json.dumps(r["era"], sort_keys=True) == e]
         top = max(members, key=lambda r: point.get(house(r["generation"]), -1e9))
-        era_cums = [c for r in members if (c := _pos_int(r.get("cumulative_games"))) is not None]
-        if era_cums:
-            era_end = max(era_cums)
+        if all_cum:
+            era_end = max(r["cumulative_games"] for r in members)
             era_games = max(0, era_end - prev_era_cum)
             prev_era_cum = max(prev_era_cum, era_end)
         else:

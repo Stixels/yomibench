@@ -803,8 +803,8 @@ def test_cumulative_games_passthrough_and_site_rendering(tmp_path):
     base_card = {"checkpoint": "r3-g29", "opponent": "generation 28 (r3-g28)", "promoted": "2026-12-09T15:48:16Z",
                  "model": "x.npz", "settings": "ranked", "candidate_set": 7, "games_trained": {"total": 120000},
                  "vs_opponent": {"pooled": {"score": 0.57, "games": 320}}}
-    rel_dict, _ = sr.release({**base_card, "cumulative_games": {"total": 1811943, "fleet": 1698564, "spot": 77119}})
-    assert rel_dict["cumulative_games"] == 1811943
+    rel_dict, _ = sr.release({**base_card, "cumulative_games": {"total": 1800000, "fleet": 1700000, "spot": 60000}})
+    assert rel_dict["cumulative_games"] == 1800000
     rel_int, _ = sr.release({**base_card, "cumulative_games": 500000})
     assert rel_int["cumulative_games"] == 500000
     for bad in (None, 0, -5, True, "120000", {"total": 0}):
@@ -812,7 +812,7 @@ def test_cumulative_games_passthrough_and_site_rendering(tmp_path):
         assert "cumulative_games" not in rel_bad
 
     # Three generations across two eras, each with a 120k sliding window:
-    # sum(games_trained) would be 360k, but cumulative_games is 260k (era 1) -> 1.81M (era 2, delta 1.55M).
+    # sum(games_trained) would be 360k, but cumulative_games is 260k (era 1) -> 1.80M (era 2, delta 1.54M).
     r1 = rel(1, 0, 0.70, 200, era=("standard", 4))
     r1["games_trained"] = 120000
     r1["cumulative_games"] = 260000
@@ -821,24 +821,47 @@ def test_cumulative_games_passthrough_and_site_rendering(tmp_path):
     r2["cumulative_games"] = 1200000
     r3 = rel(3, 2, 0.57, 320, era=("ranked", 7))
     r3["games_trained"] = 120000
-    r3["cumulative_games"] = 1811943
+    r3["cumulative_games"] = 1800000
 
     out = site(tmp_path, [r1, r2, r3])
     home = read(out, "/")
-    assert "Learned from 1.81M games against itself." in home
+    assert "Learned from 1.80M games against itself." in home
 
     hb = read(out, "/hustlebot/")
-    assert "<b>1.81M</b><span>self-play games trained on</span>" in hb
-    assert "1.81M self-play games" in hb
-    assert '1.81M<span class="ci">120k window</span>' in hb
+    assert "<b>1.80M</b><span>self-play games trained on</span>" in hb
+    assert "1.80M self-play games" in hb
+    assert '1.80M<span class="ci">120k window</span>' in hb
 
     b3 = read(out, "/bots/g3/")
-    assert "1.81M" in b3 and "120k in its training window" in b3
+    assert "1.80M" in b3 and "120k in its training window" in b3
 
     rec = read(out, "/hustlebot/records/")
-    # Era 1: 260k unique; Era 2: 1,811,943 - 260,000 = 1,551,943 -> 1.55M unique (not 240k window sum)
-    assert '<td class="num hide-s">1.55M</td>' in rec
+    # Era 1: 260k unique; Era 2: 1,800,000 - 260,000 = 1,540,000 -> 1.54M unique (not 240k window sum)
+    assert '<td class="num hide-s">1.54M</td>' in rec
     assert '<td class="num hide-s">260k</td>' in rec
+
+    # Mixed releases (only newest has cumulative_games): hero, strip and g3 tile show 1.80M, while timeline/table
+    # and Era-by-era stay on window counts so one era isn't credited with the entire lifetime total.
+    m1 = rel(1, 0, 0.70, 200, era=("standard", 4))
+    m1["games_trained"] = 120000
+    m2 = rel(2, 1, 0.60, 320, era=("ranked", 7))
+    m2["games_trained"] = 120000
+    m3 = rel(3, 2, 0.57, 320, era=("ranked", 7))
+    m3["games_trained"] = 120000
+    m3["cumulative_games"] = 1800000
+
+    mixed_dir = tmp_path / "mixed"
+    mixed_dir.mkdir()
+    mout = site(mixed_dir, [m1, m2, m3])
+    assert "Learned from 1.80M games against itself." in read(mout, "/")
+    mhb = read(mout, "/hustlebot/")
+    assert "<b>1.80M</b><span>self-play games trained on</span>" in mhb
+    assert "1.80M self-play games" not in mhb
+    assert "120k window" not in mhb
+    assert "1.80M" in read(mout, "/bots/g3/")
+    mrec = read(mout, "/hustlebot/records/")
+    assert '<td class="num hide-s">240k</td>' in mrec
+    assert '<td class="num hide-s">1.80M</td>' not in mrec
 
 
 
