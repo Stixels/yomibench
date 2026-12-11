@@ -136,11 +136,16 @@ def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
         gate_obj["directed_matchups"] = dm_rel
     if (aivat_rel := aivat_block(card.get("aivat"))) is not None:
         gate_obj["aivat"] = aivat_rel
+    cg_raw = card.get("cumulative_games")
+    if isinstance(cg_raw, dict):
+        cg_raw = cg_raw.get("total")
+    cg_val = cg_raw if (isinstance(cg_raw, int) and not isinstance(cg_raw, bool) and cg_raw > 0) else None
     rel = {
         "generation": n, "promoted_utc": card.get("promoted"), "opponent_generation": prev,
         "era": {"settings": card.get("settings"), "candidate_set": card.get("candidate_set")},
         "model_sha256": Path(str(card.get("model", ""))).stem or None,
         "games_trained": (card.get("games_trained") or {}).get("total"),
+        **({"cumulative_games": cg_val} if cg_val is not None else {}),
         "gate": gate_obj,
         "anchors": anchors,
         "videos": [{k: v for k, v in x.items() if k != "source"} for x in vids],
