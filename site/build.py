@@ -493,6 +493,10 @@ def kcount(n) -> str:
     return "—" if not n else (f"{n / 1000:.0f}k" if n >= 10000 else f"{n:,}")
 
 
+def _pos_int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
 def big_count(n) -> str:
     return f"{n / 1e6:.2f}M" if n >= 1e6 else kcount(n)
 
@@ -2174,8 +2178,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         if cr:
             facts = [tile(f"{point[champ]:.0f}", "Rating", "from promotion tests"),
                      promotion_tile(cr)]
-            lead = (f'Learned from {kcount(cr.get("games_trained"))} games against itself. Best since '
-                    f'{esc(day(cr.get("promoted_utc")))}.')
+            champ_games = _pos_int(cr.get("cumulative_games"))
+            lead = (f'Learned from {big_count(champ_games) if champ_games else kcount(cr.get("games_trained"))} '
+                    f'games against itself. Best since {esc(day(cr.get("promoted_utc")))}.')
         else:
             facts = [tile(f"{point[champ]:.0f}", "Rating", ci_text(champ, ci, base_bot)),
                      tile(str(played[champ]), "Games"),
@@ -2272,7 +2277,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
         f'{replay_grid(arena_feat, show_gen=False)}</section>'
     ) if arena_feat else ""
-    total_trained = sum(r.get("games_trained") or 0 for r in rels)
+    cum_vals = [c for r in rels if (c := _pos_int(r.get("cumulative_games"))) is not None]
+    total_trained = max(cum_vals) if cum_vals else sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
     sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
     sub_open_now = bool(submit_open if submit_open is not None else sub_cfg.get("open"))
@@ -2411,7 +2417,12 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         tiles += (tile(f"{apt[b]:.0f}", "Arena rating", f"{aci[b][0]:.0f} to {aci[b][1]:.0f} · {era}", b not in point)
                   if b in apt else tile("—", "Arena rating", "no rated games yet", True) if b not in point else "")
         if r:
-            tiles += promotion_tile(r) + tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
+            cg = _pos_int(r.get("cumulative_games"))
+            if cg is not None:
+                sub = f"{kcount(r.get('games_trained'))} in its training window" if r.get("games_trained") else "cumulative"
+                tiles += promotion_tile(r) + tile(big_count(cg), "Self-play games", sub)
+            else:
+                tiles += promotion_tile(r) + tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
         elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
@@ -2551,6 +2562,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         pv = next((v["poster"] for v in vids if v["gen"] == r["generation"] and v.get("poster")
                    and v.get("group") == "featured"), None)
         d = delta(hb)
+        cg = _pos_int(r.get("cumulative_games"))
+        games_txt = big_count(cg) if cg is not None else (kcount(r.get("games_trained")) if r.get("games_trained") else "")
         dest.append(
             f'<li class="tl-item{" champ" if hb == champ else ""}"><a class="tl-card" href="{L(bot_route(hb))}">'
             + (f'<img src="{M(pv)}" alt="" loading="lazy">' if pv else '<span class="noposter"></span>')
@@ -2560,7 +2573,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<p class="tl-res">{"Beat" if (g.get("score") or 0) > 0.5 else "Promoted against"} g{r.get("opponent_generation")} '
             f'<b>{pct(g.get("score"))}</b> over '
             f'{g.get("games")} games{" · " + signed(d) + " rating" if d is not None else ""}'
-            f'{" · " + kcount(r.get("games_trained")) + " self-play games" if r.get("games_trained") else ""}</p>'
+            f'{" · " + games_txt + " self-play games" if games_txt else ""}</p>'
             f'<p class="changed">{esc("; ".join(changed))}</p></div></a></li>')
     old_gens = [r["generation"] for r in rels if json.dumps(r["era"], sort_keys=True) != cur_era]
     tl_more = (f'<details class="explain tlmore"><summary>Earlier eras · g{old_gens[0]}–g{old_gens[-1]}</summary>'
@@ -2570,13 +2583,17 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         n, g = r["generation"], r["gate"]["pooled"]
         hb = house(n)
         d = delta(hb)
+        cg = _pos_int(r.get("cumulative_games"))
+        games_cell = (f'{big_count(cg)}<span class="ci">{kcount(r.get("games_trained"))} window</span>'
+                      if cg is not None and r.get("games_trained") else
+                      (big_count(cg) if cg is not None else kcount(r.get("games_trained"))))
         table_rows.append(f'<tr><th scope="row">{bot_link(hb)}</th><td class="hide-s">{esc(day(r.get("promoted_utc")))}</td>'
                           f'<td class="hide-s">{esc(era_label(r["era"]))}</td>'
                           + (f'<td class="num rating"><b>{point[hb]:.0f}</b><span class="ci">{ci_text(hb, ci, base_bot)}'
                              f'</span></td>' if hb in point else '<td class="num">—</td>')
                           + f'<td class="num">{"" if d is None else signed(d)}</td>'
                           f'<td class="num">{pct(g.get("score"))}<span class="ci">vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")}</span></td><td class="num hide-s">{kcount(r.get("games_trained"))}</td></tr>')
+                          f'{g.get("games")}</span></td><td class="num hide-s">{games_cell}</td></tr>')
     body = (subnav(LAB_NAV, "/hustlebot/", "HustleBot")
             + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>HustleBot\'s journey</h1><p class="lead">'
             f'yomibench\'s own bot. Each generation learned from games against itself, and had to beat the one before '
@@ -2635,14 +2652,22 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                            + f'</div><div class="recs{" big" if gname == "On camera" else ""}">{"".join(cards)}</div>'
                            f'</section>')
     era_rows = []
+    prev_era_cum = 0
     for e in dict.fromkeys(json.dumps(r["era"], sort_keys=True) for r in rels):
         members = [r for r in rels if json.dumps(r["era"], sort_keys=True) == e]
         top = max(members, key=lambda r: point.get(house(r["generation"]), -1e9))
+        era_cums = [c for r in members if (c := _pos_int(r.get("cumulative_games"))) is not None]
+        if era_cums:
+            era_end = max(era_cums)
+            era_games = max(0, era_end - prev_era_cum)
+            prev_era_cum = max(prev_era_cum, era_end)
+        else:
+            era_games = sum(r.get("games_trained") or 0 for r in members)
         era_rows.append(f'<tr><th scope="row">{esc(era_label(json.loads(e)))}</th><td>g{members[0]["generation"]}'
                         f'{"–g" + str(members[-1]["generation"]) if len(members) > 1 else ""}</td>'
                         f'<td>{bot_link(house(top["generation"]))}</td>'
                         f'<td class="num">{point.get(house(top["generation"]), 0):.0f}</td>'
-                        f'<td class="num hide-s">{kcount(sum(r.get("games_trained") or 0 for r in members))}</td></tr>')
+                        f'<td class="num hide-s">{big_count(era_games)}</td></tr>')
     body = (subnav(LAB_NAV, "/hustlebot/records/", "HustleBot")
             + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>The record book</h1><p class="lead">'
             f'The longest games, the quickest knockouts, the narrowest promotions: the extremes of HustleBot\'s '

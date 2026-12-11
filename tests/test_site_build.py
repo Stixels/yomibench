@@ -793,3 +793,52 @@ def test_arena_replays_edge_cases_and_safety(tmp_path):
     assert home.index("arena-ghost-b.mp4") < home.index("arena-ghost-a.mp4")
 
 
+def test_cumulative_games_passthrough_and_site_rendering(tmp_path):
+    """site_release passes positive int/dict cumulative_games and drops invalid values; build.py uses cumulative_games
+    for the hero, /hustlebot/ total strip, /bots/gN/ tile, timeline/table, and era-by-era deltas instead of summing
+    overlapping sliding training windows."""
+    spec = importlib.util.spec_from_file_location("site_release", ROOT / "tools" / "site_release.py")
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    base_card = {"checkpoint": "r3-g29", "opponent": "generation 28 (r3-g28)", "promoted": "2026-12-09T15:48:16Z",
+                 "model": "x.npz", "settings": "ranked", "candidate_set": 7, "games_trained": {"total": 120000},
+                 "vs_opponent": {"pooled": {"score": 0.57, "games": 320}}}
+    rel_dict, _ = sr.release({**base_card, "cumulative_games": {"total": 1811943, "fleet": 1698564, "spot": 77119}})
+    assert rel_dict["cumulative_games"] == 1811943
+    rel_int, _ = sr.release({**base_card, "cumulative_games": 500000})
+    assert rel_int["cumulative_games"] == 500000
+    for bad in (None, 0, -5, True, "120000", {"total": 0}):
+        rel_bad, _ = sr.release({**base_card, "cumulative_games": bad})
+        assert "cumulative_games" not in rel_bad
+
+    # Three generations across two eras, each with a 120k sliding window:
+    # sum(games_trained) would be 360k, but cumulative_games is 260k (era 1) -> 1.81M (era 2, delta 1.55M).
+    r1 = rel(1, 0, 0.70, 200, era=("standard", 4))
+    r1["games_trained"] = 120000
+    r1["cumulative_games"] = 260000
+    r2 = rel(2, 1, 0.60, 320, era=("ranked", 7))
+    r2["games_trained"] = 120000
+    r2["cumulative_games"] = 1200000
+    r3 = rel(3, 2, 0.57, 320, era=("ranked", 7))
+    r3["games_trained"] = 120000
+    r3["cumulative_games"] = 1811943
+
+    out = site(tmp_path, [r1, r2, r3])
+    home = read(out, "/")
+    assert "Learned from 1.81M games against itself." in home
+
+    hb = read(out, "/hustlebot/")
+    assert "<b>1.81M</b><span>self-play games trained on</span>" in hb
+    assert "1.81M self-play games" in hb
+    assert '1.81M<span class="ci">120k window</span>' in hb
+
+    b3 = read(out, "/bots/g3/")
+    assert "1.81M" in b3 and "120k in its training window" in b3
+
+    rec = read(out, "/hustlebot/records/")
+    # Era 1: 260k unique; Era 2: 1,811,943 - 260,000 = 1,551,943 -> 1.55M unique (not 240k window sum)
+    assert '<td class="num hide-s">1.55M</td>' in rec
+    assert '<td class="num hide-s">260k</td>' in rec
+
+
+
