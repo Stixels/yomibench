@@ -52,9 +52,17 @@ def test_metadata_is_client_side_and_release_clean():
     assert meta["name"] == "HustleBot"
     assert meta["client_side"] is True
     assert meta["overwrites"] is False
-    assert meta["version"] == "1.0.0-rc.1"
+    assert meta["version"] == "0.5.0"
+    assert re.match(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", meta["version"])
     assert "test" not in meta["version"].lower()
     assert "TEST BUILD" not in meta["description"]
+
+
+def test_engine_host_sends_mod_version_in_hello_front():
+    host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    assert 'const META_PATH = "res://HustleBot/_metadata"' in host
+    assert "func _mod_version():" in host
+    assert '"front": front_id' in host
 
 
 def test_mod_main_does_not_extend_game_scripts():

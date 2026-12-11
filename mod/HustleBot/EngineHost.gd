@@ -11,6 +11,7 @@ extends Node
 # - Zero network traffic beyond 127.0.0.1, zero telemetry, files only under user://hustlebot/.
 
 const PACK = "res://HustleBot/engine"
+const META_PATH = "res://HustleBot/_metadata"
 const ROOT = "user://hustlebot"
 const EXTRACT_ROOT = "user://hustlebot/engine"
 const STATE_DIR = "user://hustlebot/engine-state"
@@ -95,6 +96,7 @@ var stats = {
 var wire_log = false
 var wire_file = null
 var _man = null
+var _mod_ver = null
 
 
 func _ready():
@@ -115,6 +117,20 @@ func can_start():
 
 func _platform():
 	return PLATFORMS.get(OS.get_name(), "")
+
+
+func _mod_version():
+	if _mod_ver != null:
+		return _mod_ver
+	_mod_ver = ""
+	var f = File.new()
+	if f.open(META_PATH, File.READ) != OK:
+		return _mod_ver
+	var meta = parse_json(f.get_as_text())
+	f.close()
+	if typeof(meta) == TYPE_DICTIONARY and typeof(meta.get("version")) == TYPE_STRING:
+		_mod_ver = str(meta.version).strip_edges()
+	return _mod_ver
 
 
 func _entry():
@@ -605,7 +621,9 @@ func _process(_delta):
 	if state == STATE_CONNECTING:
 		var st = peer.get_status()
 		if st == StreamPeerTCP.STATUS_CONNECTED:
-			if not _send_raw({"type": "hello", "protocol": PROTOCOL, "token": token, "front": "HustleBot", "cpu_mode": cpu_mode}):
+			var mv = _mod_version()
+			var front_id = ("HustleBot/" + mv) if mv != "" else "HustleBot"
+			if not _send_raw({"type": "hello", "protocol": PROTOCOL, "token": token, "front": front_id, "cpu_mode": cpu_mode}):
 				return
 			callbacks.append([self, "_on_hello"])
 			phase_msec = now
