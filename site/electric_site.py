@@ -350,7 +350,7 @@ def write_electric(
 <meta property="og:title" content="{title}"><meta property="og:description" content="{desc}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{desc}"><meta name="theme-color" content="#080b13">
-<link rel="icon" href="{sb.ICON}"><link rel="stylesheet" href="{root}electric/main.css">{extra}{scripts}
+<link rel="icon" type="image/svg+xml" sizes="any" href="{root}{sb.ICON}"><link rel="stylesheet" href="{root}electric/main.css">{extra}{scripts}
 </head><body data-view="{escape(key)}" data-root="{root}"><div id="site">
 <a class="skip" href="#main">Skip to content</a><header>{header}</header>
 <main id="main" tabindex="-1">{content}</main><footer>{footer}</footer></div></body></html>'''
