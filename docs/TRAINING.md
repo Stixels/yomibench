@@ -3,7 +3,10 @@
 An Arena entry is a single **value net** (`value.npz`) trained on the Arena's candidate set (set 7 in Era 2). It scores
 positions — who is winning, from one side's view — and the Arena runs the same full search for every bot.
 
-## 1. The value net: the training loop
+## 1. Train a value network
+
+This command starts from scratch and runs until stopped. Add `--cycles 1` for a single
+cycle or skip to the starter checkpoint below.
 
 ```
 uv run python tools/train_loop.py --out ~/.yomibench/train --candidate-set 7
@@ -23,17 +26,17 @@ Each cycle:
 Every stage is skipped when its output exists, so stopping and rerunning the same command resumes. `--cycles N` stops
 after N cycles; the default keeps going.
 
-### Starting from our weights
+### Start from a public checkpoint
 
-The real game is slow: one PC plays tens to low hundreds of games an hour. Starting from scratch takes days before
-the first promotions. To continue from HustleBot's published starter value net instead (`gen-20.npz` is the
-latest public starter weight; `gen-21` and newer keep their weights private):
+Training from scratch can take days. For a head start, download the value network from
+[the g20 release](https://github.com/Stixels/yomibench/releases/tag/gen-20). Save it as
+`gen-20.npz` in the repository folder. Use a fresh output directory for this run.
 
 ```
-uv run python tools/train_loop.py --out ~/.yomibench/train --candidate-set 7 --start-from gen-N.npz
+uv run python tools/train_loop.py --out ~/.yomibench/seeded --candidate-set 7 --start-from gen-20.npz
 ```
 
-Entering HustleBot's own nets unchanged is refused: the checks compare an entry's arrays with the house models.
+The Arena rejects unchanged house weights. Train your own version and look in `best.json` for the promoted file.
 
 ## 2. Check your value net
 

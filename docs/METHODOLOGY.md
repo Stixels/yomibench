@@ -40,22 +40,21 @@ little exploration keeps rare moves in the data.
 The value net trains on those records to predict the final result from each position. A held-out slice of games, fixed
 once, measures it honestly. Averaging the weights of the last few checkpoints gives a steadier net.
 
-## 6. Gating
+## 6. Evaluating a challenger
 
-A new net is promoted only if it beats the current best in a test whose rule is fixed before any game: seat-swapped
-pairs (each seed played from both sides), staged so that a clear result stops early, with 95% confidence
-intervals. Promotion is decided on the result over all matchups, and a floor per matchup blocks a large
-regression in one; a small matchup can still come out below 50% (each generation's page shows them).
-From generation 16 the test is sequential: a GSPRT over up to 400 pairs, looked at every 20 pairs, with both bots
-playing every character (weighted toward Cowboy, as in training), a guard per character and a floor on the
-Cowboy mirror.
+A candidate checkpoint plays the champion from both sides of the same starting positions.
+The evaluation rules are set before play begins. A clear win earns a promotion. The test format
+has changed over time, so check the opponent, game count and scoring method on each model card.
 
-## 7. Ratings
+On cards marked AIVAT, the score adjusts for some of the luck in the sampled games. A uniform
+score gives each of the five fighters equal weight. It can differ from the raw share of games won.
 
-The leaderboard fits a Bradley–Terry model over every published head-to-head result (the promotion tests, and
-the Arena's own ranked games as they come in) and shows it on an Elo-like scale. Two caveats go with it:
+## 7. Reading the ratings
 
-- A chain of promotion tests alone overstates gains, since a promoted net is the one that happened to win its test.
-  The Arena's own rated games, every bot against every other under one format, correct for that as they come in.
-- Settings changed between eras (characters, candidate sets, the ranked preset). Ratings compare cleanly only
-  within an era, and the chart marks the breaks.
+Training history estimates progress from evaluation matches, with the first published champion at zero.
+Since only winning challengers become champions, the climb can overstate improvement.
+Check the era before comparing checkpoints.
+
+The Arena ladder uses rated games from one evaluation version and anchors its scale to a house bot.
+Both views use Bradley–Terry ratings and show 95% intervals. A rating estimates relative strength.
+The score column shows the share of points earned.
