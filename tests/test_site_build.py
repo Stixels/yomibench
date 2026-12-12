@@ -864,4 +864,46 @@ def test_cumulative_games_passthrough_and_site_rendering(tmp_path):
     assert '<td class="num hide-s">1.80M</td>' not in mrec
 
 
+def test_profile_featured_caption_distinguishes_mirror_only_and_mixed(tmp_path):
+    """Profile 'in action' caption says 'Cowboy mirror games' only when every featured clip is a Cowboy mirror
+    (g1-g24), and 'Featured games' when featured clips span mixed matchups (g25+); /replays/ non-Arena lead
+    drops 'in the Cowboy mirror' once mixed featured clips are present."""
+    # Mirror-only generation (g1): keeps "Cowboy mirror games"
+    r1 = rel(1, 0, 0.70, 200)
+    r1["videos"] = [
+        {**vid(1, 0, "close", 120), "slot": "closest win", "matchup": "Cowboy vs Cowboy"},
+        {**vid(1, 0, "big", 90), "slot": "biggest win", "matchup": "Cowboy vs Cowboy"},
+        {**vid(1, 0, "back", 150), "slot": "comeback", "matchup": "Cowboy vs Cowboy"},
+        {**vid(1, 0, "loss", 110), "slot": "worst loss", "matchup": "Cowboy vs Cowboy", "result": "loss"},
+    ]
+    mirror_only_dir = tmp_path / "mirror-only"
+    mirror_only_dir.mkdir()
+    mout = site(mirror_only_dir, [r1])
+    b1_only = read(mout, "/bots/g1/")
+    assert "Cowboy mirror games from the test that promoted it: its closest win" in b1_only
+    assert "Featured games from the test that promoted it" not in b1_only
+    assert "in the Cowboy mirror" in read(mout, "/replays/")
 
+    # Mixed-matchup generation (g2) alongside mirror-only g1:
+    r2 = rel(2, 1, 0.563, 320)
+    r2["videos"] = [
+        {**vid(2, 1, "close", 115), "slot": "closest win", "matchup": "Mutant vs Cowboy", "new_side": "right, P2"},
+        {**vid(2, 1, "big", 88), "slot": "biggest win", "matchup": "Cowboy vs Wizard", "new_side": "left, P1"},
+        {**vid(2, 1, "back", 140), "slot": "comeback", "matchup": "Ninja vs Cowboy", "new_side": "right, P2"},
+        {**vid(2, 1, "loss", 102), "slot": "worst loss", "matchup": "Mutant vs Cowboy", "new_side": "left, P1", "result": "loss"},
+    ]
+    mixed_dir = tmp_path / "mixed"
+    mixed_dir.mkdir()
+    out = site(mixed_dir, [r1, r2])
+
+    b1 = read(out, "/bots/g1/")
+    assert "Cowboy mirror games from the test that promoted it: its closest win" in b1
+    b2 = read(out, "/bots/g2/")
+    assert "Featured games from the test that promoted it: its closest win" in b2
+    assert "Cowboy mirror games from the test that promoted it" not in b2
+    # Clips and scores preserved verbatim
+    for fname in ("gen-2-close.mp4", "gen-2-big.mp4", "gen-2-back.mp4", "gen-2-loss.mp4"):
+        assert fname in b2
+    assert "56%" in b2
+    # /replays/ non-Arena lead omits stale "in the Cowboy mirror" when mixed featured clips exist
+    assert "in the Cowboy mirror" not in read(out, "/replays/")
