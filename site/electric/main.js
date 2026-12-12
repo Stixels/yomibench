@@ -682,6 +682,9 @@ function renderPages(pagesToBuild) {
       train: doc,
       method: doc,
       submit: () => '',
+      missing: () =>
+        hero('404', 'Page not found', 'This link may be out of date. Pick a match or check the latest standings.') +
+        `<div class="row">${cta('replays', 'Browse replays', 'play')}${go('arena', 'Arena standings')}${go('latest', 'Latest model')}</div>`,
       bot: () => profile(arg),
       watch: () => watch(+arg),
     }

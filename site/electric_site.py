@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 from electric_history import history, _standings
@@ -281,7 +282,7 @@ def write_electric(
             raise ValueError(f"Missing release video {match['file']}")
     pages, cards = page_specs(sb, routes, data, out)
     base = site_url.rstrip("/")
-    # Keep legacy redirects, the 404 and long-form writeups. The Arena now has its own URL.
+    # Keep legacy redirects and long-form writeups. The Arena now has its own URL.
     redirects = {p: t for p, t in redirects.items() if p not in pages}
     redirects["/latest/"] = f"/bots/g{max(data['published'])}/"
     sb.write_pages(out, routes, notfound, base, redirects)
@@ -292,6 +293,9 @@ def write_electric(
     # Pre-render the same templates the browser uses for filters and replay queues.
     bundle = "\n".join((ROOT / name).read_text("utf8") for name in ("icons.js", "main.js"))
     payload = dict(data=data, pages={key: sb.rel_to(path, "/") for path, (key, _) in pages.items()})
+    # Pages serves this document at arbitrary depths. Root its links at the project path.
+    missing_root = urlsplit(base).path.rstrip("/") + "/" if base else "./"
+    payload["pages"]["missing"] = missing_root
     source = "const payload=JSON.parse(require('fs').readFileSync(0,'utf8'));const D=payload.data;\n"
     with tempfile.TemporaryDirectory() as tmp:
         renderer = Path(tmp) / "render.cjs"
@@ -307,13 +311,16 @@ def write_electric(
     script = "electric/app-" + digest(js) + ".js"
     (out / script).write_text(js, encoding="utf8")
     render_cards(out, ROOT / "assets", cards)
-    for path, (key, slug) in pages.items():
-        root = sb.rel_to(path, "/")
+    cards["missing"] = dict(title="Page not found", subtitle="HustleBot", detail="Browse matches or the Arena")
+    for path, (key, slug) in {**pages, "/404.html": ("missing", "missing")}.items():
+        root = missing_root if key == "missing" else sb.rel_to(path, "/")
         card = cards[slug]
         title = escape(card["title"] + " · " + (card["subtitle"] if key.startswith("watch/") else "YomiBench"))
         desc = escape(card["subtitle"] + " · " + card["detail"])
         meta = ""
-        if base:
+        if key == "missing":
+            meta = '<meta name="robots" content="noindex">'
+        elif base:
             url = escape(base + path)
             image = escape(f"{base}/social/{slug}.jpg")
             meta = f'''<link rel="canonical" href="{url}">
@@ -345,6 +352,9 @@ def write_electric(
 </head><body data-view="{escape(key)}" data-root="{root}"><div id="site">
 <a class="skip" href="#main">Skip to content</a><header>{header}</header>
 <main id="main" tabindex="-1">{content}</main><footer>{footer}</footer></div></body></html>'''
+        if key == "missing":
+            (out / "404.html").write_text(html, encoding="utf8")
+            continue
         folder = out / path.strip("/")
         folder.mkdir(exist_ok=True, parents=True)
         (folder / "index.html").write_text(html, encoding="utf8")

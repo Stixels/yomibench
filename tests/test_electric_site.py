@@ -69,6 +69,11 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
     before = build(tmp_path, 4, True)
     assert page(before, "submit").select_one("#hfsubmit")["data-client-id"] == "example-app"
     assert page(before, "latest").select_one("link[rel=canonical]")["href"] == BASE + "/bots/g4/"
+    missing = soup((before / "404.html").read_text("utf8"), "html.parser")
+    assert missing.nav.find("a", string="Arena")["href"] == "/project/arena/"
+    assert missing.select_one("main a")["href"] == "/project/replays/"
+    assert missing.select_one("link[rel=stylesheet]")["href"] == "/project/electric/main.css"
+    assert not missing.select_one("link[rel=canonical]")
     card = page(before, "bots/g4")
     assert len(card.select("#showcase .match")) == 2
     url = card.select_one("#showcase .match")["href"].split("?")[0]
