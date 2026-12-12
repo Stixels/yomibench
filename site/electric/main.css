@@ -313,7 +313,6 @@ small,
   position: relative;
   overflow: clip;
   isolation: isolate;
-  background: linear-gradient(90deg, var(--bg), #030617);
 }
 .banner:before,
 .banner:after {
@@ -323,16 +322,22 @@ small,
   z-index: -1;
 }
 .banner:before {
-  background: var(--bgart) right center/100% auto no-repeat;
-  left: 10%;
+  /* Keep the clash beside the capped content column even on ultrawide displays. */
+  inset: 50% max(0px, (100% - 1430px) / 2) auto auto;
+  width: min(94%, 1320px);
+  aspect-ratio: 1942 / 809;
+  transform: translateY(-50%);
+  background: var(--bgart) center / contain no-repeat;
+  mask-image:
+    linear-gradient(0deg, transparent, black 19% 90%, transparent),
+    linear-gradient(90deg, transparent 22%, #0005 36%, black 48% 89%, transparent);
+  mask-composite: intersect;
 }
 .banner:after {
-  background:
-    linear-gradient(90deg, var(--bg) 7%, color-mix(in srgb, var(--bg) 93%, transparent) 25%, transparent 56%),
-    linear-gradient(0deg, var(--bg), transparent 20%);
+  background: linear-gradient(0deg, var(--bg), transparent 20%);
 }
 .banner .wrap {
-  padding-block: clamp(58px, 6.9vw, 112px) clamp(57px, 7vw, 120px);
+  padding-block: clamp(60px, 6vw, 100px);
 }
 .banner h1 {
   font-size: clamp(70px, 9.5vw, 140px);
@@ -1066,17 +1071,6 @@ pre code {
   color: var(--a);
   font-weight: bold;
 }
-@media (min-width: 1650px) {
-  .banner:before {
-    background-size: cover;
-    background-position: center 39%;
-  }
-  .banner:after {
-    background:
-      linear-gradient(90deg, var(--bg) 12%, transparent 59%),
-      linear-gradient(0deg, var(--bg), transparent 20%);
-  }
-}
 @media (max-width: 1100px) {
   .wrap {
     width: 92%;
@@ -1088,10 +1082,6 @@ pre code {
   nav {
     gap: 19px;
     font-size: 14px;
-  }
-  .banner:before {
-    left: 8%;
-    background-size: 100% 100%;
   }
   .banner .wrap {
     padding-block: 52px;
@@ -1144,23 +1134,11 @@ pre code {
   .logo .bot {
     width: 27px;
   }
+  .banner:after {
+    background: linear-gradient(68deg, var(--bg) 23%, transparent 54%);
+  }
   .banner .wrap {
     padding-block: 42px;
-  }
-  .banner:before {
-    left: 4%;
-    background-size: auto 100%;
-    background-position: 48% center;
-  }
-  .banner:after {
-    background:
-      linear-gradient(
-        90deg,
-        var(--bg) 10%,
-        color-mix(in srgb, var(--bg) 80%, transparent) 33%,
-        transparent 58%
-      ),
-      linear-gradient(0deg, var(--bg), transparent 18%);
   }
   .banner p {
     font-size: 15px;
@@ -1313,9 +1291,12 @@ pre code {
   }
   .banner:before {
     inset: 0 0 auto;
+    width: 100%;
     height: 57vw;
-    background-position: 94% 50%;
+    transform: none;
+    background-position: right center;
     background-size: auto 100%;
+    mask-image: linear-gradient(0deg, transparent, black 19% 94%, transparent);
   }
   .banner:after {
     background: linear-gradient(180deg, transparent 32vw, var(--bg) 57vw);
@@ -1612,19 +1593,6 @@ pre code {
   overflow-x: auto;
 }
 
-.banner:before {
-  mask-image: linear-gradient(0deg, transparent, black 19% 90%, transparent);
-}
-@media (min-width: 1101px) {
-  .banner:before {
-    background-size: cover;
-    inset: 0 -3% 0 8%;
-    background-position: 40% 45%;
-  }
-  .banner .wrap {
-    padding-block: clamp(60px, 6vw, 100px);
-  }
-}
 @media (min-width: 651px) and (max-width: 890px) {
   .heading > div:first-child {
     width: 64%;

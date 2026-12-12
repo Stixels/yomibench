@@ -78,6 +78,12 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
     assert missing.select_one("main a")["href"] == "/project/replays/"
     assert missing.select_one("link[rel=stylesheet]")["href"] == "/project/electric/main.css"
     assert not missing.select_one("link[rel=canonical]")
+    assert missing.select_one('link[rel=icon]')["href"] == "/project/hustlebot.svg"
+    icon = before / "hustlebot.svg"
+    assert icon.read_bytes() == (ROOT / "site/hustlebot.svg").read_bytes()
+    for route in ("", "latest", "bots/g4", "submit"):
+        link = page(before, route).select_one('link[rel=icon][type="image/svg+xml"]')
+        assert (before / route / link["href"]).resolve() == icon
     entry = page(before, "bots/example-bot")
     assert "by example-author · entered" in entry.main.get_text()
     assert [c["title"] for c in entry.select(".entry-style i")] == ["#112233"]
@@ -136,3 +142,31 @@ renderPages({play:'../'})
     doc = soup(body, "html.parser")
     assert doc.select_one("#config a")["href"] == "https://example.org/mod"
     assert len(doc.select("[data-tier][disabled]")) == 2
+
+
+def test_hero_art_stays_inside_banner(tmp_path):
+    pw = pytest.importorskip("playwright.sync_api")
+    site = build(tmp_path, 4, True)
+    with pw.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except pw.Error as exc:
+            if "Executable doesn't exist" not in str(exc):
+                raise
+            try:
+                browser = playwright.chromium.launch(channel="chrome")
+            except pw.Error:
+                pytest.skip("Install Chromium to check the hero layout")
+        page = browser.new_page()
+        page.goto((site / "index.html").as_uri())
+        page.evaluate("document.fonts.ready")
+        for width in (320, 390, 650, 651, 890, 1024, 1101, 1440, 1920, 2560, 3440):
+            page.set_viewport_size({"width": width, "height": 900})
+            # overflow: clip hides the old overhang from the document's scroll width.
+            assert page.locator(".banner").evaluate("""banner => {
+                const art = getComputedStyle(banner, '::before')
+                return art.backgroundImage !== 'none' && parseFloat(art.right) >= 0 &&
+                    banner.scrollWidth <= banner.clientWidth &&
+                    document.documentElement.scrollWidth <= window.innerWidth
+            }"""), width
+        browser.close()

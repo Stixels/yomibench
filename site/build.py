@@ -67,9 +67,7 @@ ENTER_NAV = [("/enter/", "Overview"), ("/enter/setup/", "Setup"), ("/enter/train
              ("/submit/", "Submit")]
 FONTS = ("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700"
          "&family=JetBrains+Mono:wght@500&display=swap")
-ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' "
-        "height='32' rx='7' fill='%23c2410c'/%3E%3Cpath d='M9 9l7 8 7-8M16 17v7' stroke='white' stroke-width='3.2' "
-        "fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+ICON = "hustlebot.svg"
 # Credits, in the user's own words and names (README.public.md and README.md carry the same text).
 CREDITS = ('<section class="credits"><h2>Credits</h2>'
            '<p><b>Ivy Sly</b>, developer of <i>Your Only Move Is HUSTLE</i>, for permission to build this project, including a Rust rewrite of the engine.</p>'
@@ -3046,6 +3044,7 @@ def header_html(section: str) -> str:
 
 def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict[str, str] | None = None) -> None:
     shutil.copyfile(HERE / "style.css", out / "style.css")
+    shutil.copyfile(HERE / ICON, out / ICON)
     base = site_url.rstrip("/")
 
     def doc(path, title, section, body, canonical=True, base_href="", moved_to=None):
@@ -3058,7 +3057,7 @@ def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict
                 f'Move Is HUSTLE: bots that learn by playing themselves, rated head to head.">'
                 f'<meta name="color-scheme" content="light dark">'
                 + (f'<link rel="canonical" href="{esc(base + canon)}">' if base and canonical else "")
-                + f'<link rel="icon" href="{ICON}"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+                + f'<link rel="icon" type="image/svg+xml" sizes="any" href="{rel_to(path, ICON)}"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
                 f'<link rel="stylesheet" href="{FONTS}"><link rel="stylesheet" href="{css}">{THEME_EARLY}</head><body>')
         return (head + header_html(section) + f'<main id="main" class="wrap">{body}</main>' + footer_html() + SCRIPT + COPY
                 + "</body></html>")
