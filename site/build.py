@@ -20,7 +20,7 @@ any base path; --site-url adds canonical links and the 404 page's base):
     /hustlebot/how-it-works/  /hustlebot/writeups/NAME/
     /enter/                   Enter a bot: the steps from a copy of the game to an entry, the era's rules, questions
     /enter/setup/  /enter/training/  /submit/ (the Hugging Face form; a short note while closed)
-    /play/                    the HustleBot Workshop mod's page, only with PLAY_PUBLIC (otherwise a redirect to the Arena)
+    /play/                    Electric mod preview, or the legacy guide when PLAY_PUBLIC is enabled
 
 Pages that moved keep their URL as a redirect: /arena/ (the home page), /history/ and /lab/ (HustleBot's journey),
 /history/records/ and /lab/records/, /lab/how-it-works/ and /lab/mod/, /lab/training/, /get-started/ (Enter a bot),
@@ -52,8 +52,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
-# The HustleBot play page (PLAYING.md at /play/) and links to it stay off the site until the Workshop mod ships;
-# /play/ redirects to the Arena meanwhile, and links to PLAYING.md go to GitHub like any other doc.
+# Controls the legacy PLAYING.md guide. Electric has its own preview and store links in electric_site.py.
 PLAY_PUBLIC = False
 # Public docs and where they live on the site.
 DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/",
@@ -548,9 +547,9 @@ Work from the project's own guides; don't guess commands.
 2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two commands joined with &&). Read README.md, docs/SETUP.md, docs/TRAINING.md and docs/SUBMIT.md, and arena/spec.json for the candidate set the Arena plays.
 3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything fails.
 4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until it promotes a first value net of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs copies of the game in the background.
-5. Once there are a few cycles of self-play and a promoted value net, run the submission checks on your value net, as docs/TRAINING.md says. I'll submit it on the site myself.
+5. Once there are a few cycles of self-play and a promoted value net, run the submission checks on your value net, as docs/TRAINING.md says. Keep my network local until I submit it.
 
-Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to GitHub myself."""
+Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to Hugging Face and submit it myself."""
 
 
 COPY_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><g class="cp"><rect x="8" y="8" width="14" height="14" rx="2"/>'
@@ -1632,6 +1631,8 @@ def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
                '</span><textarea data-notes maxlength="500" rows="3" placeholder="trained 2 days on one PC"></textarea>'
                '</label>')
         + step(5, "Submit",
+               '<p class="hint">Submitting makes your network, bot name, notes and optional style public under '
+               'your Hugging Face account.</p>'
                '<button type="button" class="btn primary" data-act="submit" disabled>Submit</button>'
                '<p class="status" data-status role="status" aria-live="polite">Sign in to submit.</p>')
         + '</ol><section class="entries" data-entries-box hidden><h2>Your entries</h2><ul data-entries></ul></section>'
@@ -2106,7 +2107,7 @@ if (root && !root.dataset.ready) {
 
 def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = None, site_url: str = "",
           spa: Path | None = None, spa_title: str = "yomibench", spa_head: str = "",
-          submit_open: bool | None = None) -> dict[str, tuple[str, str, str]]:
+          submit_open: bool | None = None, *, electric: bool = False) -> dict[str, tuple[str, str, str]]:
     """Writes the site to `out` (pretty URLs) and/or the one-file preview to `spa`; returns the routes."""
     rels = sorted((json.loads(p.read_text(encoding="utf-8")) for p in releases.glob("gen-*.json")),
                   key=lambda r: r["generation"])
@@ -2869,7 +2870,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     if missing:  # a link to a page that isn't built: usually a doc missing from --docs
         raise SystemExit(f"links to routes that weren't built: {missing}")
     if out is not None:
-        write_pages(out, routes, notfound, site_url, redirects)
+        if electric:
+            from electric_site import write_electric
+            write_electric(sys.modules[__name__], out, routes, notfound, site_url, redirects,
+                           arena, aspec or {}, sub_open_now, rels, point, ci, ranked, rows,
+                           all_vids, book, total_trained, total_test)
+        else:
+            write_pages(out, routes, notfound, site_url, redirects)
     if spa is not None:
         write_spa(spa, routes, notfound, spa_title, spa_head, redirects)
     print(f"{len(rels)} generations, {len(entered)} entries, {len(board)} rated bots, {len(routes)} routes, "
@@ -3136,9 +3143,10 @@ def main(argv=None) -> int:
     ap.add_argument("--spa-title", default="yomibench", help="the preview's title")
     ap.add_argument("--spa-head", default="", help="extra head markup the preview host needs")
     ap.add_argument("--submit-open", action="store_true", help="build /submit/ as the entry form (a preview)")
+    ap.add_argument("--electric", action="store_true", help="pre-render Electric with shareable match pages")
     a = ap.parse_args(argv)
     out = a.out if a.out or a.spa else HERE.parent / "_site"
-    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head, a.submit_open or None)
+    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head, a.submit_open or None, electric=a.electric)
     return 0
 
 

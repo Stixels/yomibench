@@ -2,23 +2,29 @@
 
 ## What you need
 
-- *Your Only Move Is HUSTLE* installed **through Steam** (Windows; version 1.10.0, the current one).
+- *Your Only Move Is HUSTLE* installed **through Steam** on Windows. Check the required game build in [the Arena spec](https://github.com/Stixels/yomibench/blob/main/arena/spec.json).
   yomibench only runs your own Steam install: a folder Steam put under a library's `steamapps/common`, next to
   the game's app manifest. Copies elsewhere are refused.
-- Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+- Git, Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 - About 250 MB of RAM per headless game copy, and a few cores. `game-pool:auto` sizes itself to your PC.
 
 ## Install
 
+For rated games use the tag that matches the Arena’s evaluation version. Run each line separately.
+
 ```
-git clone https://github.com/Stixels/yomibench && cd yomibench
+git clone --branch arena-2.1.0 https://github.com/Stixels/yomibench
+cd yomibench
 uv sync --extra train --extra test
-uv run pytest -q                       # tests that need the game skip without it
+uv run pytest -q
 ```
 
-Building an Arena entry? Check out the current era's tag instead, so you train and test on exactly the code that rates
-you: `git clone --branch arena-2.1.0 https://github.com/Stixels/yomibench` (`evaluation` in
-[arena/spec.json](https://github.com/Stixels/yomibench/blob/main/arena/spec.json) names the version).
+Check the test summary. Tests that require the game skip if the harness cannot find it.
+To try the harness without a matching Steam build, run a small tournament in the toy engine.
+
+```
+uv run yomibench arena --engine toy --bots random,greedy,matrix --pairs 4 --no-ledger
+```
 
 ## Finding the game
 
