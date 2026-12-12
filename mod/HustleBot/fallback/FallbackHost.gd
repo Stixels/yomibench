@@ -11,6 +11,7 @@ extends Node
 const DIR = "res://HustleBot/fallback"
 const WEIGHTS_DIR = "res://HustleBot/fallback/weights"
 const MANIFEST_PATH = "res://HustleBot/fallback/weights/manifest.json"
+const WSBOT_SCRIPT = preload("res://HustleBot/WsBot.gd")
 
 const STATE_OFF = "off"
 const STATE_PREPARING = "preparing"
@@ -53,6 +54,7 @@ var _shared_vp = null
 var _sh = null
 var _seats = [false, true]
 var _difficulty = "intermediate"
+var _show_estimate = false
 var _busy = false
 var _starting = false
 var _match_gen = 0
@@ -344,9 +346,19 @@ func _run_match_start(msg, target, method, gen):
 	var seed_v = int(msg.get("seed", 0))
 	var settings = msg.get("settings", {})
 	var req_seats = msg.get("seats", [false, true])
-	_seats = [bool(req_seats[0]), bool(req_seats[1])] if typeof(req_seats) == TYPE_ARRAY and req_seats.size() == 2 else [false, true]
+	if typeof(req_seats) != TYPE_ARRAY or req_seats.size() != 2 or bool(req_seats[0]) or not bool(req_seats[1]):
+		_busy = false
+		_reply(target, method, {"type": "error", "message": "unsupported seats"})
+		return
+	var refuse_why = WSBOT_SCRIPT.refuse_reason(get_tree(), get_tree().current_scene)
+	if refuse_why != "":
+		_busy = false
+		_reply(target, method, {"type": "error", "message": "refused: " + refuse_why})
+		return
+	_seats = [false, true]
 	var diff = str(msg.get("difficulty", MAX_DIFFICULTY))
 	_difficulty = diff if diff in ALLOWED_DIFFICULTIES else MAX_DIFFICULTY
+	_show_estimate = bool(msg.get("show_estimate", false))
 
 	var ShadowScript = load(DIR + "/Shadow.gd")
 	_sh = ShadowScript.new()
@@ -404,10 +416,30 @@ func _tier_cfg(deadline_us):
 	}
 
 
+func _has_all_keys(want, got):
+	if typeof(want) == TYPE_DICTIONARY:
+		if typeof(got) != TYPE_DICTIONARY or got.size() != want.size():
+			return false
+		for k in want:
+			if not got.has(k) or not _has_all_keys(want[k], got[k]):
+				return false
+		return true
+	if typeof(want) == TYPE_ARRAY:
+		if typeof(got) != TYPE_ARRAY or got.size() != want.size():
+			return false
+		for i in range(want.size()):
+			if not _has_all_keys(want[i], got[i]):
+				return false
+		return true
+	return true
+
+
 func _check_sync(snap):
 	if typeof(snap) != TYPE_DICTIONARY or _sh == null or not is_instance_valid(_sh.m) or not is_instance_valid(_sh.m.real):
-		return true
+		return false
 	var actual = _sh.snapshot(_sh.m.real)
+	if not _has_all_keys(actual, snap):
+		return false
 	return _sh._diff(snap, actual, "") == ""
 
 
@@ -425,6 +457,12 @@ func _pick_payload(pick_dict):
 func _run_decision(msg, target, method, gen):
 	if gen != _match_gen or _sh == null or not is_instance_valid(_sh.m):
 		_busy = false
+		return
+	var refuse_why = WSBOT_SCRIPT.refuse_reason(get_tree(), get_tree().current_scene)
+	if refuse_why != "":
+		_busy = false
+		_cleanup_shadow()
+		_reply(target, method, {"type": "error", "message": "refused: " + refuse_why})
 		return
 	var req_t0_us = OS.get_ticks_usec()
 	var turn_i = int(msg.get("turn", 0))
@@ -515,7 +553,7 @@ func _run_decision(msg, target, method, gen):
 			"picks": [seat_picks[0], seat_picks[1]],
 			"desynced": false, "fallback": false,
 		}
-		if win_est != null:
+		if _show_estimate and win_est != null:
 			out2["win_est"] = win_est
 		_reply(target, method, out2)
 	else:
@@ -526,6 +564,6 @@ func _run_decision(msg, target, method, gen):
 			"action": pk.action, "data": pk.data, "extra": pk.extra,
 			"desynced": false, "fallback": pk.fallback,
 		}
-		if win_est != null:
+		if _show_estimate and win_est != null:
 			out1["win_est"] = win_est
 		_reply(target, method, out1)

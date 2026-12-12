@@ -65,6 +65,22 @@ def test_engine_host_sends_mod_version_in_hello_front():
     assert '"front": front_id' in host
 
 
+def test_engine_host_passes_token_via_env_not_cli_and_fallback_locks_p2():
+    host = (MOD / "EngineHost.gd").read_text(encoding="utf-8")
+    assert 'man.get("token_env", "")' in host
+    assert "if not OS.set_environment(tok_env, token):" in host
+    assert "OS.has_environment(tok_env)" in host
+    assert 'OS.set_environment(tok_env, prev_val if had_prev else "")' in host
+    assert host.index("if not OS.set_environment(tok_env, token):") < host.index("pid = OS.execute(exe, args, false)")
+
+    fb = (MOD / "fallback" / "FallbackHost.gd").read_text(encoding="utf-8")
+    assert "WSBOT_SCRIPT.refuse_reason(" in fb
+    assert "bool(req_seats[0]) or not bool(req_seats[1])" in fb
+    assert "func _has_all_keys(want, got):" in fb
+    assert "if not _has_all_keys(actual, snap):" in fb
+    assert "if _show_estimate and win_est != null:" in fb
+
+
 def test_mod_main_does_not_extend_game_scripts():
     text = (MOD / "ModMain.gd").read_text(encoding="utf-8")
     assert "installScriptExtension" not in text
