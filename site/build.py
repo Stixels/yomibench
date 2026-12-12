@@ -405,6 +405,11 @@ def sides(v) -> tuple[str, str]:
     return (b, a) if (v.get("new_side") or "").startswith("right") else (a, b)
 
 
+def featured_scope(vs) -> str:
+    """Whether a featured set is Cowboy-mirror only (g1-g24) or drawn across every matchup (g25+)."""
+    return "Cowboy mirror games" if vs and all(sides(v) == ("Cowboy", "Cowboy") for v in vs) else "Featured games"
+
+
 def cast_title(cast) -> str:
     """The cast games' heading: older generations played Cowboy against each character; newer ones play each
     character (against any) themselves."""
@@ -2490,7 +2495,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                                                  linked_bots=bot_pages, feature=(r is None), show_gen=(r is not None))
         in_action_sec = (
             f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
-            f'Cowboy mirror games from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
+            f'{featured_scope(feat)} from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
             f'comeback and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
             if (r and feat) else
             f'<section id="in-action" class="rp-sec"><div class="sechead"><div><h2>{esc(short(b))} in action</h2>'
@@ -2700,8 +2705,10 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     else:
         gen_opts = opt("", "All") + "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels))
         gen_label = "Generation"
+        feat_vids = [v for v in vids if v.get("group") == "featured"]
+        mirror_clause = " in the Cowboy mirror" if featured_scope(feat_vids) == "Cowboy mirror games" else ""
         replays_lead = (f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
-                        f'{lead_slot(vids)}, biggest win, best comeback and worst loss in the Cowboy mirror, and {cast_copy(vids)}. '
+                        f'{lead_slot(vids)}, biggest win, best comeback and worst loss{mirror_clause}, and {cast_copy(vids)}. '
                         f'Each card says which side the new generation played.')
     filters = (f'<form class="filters" data-filter="rgrid" aria-label="Filter replays">'
                f'<label><span>{gen_label}</span><select name="gen">{gen_opts}</select></label>'
