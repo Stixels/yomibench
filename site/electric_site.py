@@ -53,7 +53,7 @@ def replay_data(sb, vids):
         seen.add(file)
         bots = [sb.short(b) for b in v["bots"]]
         sides = list(zip(bots, sb.sides(v)))
-        if v.get("new_side", "").startswith("right"):
+        if (v.get("new_side") or "").startswith("right"):
             sides.reverse()
         slot = v.get("slot") or ""
         out.append(
@@ -95,7 +95,9 @@ def profile(html, name, fights):
         i for i, v in enumerate(fights) if v["focus"] == name and not v["arena"] and v["group"] == "featured"
     ]
     return dict(
-        info=text(doc.select_one(".bothead .small")) if re.fullmatch(r"g\d+", name) else "",
+        info=text(doc.select_one(".bothead .small")),
+        colors=[node["title"] for node in doc.select(".bothead .styletag .swatch[title]")
+                if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", node["title"])],
         notes=text(doc.select_one(".bothead .lead")),
         tiles=tiles,
         tables=tables,

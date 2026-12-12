@@ -455,6 +455,16 @@ function arena() {
  ${title('Arena replays', go('replays/arena', 'See all'))}<div class="arena-picks">${cards(A.picks)}</div>`
   )
 }
+function entryStyle(p, compact = false) {
+  if (!p?.colors?.length) return ''
+  const swatches = p.colors.map((c) => `<i style="background:${c}" title="${c}"></i>`).join('')
+  return `<span class="entry-style" aria-label="Custom style">${swatches}${compact ? '' : 'Custom style'}</span>`
+}
+function entryName(id, name) {
+  const credit = P[id]?.info?.split(' · entered ')[0]
+  const author = credit?.startsWith('by ') ? `<small class="entry-author">${esc(credit)}</small>` : ''
+  return a('bot/' + id, esc(name)) + author + entryStyle(P[id], true)
+}
 function standings(A, L, archived) {
   const rows = L.map(([, , v, ci]) =>
     v ? [Number(v), ...(ci ? ci.split(' to ').map(Number) : [+v, +v])] : [],
@@ -463,7 +473,7 @@ function standings(A, L, archived) {
   const games = A.scores.flat().reduce((n, pair) => n + (pair?.[1] || 0), 0) / 2
   const anchor = L.find(([, , v, ci]) => v && ci === v + ' to ' + v)?.[0]
   return ` ${title('Standings', '<small>' + games.toLocaleString('en-US') + ' rated games</small>')}
- ${games ? keyBar : ''}<div class="scroll"><table class="ratings ladder"><thead><tr><th>#</th><th>Bot</th><th>Rating</th><th>95% interval</th><th>Score</th><th>Games</th></tr></thead><tbody>${L.map(([id, name, v, ci, s, g], j) => `<tr><td>${v ? j + 1 : '—'}</td><th>${archived ? esc(name) : a('bot/' + id, esc(name))}</th><td class="scale">${bar(rows[j])}</td><td class="${!v ? 'empty' : id === anchor ? 'anchor' : ''}">${!v ? '—' : id === anchor ? 'Rating anchor' : ci}</td><td>${s}</td><td>${g}</td></tr>`).join('')}</tbody></table></div>
+ ${games ? keyBar : ''}<div class="scroll"><table class="ratings ladder"><thead><tr><th>#</th><th>Bot</th><th>Rating</th><th>95% interval</th><th>Score</th><th>Games</th></tr></thead><tbody>${L.map(([id, name, v, ci, s, g], j) => `<tr><td>${v ? j + 1 : '—'}</td><th>${archived ? esc(name) : entryName(id, name)}</th><td class="scale">${bar(rows[j])}</td><td class="${!v ? 'empty' : id === anchor ? 'anchor' : ''}">${!v ? '—' : id === anchor ? 'Rating anchor' : ci}</td><td>${s}</td><td>${g}</td></tr>`).join('')}</tbody></table></div>
  <p class="note">Rated on ${A.game} · ${A.tag || A.spec}. ${archived ? 'These results belong to this version only.' : go('arena/history', 'Arena history')}</p>
  ${
    games
@@ -558,10 +568,11 @@ function profile(id) {
     info,
     g ? 1 : 3,
   )
-  const actions = `<div class="row">${ids.length ? cta('watch/' + ids[0], 'Watch ' + id, 'play') : ''}${ids.length ? `<button class=link data-showcase>${own.length ? 'Showcase · ' + own.length : 'Matches · ' + ids.length} ${icon('next', 17)}</button>` : go('training', 'Training history')}${shareButton('Share card')}${g && D.published.includes(n) ? ext(repo + '/releases/tag/gen-' + n, p.info.includes('release and weights') ? 'Release and weights' : 'Release details') : ''}</div>`
+  const actions = `<div class="row">${ids.length ? cta('watch/' + ids[0], 'Watch ' + esc(id), 'play') : ''}${ids.length ? `<button class=link data-showcase>${own.length ? 'Showcase · ' + own.length : 'Matches · ' + ids.length} ${icon('next', 17)}</button>` : go('training', 'Training history')}${shareButton('Share card')}${g && D.published.includes(n) ? ext(repo + '/releases/tag/gen-' + n, p.info.includes('release and weights') ? 'Release and weights' : 'Release details') : ''}</div>`
   return (
     `<div class="back">${a(g ? 'training' : 'arena', g ? '← Training history' : '← Standings')}<div>${step(-1)} &nbsp; ${step(1)}</div></div>` +
     intro +
+    entryStyle(p) +
     (p.notes ? `<p class="note">${esc(p.notes)}</p>` : '') +
     nums(p.tiles.map(([l, ...rest]) => [l === 'Promotion test' ? 'Evaluation match' : l, ...rest])) +
     actions +

@@ -23,7 +23,11 @@ def build(tmp_path, latest, opened):
     arena.mkdir(exist_ok=True)
     releases.mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "arena/spec.json", arena / "spec.json")
-    (arena / "bots.json").write_text("[]")
+    entry = {
+        "name": "example-bot", "owner": "example-author", "entered_utc": "2026-02-01",
+        "style": {"character_color": "#112233", "outline_color": "invalid"},
+    }
+    (arena / "bots.json").write_text(json.dumps([entry]))
     (arena / "submit.json").write_text(
         json.dumps(
             {
@@ -74,6 +78,10 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
     assert missing.select_one("main a")["href"] == "/project/replays/"
     assert missing.select_one("link[rel=stylesheet]")["href"] == "/project/electric/main.css"
     assert not missing.select_one("link[rel=canonical]")
+    entry = page(before, "bots/example-bot")
+    assert "by example-author · entered" in entry.main.get_text()
+    assert [c["title"] for c in entry.select(".entry-style i")] == ["#112233"]
+    assert "by example-author" in page(before, "arena").select_one(".ladder").get_text()
     card = page(before, "bots/g4")
     assert len(card.select("#showcase .match")) == 2
     url = card.select_one("#showcase .match")["href"].split("?")[0]
