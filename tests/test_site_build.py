@@ -361,14 +361,37 @@ def test_directed_25_cell_heatmap_and_uniform_caption(tmp_path):
     assert "P1 ↓ · P2 →" in legacy and "hmc none" in legacy
 
 
-def test_the_play_page_stays_hidden_until_a_current_mod_ships(tmp_path):
-    """While PLAY_PUBLIC is off, no page links to /play/ (nav, hero, cards, footer) and /play/ redirects to the Arena."""
-    assert sb.PLAY_PUBLIC is False
+def test_the_play_links_stay_hidden_until_the_workshop_page_exists(tmp_path, monkeypatch):
+    """While WORKSHOP_URL is empty, nothing links to a play page or a store page, and /play/ redirects to the Arena."""
+    monkeypatch.setattr(sb, "WORKSHOP_URL", "")
+    monkeypatch.setattr(sb, "PLAY_PUBLIC", False)
     out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)], docs={**DOCS, "PLAYING.md": "# Play\n"})
     assert "url=../" in read(out, "/play/")
     for page in out.rglob("*.html"):
+        text = page.read_text(encoding="utf-8")
         if page.parent.name != "play":
-            assert not re.search(r'href="[^"]*play/"', page.read_text(encoding="utf-8")), page
+            assert not re.search(r'href="[^"]*play/"', text), page
+        assert "Play HustleBot" not in text and "steamcommunity.com" not in text, page
+
+
+def test_the_play_links_go_to_the_store_pages(tmp_path, monkeypatch):
+    """With the store URLs set, the hero, the card and every footer link out to Steam Workshop (and mod.io), never to
+    a page of the site's own; /play/ still redirects to the Arena."""
+    ws, mio = "https://steamcommunity.com/sharedfiles/filedetails/?id=1", "https://mod.io/g/x/m/hustlebot-ai"
+    monkeypatch.setattr(sb, "WORKSHOP_URL", ws)
+    monkeypatch.setattr(sb, "MODIO_URL", mio)
+    monkeypatch.setattr(sb, "PLAY_PUBLIC", True)
+    out = site(tmp_path, [rel(2, 1, 0.7, 200), rel(3, 2, 0.6, 200)], docs={**DOCS, "PLAYING.md": "# Play\n"})
+    assert "url=../" in read(out, "/play/")
+    home = read(out, "/")
+    assert f'href="{sb.esc(ws)}">Play against HustleBot</a>' in home
+    assert f'href="{sb.esc(mio)}">mod.io</a>' in home and f'href="{sb.esc(ws)}">Play HustleBot</a>' in home
+    for page in out.rglob("*.html"):
+        if page.parent.name != "play":
+            text = page.read_text(encoding="utf-8")
+            assert not re.search(r'href="[^"]*play/"', text), page
+            if 'class="foot"' in text:
+                assert f'<a href="{sb.esc(ws)}">Play HustleBot</a></nav>' in text, page
 
 
 def test_directed_grid_names_its_own_opponent_when_pinned(tmp_path):

@@ -58,7 +58,7 @@ itself when you play), and exits when the game exits. The game itself stays smoo
 Windows Security note: if antivirus blocks hustlebot-engine.exe, open Windows Security -> Virus & threat protection ->
 Protection history -> Allow on device (or add an exclusion for %APPDATA%\YourOnlyMoveIsHUSTLE\hustlebot\engine\), then
 reopen HustleBot's panel.
-Built-in fallback mode: on platforms without a compiled engine (intended for mod.io installs, macOS, or Android) or if
+Built-in fallback mode: on platforms without a compiled engine (intended for mod.io installs or Android) or if
 the compiled engine is blocked, HustleBot automatically switches to its built-in GDScript mode (fallback/) when bundled
 weights are present, playing Intermediate, Casual, and Beginner in-process with zero external binaries.
 Files: only in the game's user folder: user://hustlebot.cfg (the panel's choices) and user://hustlebot/ (a copy of the

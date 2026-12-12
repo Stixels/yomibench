@@ -12,10 +12,9 @@ the previous best in a test whose rule is fixed before any game, before it's pro
 
 - **Leaderboard and videos:** [stixels.github.io/yomibench](https://stixels.github.io/yomibench/): the Arena, every
   HustleBot generation, its rating, and replays of its games.
-- **Play against it:** the offline **HustleBot** singleplayer mod ([mod/HustleBot/](mod/HustleBot/) and
-  [docs/PLAYING.md](docs/PLAYING.md)) — five difficulty tiers (*HustleBot* down to *Beginner*), coming to Steam
-  Workshop (with the bundled compiled engine on Windows and Linux / Steam Deck) and **mod.io** (with a built-in
-  pure-GDScript mode up to *Intermediate*, zero external binaries, intended for macOS, Android, and desktop).
+- **Play against it:** the offline **HustleBot** singleplayer mod for *YOMI Hustle* 1.11.x, five difficulty tiers
+  (*HustleBot* down to *Beginner*). Get it on [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=WORKSHOP_ID) (Windows, Linux, Steam Deck) or
+  [mod.io](https://mod.io/g/youronlymoveishustle/m/hustlebot-ai) (built-in mode up to *Intermediate*, made for Android). More in [docs/PLAYING.md](docs/PLAYING.md).
 
 ## What's in the box
 

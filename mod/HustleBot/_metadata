@@ -1,7 +1,7 @@
 {
   "author": "Stixels",
   "client_side": true,
-  "description": "Play against an AI opponent, offline: click \"Singleplayer (HustleBot)\" in the main menu. Five difficulty tiers (HustleBot down to Beginner) using ranked rules and clock. Uses a local offline engine on Windows and Linux / Steam Deck (127.0.0.1 only) with an automatic built-in pure-GDScript fallback (up to Intermediate, intended for mod.io, macOS, mobile, or restricted installs). Never plays online. Made by Stixels for the YomiBench project.",
+  "description": "Play against an AI opponent, offline: click \"Singleplayer (HustleBot)\" in the main menu. Five difficulty tiers (HustleBot down to Beginner) using ranked rules and clock. Uses a local offline engine on Windows and Linux / Steam Deck (127.0.0.1 only) with an automatic built-in pure-GDScript fallback (up to Intermediate, intended for mod.io, mobile, or restricted installs). Never plays online. Made by Stixels for the YomiBench project.",
   "friendly_name": "HustleBot (singleplayer AI)",
   "id": "hustlebot",
   "incompatible": [],
