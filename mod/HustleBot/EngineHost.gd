@@ -5,7 +5,8 @@ extends Node
 #
 # - Extracts the platform binary once from res://HustleBot/engine/ to user://hustlebot/engine/<version>/
 #   on a background thread, verifying size and SHA-256 on every launch.
-# - Launches windowless with --state, --exit-with <game pid>, --token, --id, and --cpu.
+# - Launches windowless with --state, --exit-with <game pid>, --id, and --cpu (passes auth token via
+#   manifest token_env environment variable when declared, falling back to --token for older engines).
 # - Sleeps when idle (closes connection after IDLE_DISCONNECT_MS; engine exits 60 s later) and exits
 #   automatically when the game closes.
 # - Zero network traffic beyond 127.0.0.1, zero telemetry, files only under user://hustlebot/.
@@ -147,13 +148,16 @@ func _entry():
 		return null
 	if not _safe_version(man.version):
 		return null
+	var tok_env = str(man.get("token_env", ""))
+	if tok_env != "" and not _safe_name(tok_env):
+		return null
 	for e in man.files:
 		if typeof(e) != TYPE_DICTIONARY or str(e.get("platform", "")) != plat:
 			continue
 		var p = str(e.get("path", ""))
 		if not _safe_rel(p) or str(e.get("sha256", "")).length() != 64 or typeof(e.get("size")) != TYPE_REAL:
 			return null
-		_man = {"version": man.version, "path": p, "sha256": str(e.sha256), "size": int(e.size)}
+		_man = {"version": man.version, "path": p, "sha256": str(e.sha256), "size": int(e.size), "token_env": tok_env}
 		return _man
 	return null
 
@@ -493,10 +497,24 @@ func _spawn(exe):
 	Directory.new().make_dir_recursive(STATE_DIR)
 	_claim_owner(rnd.subarray(20, 27).hex_encode())
 	spawned_cpu_mode = cpu_mode
-	var args = ["--state", sd, "--exit-with", str(OS.get_process_id()), "--token", token, "--id", str(eid), "--cpu", spawned_cpu_mode]
+	var tok_env = str(_man.get("token_env", "")) if typeof(_man) == TYPE_DICTIONARY else ""
+	var args = ["--state", sd, "--exit-with", str(OS.get_process_id()), "--id", str(eid), "--cpu", spawned_cpu_mode]
+	if tok_env == "":
+		args.append("--token")
+		args.append(token)
 	stats.launches += 1
 	started_msec = OS.get_ticks_msec()
-	pid = OS.execute(exe, args, false)
+	if tok_env != "":
+		var had_prev = OS.has_environment(tok_env)
+		var prev_val = OS.get_environment(tok_env) if had_prev else ""
+		if not OS.set_environment(tok_env, token):
+			_fail("couldn't pass engine credentials", FAIL_SETUP)
+			return
+		pid = OS.execute(exe, args, false)
+		if not OS.set_environment(tok_env, prev_val if had_prev else ""):
+			push_warning("HustleBot engine: couldn't restore %s environment variable" % tok_env)
+	else:
+		pid = OS.execute(exe, args, false)
 	spawned_msec = OS.get_ticks_msec()
 	if pid <= 0:
 		_fail("the system didn't start the engine (blocked by security software?)", FAIL_BLOCKED)
