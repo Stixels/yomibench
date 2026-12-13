@@ -68,7 +68,8 @@ def _func(text, name):
 def test_probe_starts_from_fresh_widgets():
     body = _func((MOD / "Candidates.gd").read_text(encoding="utf-8"), "probe")
     code = [ln.strip() for ln in body.splitlines()[1:] if ln.strip() and not ln.strip().startswith("#")]
-    assert code[0] == "_new_epoch()"
+    # an open expand batch is closed first, so its kept scenes never outlive the decision
+    assert code[:2] == ["end_batch()", "_new_epoch()"]
 
 
 def test_probe_refuses_di_while_di_is_disabled():
