@@ -232,6 +232,24 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         assert len(lines) <= 4 and all(len(ln) <= 33 for ln in lines), lines
 
 
+def test_practice_is_opt_in_and_only_pauses_the_human_clock():
+    panel = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    bot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    assert '"practice": false' in panel
+    assert "typeof(prefs.practice) == TYPE_BOOL" in panel
+    assert "prefs.practice = opts.clock.selected == 1" in panel
+    assert '"practice": prefs.practice' in panel
+    assert 'bot.begin_match(main, [false, true], bool(session.get("practice", false)))' in panel
+    assert 'p2_tag += "-Practice"' in panel
+    # The engine must receive the same ranked settings in both modes.
+    assert '"timer_mode": "chess"' in panel
+    assert "return human_untimed and not seats[id - 1]" in bot
+    assert "label.visible = not _untimed(id)" in bot
+    assert "var locked = _untimed(id) or lockin_tick[id - 1] == decision_tick" in bot
+    timeout = bot.split("func _on_clock_timeout(id):", 1)[1].split("func ", 1)[0]
+    assert timeout.index("_untimed(id)") < timeout.index("_timed_out(id)")
+
+
 def test_authored_docs_have_no_draft_or_internal_wording():
     readme = (MOD / "README.txt").read_text(encoding="utf-8")
     assert "No record of your games is kept." in readme

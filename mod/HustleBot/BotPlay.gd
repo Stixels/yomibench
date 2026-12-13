@@ -1,8 +1,8 @@
 extends Node
 # Godot 3.5 — HustleBot player controller (/root/HustleBot, attached by ModMain.gd).
 # Adds "Singleplayer (HustleBot)" to the main menu right under Singleplayer, with a settings panel
-# (your fighter, HustleBot's fighter, Difficulty, Bot mode, win estimate) and Start. Every match uses
-# the ranked rules and ranked chess clock. Launches via the game's own singleplayer setup flow, and
+# (clock, fighters, difficulty, bot mode, win estimate) and Start. Every match uses
+# ranked rules. Practice pauses your clock. Launches via the game's singleplayer setup flow, and
 # WsBot.gd drives HustleBot's seat through the local compiled engine (EngineHost.gd, 127.0.0.1 only).
 #
 # No script of the game is extended: the menu entry and UI layer are added at runtime.
@@ -118,6 +118,7 @@ var prefs = {
 	"p2": "Ninja",
 	"difficulty": "hustlebot",
 	"mode": "full",
+	"practice": false,
 	"show_estimate": false,
 	"p1_style_list": "",   # random style list picked with "?" ("" = none); the equipped style lives in playerdata
 }
@@ -206,6 +207,7 @@ func _load_cfg():
 			prefs.mode = "full"
 		if not (str(prefs.difficulty) in DIFFICULTY_KEYS):
 			prefs.difficulty = "hustlebot"
+		prefs.practice = typeof(prefs.practice) == TYPE_BOOL and prefs.practice
 		prefs.show_estimate = bool(prefs.show_estimate)
 		prefs.p1_style_list = str(prefs.p1_style_list)
 
@@ -322,7 +324,7 @@ func _maybe_begin_match(main, g):
 	bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S
 	_reset_results()
 	session_game = g.get_instance_id()
-	bot.begin_match(main, [false, true])
+	bot.begin_match(main, [false, true], bool(session.get("practice", false)))
 
 
 func _make_bot():
@@ -662,13 +664,8 @@ func _make_ui():
 	title.text = "You vs HustleBot"
 	title.align = Label.ALIGN_CENTER
 	box.add_child(title)
-	var rules = Label.new()
-	rules.text = "Ranked rules · 15-min chess clock"
-	rules.hint_tooltip = "Stage 600, ceiling 500, 3,000\nticks, 1.5 meter, sadness on.\n15-min chess clock, 15 s floor."
-	rules.mouse_filter = Control.MOUSE_FILTER_PASS
-	rules.align = Label.ALIGN_CENTER
-	rules.modulate = Color(1, 1, 1, 0.7)
-	box.add_child(rules)
+	opts["clock"] = _row(box, "Your clock:", ["Ranked (15 min)", "Practice (untimed)"],
+		"Ranked: 15 min, 15 s turn floor.\nPractice: take as long as needed.\nBot clock and rules stay ranked.")
 	box.add_child(HSeparator.new())
 	opts["fighters_1"] = _fighter_row(box, "You", 1, "Your fighter")
 	opts["fighters_2"] = _fighter_row(box, "HustleBot", 2, "HustleBot's fighter")
@@ -1941,6 +1938,7 @@ func _fill_panel():
 		panel_pick[side] = n if n in CHARS or n == RANDOM else CHARS[0]
 		opts["fighters_%d" % side][panel_pick[side]].pressed = true
 	opts.difficulty.select(max(0, DIFFICULTY_KEYS.find(str(prefs.difficulty))))
+	opts.clock.select(1 if prefs.practice else 0)
 	opts.mode.select(max(0, MODE_KEYS.find(str(prefs.mode))))
 	_sync_difficulty_items(_using_fallback())
 	var top = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)] == "hustlebot"
@@ -1956,6 +1954,7 @@ func _on_start_pressed():
 	if not _forced_fb_diff:
 		prefs.difficulty = DIFFICULTY_KEYS[max(0, opts.difficulty.selected)]
 	prefs.mode = MODE_KEYS[max(0, opts.mode.selected)]
+	prefs.practice = opts.clock.selected == 1
 	prefs.show_estimate = opts.show_estimate.pressed
 	_save_cfg()
 	var main = get_tree().current_scene
@@ -2005,6 +2004,7 @@ func _start(main):
 		"p2": pick[1],
 		"difficulty": str(prefs.difficulty),
 		"mode": str(prefs.mode),
+		"practice": prefs.practice,
 		"show_estimate": bool(prefs.show_estimate),
 	}
 	starting = true
@@ -2209,6 +2209,8 @@ func _autosave_replay(main, g):
 		return
 	var i = DIFFICULTY_KEYS.find(_difficulty())
 	var p2_tag = "HustleBot" if i <= 0 else "HustleBot-" + DIFFICULTY_NAMES[i]
+	if session.get("practice", false):
+		p2_tag += "-Practice"
 	# save_replay_mp returns void. Only confirm a file that actually exists.
 	var path = ""
 	if rm.has_method("generate_mp_replay_name"):
