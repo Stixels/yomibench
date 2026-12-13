@@ -52,7 +52,7 @@ def test_metadata_is_client_side_and_release_clean():
     assert meta["name"] == "HustleBot"
     assert meta["client_side"] is True
     assert meta["overwrites"] is False
-    assert meta["version"] == "0.5.0"
+    assert meta["version"] == "0.6.1"
     assert re.match(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", meta["version"])
     assert "test" not in meta["version"].lower()
     assert "TEST BUILD" not in meta["description"]
@@ -275,9 +275,8 @@ def test_difficulty_ladder_panel_wire_and_labels():
     assert "bot.engine_use_think_time = full" in botplay
     assert "bot.engine_difficulty = difficulty" in botplay
     assert "opts.mode.disabled = not top" in botplay
-    # Bottom bar and result card name the tier; the top tier keeps the plain "HustleBot" label.
+    # Status bar names the tier; the top tier keeps the plain "HustleBot" label.
     assert '_bar(_bot_label() + " vs you", right)' in botplay
-    assert 'opts.card_title.text = _bot_label() + " vs you"' in botplay
     assert 'return "HustleBot" if i <= 0 else "HustleBot (%s)" % DIFFICULTY_NAMES[i]' in botplay
     longest = max(len(f"HustleBot ({n}) vs you") for n in names[1:])
     assert longest <= 32  # status-bar half is 196 px on the 640x360 UI (31 chars measured 156 px)
@@ -301,8 +300,8 @@ def test_status_bar_sits_in_fixed_top_strip():
     assert "status_r.align" not in botplay
     assert "346" not in botplay and "_place_bar" not in botplay and "OptionsBar" not in botplay
     # Measured in Steam 1.11.0 at 640x360 the worst-case strings are 156 px / 146 px wide, inside 196 px.
-    # Still hidden under the HustleBot panel/card/start cover, Pause and 1.11 modals, and with the HUD hidden.
-    assert "if panel.visible or card.visible or start_cover.visible:" in botplay
+    # Still hidden under the HustleBot panel/start cover, Pause and 1.11 modals, and with the HUD hidden.
+    assert "if panel.visible or start_cover.visible:" in botplay
     assert "if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:" in botplay
     for modal in ("%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
                   "%ModWarningWindow"):
@@ -402,6 +401,35 @@ def test_builtin_fallback_host_and_wiring():
     # CoGen must check _alive() after every yield.
     cogen = (MOD / "fallback" / "CoGen.gd").read_text(encoding="utf-8")
     assert cogen.count('yield(p, "completed")') == cogen.count("if not _alive(g, host, ctx):")
+
+
+def test_results_belong_to_the_finished_match_and_use_only_visible_estimates():
+    text = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    live = text.split("func _bar_frame(main, g):", 1)[1].split("func _reset_results():", 1)[0]
+    end = text.split("func _end_frame(main, g):", 1)[1].split("func _autosave_replay", 1)[0]
+    assert live.index("if show_est and bot.shown_win_est != null") < live.index("plot.points.append")
+    assert "pending_win_est" not in text
+    assert "if plot.points.size() >= 2:" in text
+    assert "g.get_instance_id() == session_game" in end
+    assert "if not original or playback or not g.game_finished" in end
+    assert end.index("if not match_over_seen:") < end.index("_make_result_menu(main,")
+    assert "result_menu.visible = _hud_available(main)" in end
+    assert "plot.visible = result_menu.visible and graph_open" in end
+    assert not re.search(r"ReplayManager\.\w+\s*=(?!=)", text)
+    assert "plot.points.clear()" in text
+
+
+def test_post_match_menu_keeps_multiplayer_controls_isolated():
+    text = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
+    menu = text.split("func _make_result_menu(main, saved):", 1)[1].split("class EstimatePlot", 1)[0]
+    assert 'main.get_node_or_null("%PostGameButtons")' in menu
+    assert "result_menu = stock.duplicate(0)" in menu
+    assert 'again.connect("pressed", self, "_on_rematch_pressed")' in menu
+    assert 'leave.connect("pressed", self, "_on_main_menu_pressed")' in menu
+    assert "result_menu.move_child(graph, leave.get_index())" in menu
+    assert "main.ui_layer.add_child(result_menu)" in menu
+    assert "label.visible = saved" in menu
+    assert "Network." not in menu
 
 
 def test_completed_matches_autosave_replay_once():
