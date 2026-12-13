@@ -27,7 +27,8 @@ game length, starting meter, ceiling, ...), so a ranked-preset game replays and 
 ranked preset; a server that refuses them fails the record. Records without settings start on the server's defaults.
 A record whose candidate set the real game doesn't serve (GAME_SETS: set 6 is the simulator's only) is checked
 on exact inputs instead: a server on its default set, and at each decision the recorded picks' own
-{action, data, extra} go in through `step_raw`. Its state is still checked at every decision and its result at the
+{action, data, extra} go in through `step_raw` (with raw_option_by_id, so an option widget such as Ninja QuickSlash's
+Attack is checked against the item the record selected). Its state is still checked at every decision and its result at the
 end; only the candidate lists can't be (the game can't generate that set's).
 Matching records are saved as DIR/<stem>.replay.
 `--render` then encodes them with `yomibench render` (needs the game and a display; on a Mac, run
@@ -180,7 +181,10 @@ def replay(engine, head: dict, turns: list[dict], result: dict | None):
             raise Divergence(f"{where}: state differs:\n  " + "\n  ".join(diff))
         if raw:
             try:
-                obs = engine.step_raw([_spec(t["candidates"][s][t["picks"][s]]) for s in (0, 1)])
+                # raw_option_by_id: an option widget's data is checked against the panel's output for the recorded
+                # item, not its default item's. Ninja QuickSlash(Air)'s Attack ids 1-3 send name null / false / 0
+                # (Godot 3's flat OptionButton.items), which the default check refuses as not "No Attack"'s type.
+                obs = engine.step_raw([_spec(t["candidates"][s][t["picks"][s]]) for s in (0, 1)], raw_option_by_id=True)
             except EngineError as e:
                 raise Divergence(f"{where}: the real game refused the recorded inputs: {e}") from None
             continue

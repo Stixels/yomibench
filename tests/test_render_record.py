@@ -206,7 +206,7 @@ def test_only_nonstandard_match_settings_are_asked_for():
 def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
     """A set the game does not serve (e.g. a future set 7): no candidate check, the picks' own inputs through step_raw, state still
     checked at every decision."""
-    calls = []
+    calls, flags = [], []
 
     class RawEngine:
         def hello(self):
@@ -215,8 +215,9 @@ def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
         def new_match(self, *a, **k):
             return Observation(0, False, None, {"tick": 0, "players": []}, ((), ()))
 
-        def step_raw(self, inputs):
+        def step_raw(self, inputs, raw_option_by_id=False):
             calls.append(inputs)
+            flags.append(raw_option_by_id)
             return Observation(1, True, 0, {"tick": 10, "players": []}, ((), ()))
 
     head = {"characters": ["Cowboy", "Cowboy"], "seed": 1, "engine": {"candidate_set": "7", "candidate_rules": "x"}}
@@ -224,6 +225,7 @@ def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
     turns = [{"turn": 0, "state": {"tick": 0, "players": []}, "candidates": [[c], [dict(c, action="Grab")]], "picks": [0, 0]}]
     rr.replay(RawEngine(), head, turns, {"done": True, "winner": 0, "turns": 1, "hp": []})
     assert calls == [[c, dict(c, action="Grab")]]
+    assert flags == [True]  # option widgets checked by the recorded item (Ninja QuickSlash Attack ids 1-3)
     assert rr.exact_inputs(head) and not rr.exact_inputs({"engine": {"candidate_set": "5"}}) and not rr.exact_inputs({})
 
 
