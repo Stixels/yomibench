@@ -11,7 +11,7 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
 - Panel options (saved in user://hustlebot.cfg):
   - Difficulty: HustleBot (default; full strength, mixing its moves so it can't be read), then Hard, Intermediate,
     Casual and Beginner, each a step gentler. The lower tiers answer quickly on 1 low-priority thread. The status bar
-    and the post-match card name the tier you played (for example "HustleBot (Casual) vs you").
+    names the tier you played (for example "HustleBot (Casual) vs you").
   - Bot mode (HustleBot difficulty only): Full (default; keeps searching deeper while you decide, up to its
     ranked-clock budget, and stops when you lock in — deeper lookahead using up to 4 threads, with extra thinking
     threads at low priority and cores reserved for the game) or Light (stops right after its ~0.4 s base search and
@@ -27,9 +27,10 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
   chosen and waits for you, its clock is stopped. The status bar sits across the top of the screen between the
   fighter names, and hides automatically when Pause is open or the HUD is hidden.
 - After the match: completed matches autosave to YOMI Hustle's Replays -> Autosave list (just like online matches).
-  The post-match card offers Rematch (the same choices again), Change settings (returns directly to HustleBot's panel),
-  Main menu, or Hide (to watch the post-game replay). The game's own menus and Escape work as usual.
-- Matches started from the game's own Singleplayer are never touched: there the mod does nothing.
+  Rematch starts another match with the same settings. Quit returns to the main menu.
+  With Show win estimate enabled, Win graph appears after at least two estimates have been shown.
+  Move the pointer along the graph to inspect individual turns. Use Hide graph to close it.
+  Toggle HUD (F1 by default) hides or restores the menu and graph while the replay keeps playing.
 
 Singleplayer only. It refuses to run in online matches, lobbies, crossplay/LAN rooms, direct connect, spectating and
 replays, and it stops without another move if one of those starts. It plays the five base characters, on game version

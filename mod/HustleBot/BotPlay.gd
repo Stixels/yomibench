@@ -125,17 +125,16 @@ var session = {}
 var armed = false            # true while waiting for our panel-launched singleplayer match
 var starting = false         # true while stepping through Character Select
 var rematch = false
-var reopen_panel = false
 var menu_hidden_by_panel = false
-var card_hid_by_pause = false
 var ui = null
 var panel = null
 var start_cover = null
 var opts = {}
 var status_l = null
 var status_r = null
-var card = null
-var card_at = 0
+var result_menu = null
+var plot = null
+var graph_open = false
 var match_over_seen = false
 var session_game = 0
 var _fb_ui_active = false
@@ -250,8 +249,7 @@ func _process(_delta):
 		scene_id = sid
 		notice = null  # freed with the old scene
 		notice_until = 0
-		card.hide()
-		card_hid_by_pause = false
+		_reset_results()
 		menu_hidden_by_panel = false
 		if not starting:
 			start_cover.hide()
@@ -259,7 +257,6 @@ func _process(_delta):
 			armed = false
 			if not rematch:
 				session = {}
-		match_over_seen = false
 	if art_on and not panel.visible:
 		_art_close()
 	if style_menu.visible and not panel.visible:
@@ -323,7 +320,7 @@ func _maybe_begin_match(main, g):
 	bot.engine_cpu_mode = ("full" if full else "light")
 	bot.engine_show_estimate = show_est
 	bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S
-	match_over_seen = false
+	_reset_results()
 	session_game = g.get_instance_id()
 	bot.begin_match(main, [false, true])
 
@@ -484,9 +481,6 @@ func _menu_frame(main):
 	if rematch and single.is_visible_in_tree() and not starting:
 		rematch = false
 		_start(main)
-	elif reopen_panel and single.is_visible_in_tree() and not starting:
-		reopen_panel = false
-		_open_panel(main)
 
 
 func _other_screen_open(main):
@@ -763,41 +757,87 @@ func _make_ui():
 		if theme:
 			l.theme = theme
 		ui.add_child(l)
-	# Post-match result card.
-	card = PanelContainer.new()
-	if theme:
-		card.theme = theme
-	card.rect_position = Vector2(140, 214)
-	card.rect_min_size = Vector2(360, 0)
-	ui.add_child(card)
-	var cbox = VBoxContainer.new()
-	card.add_child(cbox)
-	opts["card_title"] = Label.new()
-	opts.card_title.align = Label.ALIGN_CENTER
-	cbox.add_child(opts.card_title)
-	var crow = HBoxContainer.new()
-	crow.alignment = BoxContainer.ALIGN_CENTER
-	crow.add_constant_override("separation", 8)
-	cbox.add_child(crow)
-	opts["rematch"] = Button.new()
-	opts.rematch.text = "Rematch"
-	opts.rematch.connect("pressed", self, "_on_rematch_pressed")
-	crow.add_child(opts.rematch)
-	opts["change_settings"] = Button.new()
-	opts.change_settings.text = "Change settings"
-	opts.change_settings.hint_tooltip = "Return to HustleBot's settings\npanel."
-	opts.change_settings.connect("pressed", self, "_on_change_settings_pressed")
-	crow.add_child(opts.change_settings)
-	var menu_btn = Button.new()
-	menu_btn.text = "Main menu"
-	menu_btn.connect("pressed", self, "_on_main_menu_pressed")
-	crow.add_child(menu_btn)
-	var hide_btn = Button.new()
-	hide_btn.text = "Hide"
-	hide_btn.hint_tooltip = "Hide this to watch the replay.\nEscape still opens Pause."
-	hide_btn.connect("pressed", card, "hide")
-	crow.add_child(hide_btn)
-	card.hide()
+	plot = EstimatePlot.new()
+	plot.theme = theme
+	plot.rect_position = Vector2(132, 77)
+	plot.rect_size = Vector2(376, 79)
+	ui.add_child(plot)
+	_reset_results()
+
+
+# Borrow the game's menu layout, never its multiplayer signals or scripts.
+func _make_result_menu(main, saved):
+	var stock = main.get_node_or_null("%PostGameButtons")
+	if stock == null or not stock.has_node("RematchButton") or not stock.has_node("QuitButton"):
+		return
+	result_menu = stock.duplicate(0)
+	result_menu.name = "HustleBotResults"
+	var again = result_menu.get_node("RematchButton")
+	var leave = result_menu.get_node("QuitButton")
+	var label = result_menu.get_node_or_null("Label")
+	if label != null:
+		label.visible = saved
+	again.show()
+	again.disabled = false
+	leave.show()
+	leave.disabled = false
+	if plot.points.size() >= 2:
+		var graph = again.duplicate(0)
+		graph.name = "WinGraph"
+		graph.text = "Win graph"
+		result_menu.add_child(graph)
+		result_menu.move_child(graph, leave.get_index())
+		graph.connect("pressed", self, "_toggle_graph", [graph])
+	again.connect("pressed", self, "_on_rematch_pressed")
+	leave.connect("pressed", self, "_on_main_menu_pressed")
+	# The HUD survives the replay's Game rebuild and follows Toggle HUD.
+	main.ui_layer.add_child(result_menu)
+	for button in result_menu.get_children():
+		if button is Button:
+			_menu_sounds(main, button)
+
+
+# One draw surface instead of hundreds of child nodes. Only values already
+# revealed by the delayed status display reach this plot.
+class EstimatePlot:
+	extends Control
+	var points = []
+	var cursor = -1
+
+	func _gui_input(event):
+		if event is InputEventMouseMotion or event is InputEventMouseButton:
+			var x = clamp((event.position.x - 8.0) / 359.0, 0.0, 1.0)
+			cursor = int(round(x * (points.size() - 1)))
+			update()
+
+	func _point(i):
+		return Vector2(8 + round(i * 359.0 / (points.size() - 1)), 62 - round(points[i].y * 40))
+
+	func _draw():
+		if points.size() < 2:
+			return
+		var f = get_font("font", "Label")
+		var sky = Color("#52b7ff")
+		var current = clamp(cursor, 0, points.size() - 1)
+		var value = "Turn %d    %d%%" % [points[current].x, round(points[current].y * 100)]
+		draw_rect(Rect2(0, 0, 376, 79), Color.black)
+		draw_string(f, Vector2(8, 15), "HustleBot win estimate")
+		draw_string(f, Vector2(368 - f.get_string_size(value).x, 15), value, sky)
+		draw_rect(Rect2(8, 22, 360, 41), Color("#090b10"))
+		for x in range(8, 368, 5):
+			draw_rect(Rect2(x, 42, 2, 1), Color("#444850"))
+		for i in range(1, points.size()):
+			draw_line(_point(i - 1), _point(i), sky)
+		var mark = _point(current)
+		draw_line(Vector2(mark.x, 22), Vector2(mark.x, 62), sky)
+		draw_rect(Rect2(mark - Vector2(1, 1), Vector2(3, 3)), Color.white)
+		var ticks = 3 if points.size() >= 4 else 1
+		for i in range(ticks + 1):
+			var idx = int(round(i * (points.size() - 1.0) / ticks))
+			var label = str(int(points[idx].x))
+			var width = f.get_string_size(label).x
+			var x = clamp(_point(idx).x - floor(width / 2), 8, 368 - width)
+			draw_string(f, Vector2(x, 74), label, Color("#aaaab0"))
 
 
 func _row(box, text, items, tip):
@@ -2070,7 +2110,7 @@ func _char_button(css, name):
 	return null
 
 
-# --- in-match status bar and post-match result card ---------------------------------------------------------------
+# --- in-match status bar and post-match menu ---------------------------------------------------------------
 
 # 1.11 modals that cover the match; the status bar hides under them like it does under Pause.
 const BAR_MODALS = ["%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog", "%OldVersionConfirmDialog",
@@ -2078,8 +2118,12 @@ const BAR_MODALS = ["%PausePanel", "%ReplayWindow", "%MissingCharConfirmDialog",
 
 
 func _bar_room(main):
-	if panel.visible or card.visible or start_cover.visible:
+	if panel.visible or start_cover.visible:
 		return false
+	return _hud_available(main)
+
+
+func _hud_available(main):
 	var ui_l = main.get("ui_layer")
 	if ui_l != null and is_instance_valid(ui_l) and not ui_l.visible:
 		return false
@@ -2100,31 +2144,54 @@ func _bar_frame(main, g):
 		var pct = int(round(clamp(float(bot.shown_win_est) * 100.0, 0.0, 100.0)))
 		var est_s = "est. %d%%" % pct
 		right = (right + " | " + est_s) if right != "" else est_s
+		# WsBot reveals the previous decision's estimate at the next turn.
+		var turn = bot.turn - 1
+		if turn > 0 and (plot.points.empty() or plot.points.back().x < turn):
+			plot.points.append(Vector2(turn, pct / 100.0))
 	_bar(_bot_label() + " vs you", right)
+
+
+func _reset_results():
+	session_game = 0
+	match_over_seen = false
+	graph_open = false
+	if is_instance_valid(result_menu):
+		result_menu.hide()
+		result_menu.queue_free()
+	result_menu = null
+	plot.hide()
+	plot.points.clear()
+	plot.cursor = -1
+
+
+func _toggle_graph(button):
+	graph_open = not graph_open
+	button.text = "Hide graph" if graph_open else "Win graph"
 
 
 func _end_frame(main, g):
 	_bar("", "")
-	var pp = main.get_node_or_null("%PausePanel")
-	var pause_open = pp != null and pp.is_visible_in_tree()
-	if pause_open and card.visible:
-		card.hide()
-		card_hid_by_pause = true
-	elif not pause_open and card_hid_by_pause:
-		card_hid_by_pause = false
-		card.show()
-	if session.empty() or not is_instance_valid(g) or not g.game_finished or g.get_instance_id() != session_game:
+	if session_game == 0 or not is_instance_valid(g):
+		return
+	var playback = ReplayManager.playback and ReplayManager.replaying_ingame
+	var original = g.get_instance_id() == session_game
+	if online_reason(main, false) != "" or (not original and not playback):
+		_reset_results()
 		return
 	if not match_over_seen:
+		if not original or playback or not g.game_finished or bot == null:
+			return
+		var reason = str(bot.result.get("why", ""))
+		if reason != "finished" and not reason.begins_with("forfeit"):
+			return
 		match_over_seen = true
-		_autosave_replay(main, g)
-		card_at = OS.get_ticks_msec() + 1500
-	if card_at > 0 and OS.get_ticks_msec() >= card_at:
-		card_at = 0
-		if not pause_open:
-			opts.card_title.text = _bot_label() + " vs you"
-			card.show()
-			opts.rematch.grab_focus()
+		var saved = _autosave_replay(main, g)
+		plot.cursor = plot.points.size() - 1
+		plot.update()
+		_make_result_menu(main, saved == true)
+	if is_instance_valid(result_menu):
+		result_menu.visible = _hud_available(main) and not panel.visible and not start_cover.visible
+		plot.visible = result_menu.visible and graph_open
 
 
 # Vanilla Singleplayer skips replay autosave (game.gd only autosaves multiplayer/spectated matches).
@@ -2142,7 +2209,12 @@ func _autosave_replay(main, g):
 		return
 	var i = DIFFICULTY_KEYS.find(_difficulty())
 	var p2_tag = "HustleBot" if i <= 0 else "HustleBot-" + DIFFICULTY_NAMES[i]
+	# save_replay_mp returns void. Only confirm a file that actually exists.
+	var path = ""
+	if rm.has_method("generate_mp_replay_name"):
+		path = "user://replay/autosave/" + rm.generate_mp_replay_name("You", p2_tag) + ".replay"
 	rm.save_replay_mp(md, "You", p2_tag)
+	return path != "" and File.new().file_exists(path)
 
 
 func _difficulty():
@@ -2164,23 +2236,13 @@ func _bar(l, r):
 
 
 func _on_rematch_pressed():
-	card.hide()
-	card_hid_by_pause = false
+	_reset_results()
 	rematch = true
 	Global.reload()
 
 
-func _on_change_settings_pressed():
-	card.hide()
-	card_hid_by_pause = false
-	session = {}
-	reopen_panel = true
-	Global.reload()
-
-
 func _on_main_menu_pressed():
-	card.hide()
-	card_hid_by_pause = false
+	_reset_results()
 	session = {}
 	Global.reload()
 
