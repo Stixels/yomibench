@@ -128,6 +128,33 @@ func _option(name, default):
 	return env if env != "" else default
 
 
+# Sets 2 and 4 are frozen on disk. Set 4's tokens are part of every rules hash.
+# Keep the adapted mod scripts loaded so YomiMatch's load() reuses them (including
+# their resource_path, which set 4 needs to find its rules). No game script is edited.
+var _legacy_generators = []
+
+
+func _prepare_legacy_generators():
+	var plot = preload("res://ui/XYPlot/XYPlot.tscn").instance()
+	var split_setter = plot.has_method("_update_value_impl")
+	plot.free()
+	if not split_setter:
+		return true
+	for name in ["Candidates2.gd", "Candidates4.gd"]:
+		var script = load(dir + "/" + name)
+		if script == null:
+			return false
+		var source = script.source_code
+		# Every setter in these two files passes the original third argument, ignore_snap.
+		if source.count(".update_value(") != (4 if name == "Candidates2.gd" else 5):
+			return false
+		script.source_code = source.replace(".update_value(", "._update_value_impl(")
+		if script.reload() != OK:
+			return false
+		_legacy_generators.append(script)
+	return true
+
+
 func _boot():
 	# Let the game's own autoloads and main scene finish starting, then drop the main menu.
 	for _i in range(5):
@@ -136,6 +163,10 @@ func _boot():
 	if scene:
 		scene.queue_free()
 	yield(get_tree(), "idle_frame")
+	if not _prepare_legacy_generators():
+		_log("YOMIBENCH_ERROR could not adapt legacy candidate generators for XYPlot")
+		get_tree().quit(4)
+		return
 	MatchScript = load(dir + "/YomiMatch.gd")
 	match_settings = _standard_settings()
 	# Over the text with line endings normalized: a Windows checkout has CRLF, the same code elsewhere LF.

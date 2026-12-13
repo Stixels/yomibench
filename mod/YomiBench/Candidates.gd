@@ -760,7 +760,7 @@ func _di_values():
 	for v in DI_VALUES:
 		dn.reset()
 		if v[0] != 0 or v[1] != 0:
-			dn.update_value(Vector2(v[0] * f, v[1]) / 100.0 * dn.panel_radius, false, true)
+			_xy_update(dn, Vector2(v[0] * f, v[1]) / 100.0 * dn.panel_radius, true)
 		var d = dn.get_data().duplicate()
 		if int(d.x) != int(v[0] * f) or int(d.y) != int(v[1]):
 			push_error("YomiBench: DI wheel read back %s for %s" % [str(d), str(v)])
@@ -1522,7 +1522,7 @@ func _apply(w, v):
 	var n = w.node
 	match w.kind:
 		"xy":
-			n.update_value(v, false, true)
+			_xy_update(n, v, true)
 		"8way":
 			n.set_dir(v)
 		"slider", "count":
@@ -1539,7 +1539,7 @@ func _restore(w, saved):
 	var n = w.node
 	match w.kind:
 		"xy":
-			n.update_value(saved, false, true)
+			_xy_update(n, saved, true)
 		"8way":
 			if saved != null:
 				n.set_dir(saved, true)
@@ -1558,6 +1558,14 @@ func _restore(w, saved):
 
 const XYPlotScene = preload("res://ui/XYPlot/XYPlot.tscn")
 var di_node = null       # a stand-in DI wheel (ActionButtons' DI is a default XYPlot)
+
+
+# From 1.11.1 the public XYPlot setter no longer accepts ignore_snap.
+static func _xy_update(node, point, ignore_snap):
+	if node.has_method("_update_value_impl"):
+		node._update_value_impl(point, false, ignore_snap)
+	else:
+		node.update_value(point, false, ignore_snap)
 
 
 func _ensure_di():
@@ -1823,7 +1831,7 @@ func _probe(spec):
 		dn.reset()
 		var v = spec.di
 		var p = Vector2(float(v.get("x", 0)), float(v.get("y", 0))).limit_length(1.0) * dn.panel_radius
-		dn.update_value(p, false, v.get("snap", false) != true)
+		_xy_update(dn, p, v.get("snap", false) != true)
 		di = dn.get_data()
 		if (di.x != 0 or di.y != 0) and not fighter.di_enabled:
 			return {"error": "DI is disabled"}  # as step_raw refuses it (YomiMatch._raw_input)
@@ -1843,7 +1851,7 @@ func _set_widget(w, v, click):
 			if typeof(v) != TYPE_DICTIONARY:
 				return "xy value must be {x, y}"
 			var p = Vector2(float(v.get("x", 0)), float(v.get("y", 0))).limit_length(1.0) * n.panel_radius
-			n.update_value(p, false, v.get("snap", false) != true)
+			_xy_update(n, p, v.get("snap", false) != true)
 			if click:
 				n.emit_signal("data_changed")
 		"8way":
@@ -2635,7 +2643,7 @@ func _aim_step7(w, a, digit, level):
 			np = Vector2(px / length * l2, py / length * l2)
 		else:
 			return false
-		n.update_value(np, false, true)
+		_xy_update(n, np, true)
 	elif w.kind in ["slider", "count"]:
 		var rn = _range_node(w)
 		var v = rn.value

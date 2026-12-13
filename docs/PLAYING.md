@@ -1,9 +1,12 @@
 # Play against HustleBot
 
 Play an offline singleplayer match against **HustleBot** inside your own copy of *Your Only Move Is HUSTLE*
-(version 1.11.0) — on **Windows** and **Linux / Steam Deck** with the bundled offline compiled engine (all 5 tiers),
+(version 1.11) — on **Windows** and **Linux / Steam Deck** with the bundled offline compiled engine (all 5 tiers),
 or in built-in pure-GDScript mode (up to *Intermediate*, zero external binaries, intended for mod.io, macOS, and
 Android/mobile as well as desktop).
+
+On Windows, HustleBot 0.6.1 also starts and plays on 1.11.2 hotfix 1. The bundled engine still reports
+1.11.0 for its simulation rules.
 
 > **Coming to Steam Workshop and mod.io.** The MIT-licensed GDScript front-end lives in
 > [mod/HustleBot/](../mod/HustleBot/). The Steam Workshop package will bundle the offline compiled engine (all 5 tiers)
@@ -49,7 +52,7 @@ Android/mobile as well as desktop).
   rooms, direct connect, spectating, or replays, and stops immediately if one starts. Regular Singleplayer matches are
   never touched.
   Communication stays on `127.0.0.1` only — zero internet traffic, zero telemetry, and no game records saved.
-- **Characters & other mods:** Plays the five base characters on game version 1.11.0. Client-side mods (menus,
+- **Characters & other mods:** Plays the five base characters. Client-side mods (menus,
   stages, Character Codex Library) and custom character mods can stay installed; HustleBot turns itself off while
   another gameplay mod is active (or a disabled mod overwrites game files), and its panel lists every incompatible mod
   at once (**View all N mods...** with **Copy list** when there are more than three). **Disable N mods** switches the
