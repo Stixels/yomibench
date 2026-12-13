@@ -267,7 +267,7 @@ def drop_sampled_starts(chunks: dict[str, list[Any]], sampled_of: Any, log: Any 
 
 
 # --- held-out human tests ------------------------------------------------------------------------
-# Human-vs-bot games (yomibench.human_play) are a held-out human test: they
+# Human-vs-bot games are a held-out human test: they
 # never enter training or a gate's game set. Their records say so in the header (`arm`), and the
 # folder they're written to carries a marker file, so the guards below catch them by either route.
 

@@ -26,8 +26,8 @@ a candidate with that value (no `offered`: quick turns' option lists aren't read
 Taper rule: a type or option value has caught up when `after` >= --min-positions and, on at least
 --min-error-positions valued positions, its mse <= --error-ratio x common (the character's common
 types). DI (`extra.DI`, a fixed grid offered with many types) is judged once per character per DI value, its
-counts pooled over every move type, instead of per type x value. When every legal type, legal option value and DI value of a character has caught up, the JSON's `taper[character]` is {"tapered": true, "floor": --floor}; the
-round-3 worker reads it from the hub (`--hub URL` PUTs the JSON as r3-move-coverage.json) and a
+counts pooled over every move type, instead of per type x value. When every legal type, legal option value and DI value of a character has caught up, the JSON's `taper[character]` is {"tapered": true, "floor": --floor};
+workers read it from the shared hub (`--hub URL` PUTs the JSON as COVERAGE_HUB_NAME) and a
 tapered character keeps least-tried exploration in a seeded share `floor` of its games, never zero.
 Outputs PREFIX.md and PREFIX.json (default: the markdown on stdout). Outcomes are reported, never
 used as targets.
@@ -54,7 +54,7 @@ from yomibench.least_tried import (COVERAGE_HUB_NAME, MODE, TAPER_DEFAULTS, cand
 
 FIELDS = ("legal", "offered", "picked", "explored", "least_tried", "after", "mse_n", "mse_sum")
 # DI is a fixed grid of directions offered with many move types: for the taper each DI value is judged once per
-# character, its counts pooled over every move type, not per move type x value (user decision 2026-11-18).
+# character, its counts pooled over every move type, not per move type x value.
 DI_OPTION = "extra.DI"
 
 

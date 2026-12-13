@@ -1,34 +1,39 @@
-"""Build the static site: the Arena (home), History, the Record book, Replays, the Lab and Get started, every page at
-its own URL.
+"""Build the static site: the Arena (home), Replays, HustleBot's journey with its record book, and Enter a bot, every
+page at its own URL.
 
     python site/build.py --releases DIR [--docs docs] [--arena arena] [--out _site] [--site-url URL]
-    python site/build.py --releases DIR --spa FILE      # one-file preview with hash routes (#history-records)
+    python site/build.py --releases DIR --spa FILE      # one-file preview with hash routes (#hustlebot-records)
 
 DIR holds each release's files (gen-N.json, its videos and their poster stills), as the Pages workflow downloads
-them; `arena` holds the Arena's data (settings.json, bots.json, results/*.jsonl; see arena/README.md).
+them; `arena` holds the Arena's data (settings.json, spec.json, house.json, bots.json, submit.json, results/*.jsonl;
+see arena/README.md).
 
 Routes (pretty URLs: each is a folder with an index.html; links between pages are relative, so the site works under
 any base path; --site-url adds canonical links and the 404 page's base):
 
-    /                       the Arena (not open yet): the current best HustleBot, the house ladder, its matchup chart
-    /history/               the climb: rating and promotion margin by generation, and every generation in order
-    /history/records/       the record book: longest game, quickest knockout, biggest comeback, closest promotion...
-    /replays/               every published replay, filterable by generation, matchup, moment and result
-    /bots/g13/              a bot's page; for a house generation it is also its showcase (Arena entries use their name)
-    /lab/  /lab/how-it-works/  /lab/training/  /lab/mod/  /lab/writeups/NAME/
-    /get-started/  /get-started/setup/  /submit/ (submissions paused: a short note)  /play/
+    /                         the Arena: the current best HustleBot (the showcase hero), this era's Arena ladder with
+                              a seat to enter while submissions are open, and the champion's replays
+    /replays/                 every published replay, filterable by generation, matchup, moment and result
+    /bots/g13/                a bot's page; for a house generation it is also its showcase (Arena entries use their name)
+    /hustlebot/               HustleBot's journey: the climb, the house ladder, the promotion margins, every generation
+    /hustlebot/records/       the record book: longest game, quickest knockout, biggest comeback, closest promotion...
+    /hustlebot/how-it-works/  /hustlebot/writeups/NAME/
+    /enter/                   Enter a bot: the steps from a copy of the game to an entry, the era's rules, questions
+    /enter/setup/  /enter/training/  /submit/ (the Hugging Face form; a short note while closed)
+    /play/                    Electric mod preview, or the legacy guide when PLAY_PUBLIC is enabled
 
-Pages that moved keep their URL as a redirect: /arena/ (the home page), /lab/generations/ (History), /lab/showcase/
-(the newest generation's page) and /lab/showcase/gN/ (/bots/gN/).
+Pages that moved keep their URL as a redirect: /arena/ (the home page), /history/ and /lab/ (HustleBot's journey),
+/history/records/ and /lab/records/, /lab/how-it-works/ and /lab/mod/, /lab/training/, /get-started/ (Enter a bot),
+/get-started/setup/, /lab/generations/, /lab/showcase/ (the newest generation's page) and /lab/showcase/gN/.
 
 The one-file preview (--spa) holds every route and shows the one named by the URL's hash, the path with slashes as
-hyphens (/history/records/ is #history-records; / is #arena); the back and forward buttons work.
+hyphens (/hustlebot/records/ is #hustlebot-records; / is #arena); the back and forward buttons work.
 
 Ratings: Bradley-Terry over every head-to-head (the house generations' promotion tests and anchor results from the
 releases, and the Arena's rated matches), Elo-like scale with the oldest generation at 0, 95% intervals from a
-parametric bootstrap (each resample refit from the point estimate until it converges). The hero's video is the longest
-game between the two best bots (by turns when every candidate game records them, else by video length). A change of
-settings preset or candidate set starts a new era.
+parametric bootstrap (each resample refit from the point estimate until it converges). The hero's video is the top bot's
+closest win against the second-best bot (or the top bot's closest win if none is against #2). A change of settings
+preset or candidate set starts a new era.
 """
 from __future__ import annotations
 
@@ -36,29 +41,33 @@ import argparse
 import datetime
 import hashlib
 import html
+import importlib.util
 import json
 import math
 import random
 import re
 import shutil
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
+# Controls the legacy PLAYING.md guide. Electric has its own preview and store links in electric_site.py.
+PLAY_PUBLIC = False
 # Public docs and where they live on the site.
-DOC_ROUTES = {"SETUP.md": "/get-started/setup/", "TRAINING.md": "/lab/training/", "METHODOLOGY.md": "/lab/how-it-works/",
-              "PLAYING.md": "/play/", "MOD.md": "/lab/mod/"}
+DOC_ROUTES = {"SETUP.md": "/enter/setup/", "TRAINING.md": "/enter/training/", "METHODOLOGY.md": "/hustlebot/how-it-works/",
+              **({"PLAYING.md": "/play/"} if PLAY_PUBLIC else {})}
 REPO = "https://github.com/Stixels/yomibench"
-NAV = [("/", "Arena", "arena"), ("/history/", "History", "history"), ("/replays/", "Replays", "replays"),
-       ("/lab/", "Lab", "lab"), ("/play/", "Play", "play")]
-LAB_NAV = [("/lab/", "Overview"), ("/lab/how-it-works/", "How it works"), ("/lab/training/", "Training"),
-           ("/lab/mod/", "The game mod")]
-HISTORY_NAV = [("/history/", "The climb"), ("/history/records/", "Record book"), ("/replays/", "All replays")]
+NAV = [("/", "Arena", "arena"), ("/replays/", "Replays", "replays"), ("/hustlebot/", "HustleBot", "hustlebot")] + \
+    ([("/play/", "Play", "play")] if PLAY_PUBLIC else [])
+# The Lab is HustleBot's own story: the climb, how it works, the record book.
+LAB_NAV = [("/hustlebot/", "The climb"), ("/hustlebot/how-it-works/", "How it works"), ("/hustlebot/records/", "Record book")]
+# Building a bot for the Arena, in the order a builder needs it.
+ENTER_NAV = [("/enter/", "Overview"), ("/enter/setup/", "Setup"), ("/enter/training/", "Training"),
+             ("/submit/", "Submit")]
 FONTS = ("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700"
          "&family=JetBrains+Mono:wght@500&display=swap")
-ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' "
-        "height='32' rx='7' fill='%23c2410c'/%3E%3Cpath d='M9 9l7 8 7-8M16 17v7' stroke='white' stroke-width='3.2' "
-        "fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+ICON = "hustlebot.svg"
 # Credits, in the user's own words and names (README.public.md and README.md carry the same text).
 CREDITS = ('<section class="credits"><h2>Credits</h2>'
            '<p><b>Ivy Sly</b>, developer of <i>Your Only Move Is HUSTLE</i>, for permission to build this project, including a Rust rewrite of the engine.</p>'
@@ -90,8 +99,8 @@ def rel_to(here: str, path: str) -> str:
 def resolve(text: str, here: str, spa: bool) -> str:
     def link(m):
         path, anchor = m.group(1).partition("#")[::2]
-        if spa:
-            return "#" + hash_of(path)
+        if spa:  # a section rides along after "~" (#enter~format): the router scrolls to it once the page is shown
+            return "#" + hash_of(path) + (f"~{anchor}" if anchor else "")
         return rel_to(here, path) + (f"#{anchor}" if anchor else "")
     text = re.sub(r"@@L:([^@]*)@@", link, text)
     return re.sub(r"@@M:([^@]*)@@", lambda m: ("media/" if spa else rel_to(here, "/media/")) + m.group(1), text)
@@ -127,7 +136,7 @@ def bot_route(bot: str) -> str:
 
 
 def spec_hash(spec: dict) -> str:
-    """The Arena spec's identity (as tools/arena_run.py computes it): sha256 of its canonical JSON without `notes`."""
+    """The Arena spec's identity: sha256 of its canonical JSON without `notes`."""
     body = {k: v for k, v in spec.items() if k != "notes"}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
 
@@ -180,11 +189,13 @@ def baselines(rels: list[dict]) -> dict[str, list[tuple[int, float, int]]]:
 
 
 # --- ratings ---------------------------------------------------------------------------------------------------
-WEIGHTS_LAG = 2  # HustleBot's weights are published this many generations behind the current best
-ARENA_ONLY_GAMES = 100  # per bot, in the current spec's era, before the Arena rates on its own games alone
+PUBLIC_WEIGHTS_MAX_GEN = 20  # public starter weights stop at gen-20; gen-21+ keep their weights private
 # When each Arena spec's rating era started, and the spec it replaced: {spec hash: (date, previous spec hash)}.
 # b33e39c692b8 and ea7c0f29f0cf (both Nov 20) played no rated games, so the era after f6910abccc01 starts here.
-ERA_STARTS = {"d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01")}
+ERA_STARTS = {
+    "d9feb02ae9da": ("Nov 20, 2026", "f6910abccc01"),
+    "6b8476ce4a57": ("Dec 3, 2026", "d9feb02ae9da"),  # Era 2 (full search, before its first rated game)
+}
 PRIOR_GAMES = 2  # each player also drew this many games against a fixed reference: keeps a perfect score finite
 BOOTSTRAPS = 200
 
@@ -305,22 +316,62 @@ def games(rels: list[dict], media: Path) -> list[dict]:
     return out
 
 
+SAFE_MEDIA_FILE = re.compile(r"^[A-Za-z0-9._-]+\.mp4$")
+
+
+def _safe_media_file(name: object) -> str | None:
+    if isinstance(name, str) and Path(name).name == name and SAFE_MEDIA_FILE.fullmatch(name):
+        return name
+    return None
+
+
+def arena_games(manifests: list[dict], media: Path) -> list[dict]:
+    """Published Arena match videos from `arena-*.json` release manifests, shaped like `games()`."""
+    out = []
+    seen_ids: set[str] = set()
+    for m in manifests:
+        for k, v in enumerate(m.get("videos") or []):
+            if not isinstance(v, dict):
+                continue
+            bot, opp = v.get("bot"), v.get("opponent")
+            fname = _safe_media_file(v.get("file"))
+            if not (isinstance(bot, str) and bot and isinstance(opp, str) and opp and fname):
+                continue
+            poster = Path(fname).with_suffix(".jpg").name
+            slug = re.sub(r"[^a-z0-9._-]", "-", bot.lower())
+            vid_id = f"arena-{slug}-{k + 1}"
+            n = 2
+            while vid_id in seen_ids:
+                vid_id = f"arena-{slug}-{k + 1}-{n}"
+                n += 1
+            seen_ids.add(vid_id)
+            out.append({
+                **v,
+                "file": fname,
+                "gen": None,
+                "arena": True,
+                "group": v.get("group") or "featured",
+                "bots": (bot, opp),
+                "seconds": mp4_seconds(media / fname),
+                "id": vid_id,
+                "poster": poster if (media / poster).exists() else None,
+            })
+    return out
+
+
 def showcase_match(board: list[str], vids: list[dict]) -> tuple[dict | None, str]:
-    """The hero game: the longest game between the two best bots (or, with no game between them, the best bot's
-    longest), and a line saying why it was picked."""
+    """The hero game: the top bot's closest win against the second-best bot (or, with no closest win against them,
+    the top bot's closest win), and a line saying why it was picked."""
     if not board or not vids:
         return None, ""
     top = set(board[:2])
-    pool = [v for v in vids if set(v["bots"]) == top] if len(top) == 2 else []
-    why = "The longest published replay between the two top-rated bots" if pool else ""
-    if not pool:
-        pool = [v for v in vids if board[0] in v["bots"]]
-        why = "The longest published replay of the top-rated bot"
-    if not pool:
-        return None, ""
-    if all(v.get("turns") for v in pool):
-        return max(pool, key=lambda v: v["turns"]), why
-    return max(pool, key=lambda v: v.get("seconds") or 0), why
+    closest = [v for v in vids if v.get("slot") == "closest win" and v["bots"][0] == board[0]]
+    between = [v for v in closest if len(top) == 2 and set(v["bots"]) == top]
+    if between:
+        return between[0], "The closest win between the two top-rated bots"
+    if closest:
+        return closest[0], "The closest win of the top-rated bot"
+    return None, ""
 
 
 def turns_of(v) -> int | None:
@@ -334,13 +385,46 @@ def clock(s):
     return "" if not s else f"{int(s) // 60}:{int(s) % 60:02d}"
 
 
-SLOTS = {"longest win": "Longest win", "biggest win": "Biggest win", "comeback": "Best comeback", "worst loss": "Worst loss"}
+# The featured games' first slot is "closest win" for newer generations; older generations' releases keep "longest win".
+SLOTS = {"closest win": "Closest win", "longest win": "Longest win", "biggest win": "Biggest win",
+         "comeback": "Best comeback", "worst loss": "Worst loss"}
+
+
+def lead_slot(vs) -> str:
+    """The featured set's first slot, as copy, from the slots these videos actually use (both on a mixed list)."""
+    used = {v.get("slot") for v in vs}
+    return " or ".join(k for k in ("closest win", "longest win") if k in used) or "closest win"
 
 
 def sides(v) -> tuple[str, str]:
     """(the new generation's character, its opponent's), from the matchup (P1 first) and the side it played."""
     a, _, b = (v.get("matchup") or "").partition(" vs ")
     return (b, a) if (v.get("new_side") or "").startswith("right") else (a, b)
+
+
+def featured_scope(vs) -> str:
+    """Whether a featured set is Cowboy-mirror only (g1-g24) or drawn across every matchup (g25+)."""
+    return "Cowboy mirror games" if vs and all(sides(v) == ("Cowboy", "Cowboy") for v in vs) else "Featured games"
+
+
+def cast_title(cast) -> str:
+    """The cast games' heading: older generations played Cowboy against each character; newer ones play each
+    character (against any) themselves."""
+    return "Cowboy vs the cast" if all(sides(v)[0] == "Cowboy" for v in cast) else "Playing the cast"
+
+
+def cast_copy(vids) -> str:
+    """What the cast games are, for the Replays lead: Cowboy against each character from g10 on, and each character
+    played by the new generation from the first release that has those."""
+    cast = [v for v in vids if v.get("group") == "cast"]
+    own = sorted({v["gen"] for v in cast if sides(v)[0] != "Cowboy"})
+    old = any(sides(v)[0] == "Cowboy" for v in cast)
+    if own and old:
+        return (f"from g10 on, Cowboy against the rest of the cast, and from g{own[0]} on, the new generation playing "
+                f"each of the other characters (against any)")
+    if own:
+        return "the new generation playing each of the other characters (against any)"
+    return "from g10 on, Cowboy against the rest of the cast"
 
 
 def by_seat(v) -> list[tuple[str, str, str]]:
@@ -411,6 +495,10 @@ def kcount(n) -> str:
     return "—" if not n else (f"{n / 1000:.0f}k" if n >= 10000 else f"{n:,}")
 
 
+def _pos_int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
 def big_count(n) -> str:
     return f"{n / 1e6:.2f}M" if n >= 1e6 else kcount(n)
 
@@ -449,22 +537,17 @@ def badge(bot: str, cur_era: bool = False, champ: bool = False) -> str:
 
 # Prompts a visitor pastes into a coding agent (Claude Code, Codex, Cursor...). They point the agent at the repo's
 # own guides rather than restating them, so they stay right when a command changes.
-PROMPT_START = f"""Help me train a bot for yomibench. yomibench is an open-source bot arena \
-for the game Your Only Move Is HUSTLE: {REPO}
+PROMPT_START = f"""Help me build a bot for the yomibench Arena. yomibench is an open-source bot arena for the game Your Only Move Is HUSTLE: {REPO}
 
 Work from the project's own guides; don't guess commands.
 
-1. Check what I need: git, Python 3.11 or newer, uv, and the game installed through Steam (the repository's \
-docs/SETUP.md says which versions and systems work). Tell me what's missing and how to install it.
-2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two \
-commands joined with &&). Read README.md, docs/SETUP.md and docs/TRAINING.md.
-3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything \
-fails.
-4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until \
-it promotes a first model of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs \
-copies of the game in the background.
+1. Check what I need: git, Python 3.11 or newer, uv, and the game installed through Steam (the repository's docs/SETUP.md says which versions and systems work). Tell me what's missing and how to install it.
+2. Clone the repository, then change into the clone as a separate command (Windows PowerShell may not run two commands joined with &&). Read README.md, docs/SETUP.md, docs/TRAINING.md and docs/SUBMIT.md, and arena/spec.json for the candidate set the Arena plays.
+3. Install with `uv sync --extra train --extra test` and run the tests (`uv run pytest -q`). Tell me if anything fails.
+4. Before you start training, tell me how much of my PC it will use (cores and memory) and roughly how long until it promotes a first value net of my own (the loop keeps going until I stop it), and wait for my go-ahead. Training runs copies of the game in the background.
+5. Once there are a few cycles of self-play and a promoted value net, run the submission checks on your value net, as docs/TRAINING.md says. Keep my network local until I submit it.
 
-Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to GitHub myself."""
+Explain each step in plain words. Never ask me for passwords or tokens; I'll sign in to Hugging Face and submit it myself."""
 
 
 COPY_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><g class="cp"><rect x="8" y="8" width="14" height="14" rx="2"/>'
@@ -522,17 +605,132 @@ def ci_text(bot, ci, base_bot) -> str:
 
 def arena_matchups(rows: list[dict], bot: str) -> dict[str, tuple[float, int]]:
     """A bot's record by character matchup in the Arena's rows, its own character first: {"X vs Y": (score, games)}."""
-    acc: dict[str, list[float]] = {}
+    return arena_matchups_by_opp(rows, bot)[0]
+
+
+def arena_matchups_by_opp(rows: list[dict], bot: str) -> tuple[dict[str, tuple[float, int]], dict[str, dict[str, tuple[float, int]]]]:
+    """Return `(all_matchups, by_opponent)` for `bot` in Arena `rows`, `bot`'s character first."""
+    acc_all: dict[str, list[float]] = {}
+    acc_opp: dict[str, dict[str, list[float]]] = {}
     for r in rows:
         if bot not in (r["a"], r["b"]):
             continue
+        opp = r["b"] if r["a"] == bot else r["a"]
+        bo = acc_opp.setdefault(opp, {})
         for k, m in (r.get("matchups") or {}).items():
             x, _, y = k.partition(" vs ")
             key, s = (k, m["score"]) if r["a"] == bot else (f"{y} vs {x}", 1 - m["score"])
-            a = acc.setdefault(key, [0.0, 0])
-            a[0] += s * m["games"]
-            a[1] += m["games"]
-    return {k: (w / n, n) for k, (w, n) in sorted(acc.items()) if n}
+            g = int(m.get("games") or 0)
+            if g <= 0:
+                continue
+            for target in (acc_all, bo):
+                a = target.setdefault(key, [0.0, 0])
+                a[0] += s * g
+                a[1] += g
+    all_map = {k: (w / n, int(n)) for k, (w, n) in sorted(acc_all.items()) if n}
+    opp_maps = {
+        o: {k: (w / n, int(n)) for k, (w, n) in sorted(d.items()) if n}
+        for o, d in sorted(acc_opp.items(), key=lambda kv: (-sum(v[1] for v in kv[1].values()), kv[0]))
+        if any(v[1] for v in d.values())
+    }
+    return all_map, opp_maps
+
+
+def arena_heatmap(mus: dict[str, tuple[float, int]], me: str, opp_label: str, name: str) -> str:
+    """5x5 color-coded heatmap + right-hand Overall column for a bot's Arena character matchups."""
+    if not mus:
+        return ""
+    firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
+    seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
+    if not firsts or not seconds:
+        return ""
+    thin_below = 8
+    any_thin = False
+    head = "".join(f'<th scope="col">{esc(c)}</th>' for c in seconds) + '<th scope="col">Overall</th>'
+    body = []
+    all25 = []
+    for a in firsts:
+        cells = []
+        row_w, row_n = 0.0, 0
+        for b in seconds:
+            m = mus.get(f"{a} vs {b}")
+            if not m:
+                cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                continue
+            s, n = float(m[0]), int(m[1])
+            row_w += s * n
+            row_n += n
+            all25.append(s)
+            is_thin = n < thin_below
+            any_thin = any_thin or is_thin
+            k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))
+            tip = f"{me} scored {pct(s)}\n{me} as {a} vs {opp_label} as {b}\n{n} games"
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
+            cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                         f'<b>{round(100 * s)}</b><small>{n}</small></td>')
+        if row_n:
+            rs = row_w / row_n
+            rk = min(100, round(100 * abs(rs - 0.5) / 0.3))
+            rtip = f"{me} as {a} overall {100 * rs:.1f}% vs {opp_label}\n{row_n} games"
+            rcls = f'hmc {"pos" if rs >= 0.5 else "neg"}{" strong" if rk >= 55 else ""}'
+            cells.append(f'<td class="{rcls}" style="--k:{rk}%" tabindex="0" data-tip="{esc(rtip)}">'
+                         f'<b>{100 * rs:.1f}</b><small>{row_n}</small></td>')
+        else:
+            cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+        body.append(f'<tr><th scope="row">{esc(a)}</th>{"".join(cells)}</tr>')
+    corner = f'<span class="axes">{esc(me)} ↓ · {esc(opp_label)} →</span>'
+    thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
+    u25_key = (f'<span class="u25key">Uniform-25: <b>{pct(sum(all25) / 25)}</b></span>'
+               if len(all25) == 25 else "")
+    legend = (f'<div class="hmlegend"><span>{esc(opp_label)} better</span><i class="ramp" aria-hidden="true"></i>'
+              f'<span>{esc(me)} better</span>{thin_key}{u25_key}</div>')
+    return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
+            f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
+
+
+def arena_h2h_matrix(era_board: list[str], era_res: list[tuple[str, str, float, int]]) -> str:
+    """Compact N x N color-coded head-to-head matrix for rated Arena bots on the Arena home page."""
+    if len(era_board) < 2 or not era_res:
+        return ""
+    acc: dict[tuple[str, str], list[float]] = {}
+    for a, b, s, n in era_res:
+        if n <= 0:
+            continue
+        t1 = acc.setdefault((a, b), [0.0, 0])
+        t1[0] += s * n
+        t1[1] += n
+        t2 = acc.setdefault((b, a), [0.0, 0])
+        t2[0] += (1 - s) * n
+        t2[1] += n
+    bots = [b for b in era_board if any(acc.get((b, o), [0, 0])[1] > 0 for o in era_board if o != b)]
+    if len(bots) < 2:
+        return ""
+    head = "".join(f'<th scope="col">{esc(short(b))}</th>' for b in bots)
+    body = []
+    for a in bots:
+        cells = []
+        for b in bots:
+            if a == b:
+                cells.append('<td class="hmc none" aria-label="same bot">—</td>')
+                continue
+            w, n = acc.get((a, b), [0.0, 0])
+            if not n:
+                cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                continue
+            s = w / n
+            k = min(100, round(100 * abs(s - 0.5) / 0.3))
+            tip = f"{short(a)} scored {pct(s)} vs {short(b)}\n{int(n):,} Arena games"
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" strong" if k >= 55 else ""}'
+            cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                         f'<b>{round(100 * s)}</b><small>{int(n)}</small></td>')
+        body.append(f'<tr><th scope="row">{esc(short(a))}</th>{"".join(cells)}</tr>')
+    legend = ('<div class="hmlegend"><span>Column better</span><i class="ramp" aria-hidden="true"></i>'
+              '<span>Row better</span></div>')
+    return (f'<section class="h2h"><div class="sechead"><div><p class="eyebrow">Head-to-head</p>'
+            f'<h2>Arena matchup matrix</h2></div><span class="small">Row bot\'s score against column bot across '
+            f'rated Arena games</span></div><div class="hm-wrap"><table class="hm" aria-label="Arena head-to-head '
+            f'matrix"><thead><tr><th><span class="axes">Row ↓ · Opp →</span></th>{head}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>{legend}</div></section>')
 
 
 CHARACTERS = ("Cowboy", "Ninja", "Wizard", "Mutant", "Robot")
@@ -626,6 +824,8 @@ def bot_link(bot):
 
 
 def subnav(items, active: str, name: str) -> str:
+    """A section's sub-navigation; while submissions are closed it has no Submit item (nothing links to /submit/)."""
+    items = [(p, t) for p, t in items if p != "/submit/" or CTA["open"]]
     return (f'<nav class="subnav" aria-label="{esc(name)}">' + "".join(
         f'<a href="{L(p)}"{" class=on aria-current=page" if p == active else ""}>{esc(t)}</a>' for p, t in items)
         + "</nav>")
@@ -648,7 +848,8 @@ def what_changed(r, prev) -> list[str]:
 
 
 # --- replays ---------------------------------------------------------------------------------------------------
-def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
+def replay_card(v, *, show_gen: bool = True, feature: bool = False,
+                linked_bots: set[str] | None = None) -> str:
     """A replay as a card: its poster with a play button (a link to the video, which the page's script swaps for an
     inline player), the moment it shows, who played which side, and filter data for the Replays page."""
     res = (v.get("result") or "").lower()
@@ -658,13 +859,18 @@ def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
     turns = turns_of(v)
     facts = " · ".join(x for x in (f"{turns} turns" if turns else "", clock(v.get("seconds"))) if x)
     slot = SLOTS.get(v.get("slot") or "", (v.get("slot") or "").capitalize())
-    img = (f'<img src="{M(v["poster"])}" alt="" loading="lazy" decoding="async">' if v.get("poster")
+    img = (f'<img src="{esc(M(v["poster"]))}" alt="" loading="lazy" decoding="async">' if v.get("poster")
            else '<span class="noposter"></span>')
     mu = "mirror" if mine == opp else f"vs {opp}"
     title = f"{short(a)} {slot.lower()}: {moment(v)}"
-    return (f'<article class="rcard{" feat" if feature else ""}" id="{v["id"]}" data-gen="{v["gen"]}" '
+    gen_attr = str(v["gen"]) if v.get("gen") is not None else f"b:{a}"
+    bots_attr = "|".join(f"g:{gen_of(b)}" if gen_of(b) is not None else f"b:{b}" for b in v["bots"])
+    arena_attr = ' data-arena="1"' if v.get("arena") else ""
+    can_link = show_gen and (linked_bots is None or a in linked_bots)
+    return (f'<article class="rcard{" feat" if feature else ""}" id="{esc(v["id"])}" data-gen="{esc(gen_attr)}" '
+            f'data-bots="{esc(bots_attr)}"{arena_attr} '
             f'data-mu="{esc(mine)} {esc(mu)}" data-slot="{esc(v.get("slot") or "")}" data-result="{esc(res)}">'
-            f'<a class="lite" href="{M(v["file"])}" data-poster="{M(v["poster"]) if v.get("poster") else ""}" '
+            f'<a class="lite" href="{esc(M(v["file"]))}" data-poster="{esc(M(v["poster"])) if v.get("poster") else ""}" '
             f'aria-label="Play: {esc(title)}">{img}<span class="playbtn">{PLAY_ICON}</span>'
             + (f'<span class="dur">{esc(clock(v.get("seconds")))}</span>' if v.get("seconds") else "")
             + f'</a><div class="rbody"><div class="rtop"><span class="slot">{esc(slot)}</span>'
@@ -672,7 +878,7 @@ def replay_card(v, *, show_gen: bool = True, feature: bool = False) -> str:
             f'<h3 class="moment">{esc(moment(v))}</h3>'
             f'<p class="fight">{seat_line(v, bold=True, small=False)}</p>'
             f'<p class="meta">{esc(short(a))} played {esc(seat)}{" · " + esc(facts) if facts else ""}'
-            + (f' · <a href="{L(bot_route(a))}">{esc(label(a))}</a>' if show_gen else "")
+            + (f' · <a href="{L(bot_route(a))}">{esc(label(a))}</a>' if can_link else "")
             + '</p></div></article>')
 
 
@@ -680,21 +886,331 @@ def replay_grid(vs, **kw) -> str:
     return f'<div class="rgrid">{"".join(replay_card(v, **kw) for v in vs)}</div>'
 
 
+_SLOT_ORDER = {"closest win": 0, "comeback": 1, "biggest win": 2, "worst loss": 3}
+
+
+def pick_home_arena_replays(vs, limit: int = 4):
+    """Pick up to `limit` Arena replays for the homepage, rotating across distinct pairings
+    (newest pairing first; within each pairing, newest timestamp first, breaking timestamp
+    ties by closest win / comeback / biggest win / worst loss)."""
+    if not vs or limit <= 0:
+        return []
+    by_pair: dict[tuple[str, str], list[dict]] = {}
+    for v in sorted(vs, key=lambda x: (x.get("utc") or "", -_SLOT_ORDER.get(x.get("slot") or "", 4), x["id"]),
+                    reverse=True):
+        a, b = v["bots"][0], v["bots"][1]
+        by_pair.setdefault((a, b) if a <= b else (b, a), []).append(v)
+    ordered = sorted(by_pair.items(),
+                     key=lambda kv: (max((x.get("utc") or "") for x in kv[1]), kv[0]),
+                     reverse=True)
+    queues = [list(items) for _, items in ordered]
+    picked = []
+    while len(picked) < limit and any(queues):
+        for q in queues:
+            if q and len(picked) < limit:
+                picked.append(q.pop(0))
+    return picked
+
+
+def arena_replay_panes(bot: str, vs, *, rating_of, linked_bots=None, feature: bool = False,
+                       show_gen: bool = False) -> tuple[str, str]:
+    """Group a bot's Arena replays by opponent. When there are multiple opponents, return a
+    compact opponent `<select>` and one toggleable pane per opponent (only the first visible)."""
+    if not vs:
+        return "", ""
+    by_opp: dict[str, list[dict]] = {}
+    for v in vs:
+        o = v["bots"][1] if v["bots"][0] == bot else v["bots"][0]
+        by_opp.setdefault(o, []).append(v)
+    groups = sorted(by_opp.items(),
+                    key=lambda kv: (rating_of(kv[0]), max((x.get("utc") or "") for x in kv[1]), kv[0]),
+                    reverse=True)
+    if len(groups) == 1:
+        return "", replay_grid(groups[0][1], show_gen=show_gen, feature=feature, linked_bots=linked_bots)
+    slug_b = re.sub(r"[^a-z0-9]+", "-", bot.lower()).strip("-") or "bot"
+    opts, panes = [], []
+    for idx_o, (opp, ovs) in enumerate(groups):
+        pid = f"rp-{slug_b}-{idx_o}"
+        opts.append(f'<option value="{pid}">vs {esc(short(opp))} ({len(ovs)})</option>')
+        hid = " hidden" if idx_o > 0 else ""
+        panes.append(f'<div data-rp-pane="{pid}"{hid}>'
+                     f'{replay_grid(ovs, show_gen=show_gen, feature=feature, linked_bots=linked_bots)}</div>')
+    picker = (f'<label class="opp-pick"><span>Opponent</span>'
+              f'<select data-rp-select aria-label="Filter replays by opponent">{"".join(opts)}</select></label>')
+    return picker, "".join(panes)
+
+
 # --- the matchup heatmap ---------------------------------------------------------------------------------------
 CHAR_TILE_GAMES = 10  # a bot page shows its rating as a character from this many games on
 THIN = 20  # cells with fewer games than this are hatched: too few to read much into
 
 
+def grid_opponent(rel: dict) -> int:
+    """The generation a release's character grid was played against: the directed grid's own
+    `opponent_generation` when it names one (a uniform match against a pinned anchor, e.g. g23's grid vs g21),
+    else the promotion test's opponent."""
+    dm = rel["gate"].get("directed_matchups") or {}
+    og = dm.get("opponent_generation") if dm.get("matchups") else None
+    return int(og) if isinstance(og, int) and not isinstance(og, bool) else rel["opponent_generation"]
+
+
+def uniform25_score(rel: dict) -> tuple[float, int, int] | None:
+    """Unweighted mean score across all 25 directed character pairings (new generation's character x opponent's
+    character) from `rel["gate"]["directed_matchups"]`, plus total games and the grid's opponent generation.
+    Returns None unless all 25 pairings have a score and at least one game."""
+    dm = (rel.get("gate") or {}).get("directed_matchups") or {}
+    mus = dm.get("matchups") or {}
+    scores = []
+    games_sum = 0
+    for a in CHARACTERS:
+        for b in CHARACTERS:
+            m = mus.get(f"{a} vs {b}")
+            if not m or m.get("score") is None or int(m.get("games") or 0) <= 0:
+                return None
+            scores.append(float(m["score"]))
+            games_sum += int(m["games"])
+    opp = grid_opponent(rel)
+    if opp is None:
+        return None
+    total = int(dm.get("games") or games_sum)
+    return sum(scores) / len(scores), total, opp
+
+
+def has_aivat_grid(rel: dict) -> bool:
+    """True when `rel["gate"]["aivat"]` carries valid per-cell directed AIVAT matchups."""
+    a = (rel.get("gate") or {}).get("aivat")
+    if not isinstance(a, dict):
+        return False
+    mus = a.get("matchups")
+    if not isinstance(mus, dict) or not mus:
+        return False
+    return any(isinstance(m, dict) and isinstance(m.get("mean"), (int, float))
+               and not isinstance(m.get("mean"), bool) and math.isfinite(m["mean"])
+               and isinstance(m.get("games"), int) and not isinstance(m.get("games"), bool) and m["games"] > 0
+               for m in mus.values())
+
+
+def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
+    """Plain-English caption for `heatmap(rel)`, matching whether per-cell AIVAT, a uniform 5x5 directed match,
+    or the raw promotion gate is shown."""
+    me = short(house(rel["generation"]))
+    if has_aivat_grid(rel):
+        opp_g = rel.get("opponent_generation")
+        opp_h = house(opp_g) if opp_g is not None else None
+        opp = (label(opp_h) if full_opp else short(opp_h)) if opp_h else "the previous generation"
+        opp_s = short(opp_h) if opp_h else "opponent"
+        au = aivat_uniform_mean(rel)
+        a = rel["gate"]["aivat"]
+        parts = []
+        if au is not None:
+            u_score, u_se, pairs, is_uni = au
+            if is_uni:
+                parts.append(f"uniform across all 5 characters: {100 * u_score:.1f}%, "
+                             f"overall {100 * float(a['mean']):.1f}% ± {100 * u_se:.1f}%")
+            else:
+                parts.append(f"overall: {100 * u_score:.1f}% ± {100 * u_se:.1f}%")
+            mir = a.get("mirror")
+            if isinstance(mir, dict):
+                mp, mm, mse = mir.get("pairs"), mir.get("mean"), mir.get("se")
+                if (not isinstance(mp, bool) and isinstance(mp, int) and mp > 0
+                        and not isinstance(mm, bool) and isinstance(mm, (int, float)) and math.isfinite(mm)
+                        and not isinstance(mse, bool) and isinstance(mse, (int, float)) and math.isfinite(mse) and mse >= 0):
+                    parts.append(f"mirrors {100 * mm:.1f}% ± {100 * mse:.1f}% ({mp} pairs)")
+            pair_txt = f"{pairs}-pair "
+        else:
+            pair_txt = ""
+        summary = f" ({', '.join(parts)})" if parts else ""
+        return (f"Variance-reduced AIVAT score from its {pair_txt}promotion test against {opp}{summary}: "
+                f"{me}'s character down the side, {opp_s}'s across the top. "
+                f"Hover a cell for its ± SE and game count.")
+    dm = (rel["gate"].get("directed_matchups") or {})
+    opp_h = house(grid_opponent(rel))
+    opp = label(opp_h) if full_opp else short(opp_h)
+    u25 = uniform25_score(rel)
+    u25_note = f"; uniform-25: {pct(u25[0])}" if u25 is not None else ""
+    if dm.get("matchups"):
+        if dm.get("source") == "uniform":
+            n = dm.get("games") or sum(int(m.get("games") or 0) for m in dm["matchups"].values())
+            return (f"A uniform {n:,}-game match against {opp} (equal games in all 25 pairings{u25_note}): "
+                    f"{me}'s character down the side, {short(opp_h)}'s across the top. Hover a cell for its score and "
+                    f"game count.")
+        return (f"Its promotion test against {opp}"
+                + (f" (uniform-25: {pct(u25[0])} across all 25 pairings)" if u25 is not None else "")
+                + f": {me}'s character down the side, {short(opp_h)}'s across the top. "
+                f"Hover a cell for its score and game count.")
+    if cowboy_gate(rel):
+        return (f"It played Cowboy in every game, against {opp}." if full_opp else
+                f"Its promotion test against {opp}, with {me} as Cowboy every game.")
+    return (f"Against {opp}: P1's character down the side, P2's across the top; it played each pairing from both seats."
+            if full_opp else
+            f"Its promotion test against {opp}: every character pairing, P1's character down the side, P2's across "
+            f"the top, each played from both seats. Hover a cell for its games and interval.")
+
+
+def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
+    """Return `(score, se, pairs, is_uniform)` from `rel["gate"]["aivat"]`: equal-weight mean across all 5 characters
+    when all 5 are present (`is_uniform=True`), else the overall AIVAT mean (`is_uniform=False`), or None if absent."""
+    a = (rel.get("gate") or {}).get("aivat")
+    if not isinstance(a, dict):
+        return None
+    pairs = a.get("pairs")
+    mean, se = a.get("mean"), a.get("se")
+    if (isinstance(pairs, bool) or not isinstance(pairs, int) or pairs <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        c_means = []
+        for c in CHARACTERS:
+            cv = raw_chars.get(c)
+            if not isinstance(cv, dict):
+                break
+            cp, cm = cv.get("pairs"), cv.get("mean")
+            if isinstance(cp, bool) or not isinstance(cp, int) or cp <= 0 or isinstance(cm, bool) or not isinstance(cm, (int, float)) or not math.isfinite(cm):
+                break
+            c_means.append(float(cm))
+        if len(c_means) == len(CHARACTERS):
+            return sum(c_means) / len(CHARACTERS), float(se), pairs, True
+    return float(mean), float(se), pairs, False
+
+
+def promotion_tile(rel: dict) -> str:
+    """Single headline Promotion test tile: AIVAT uniform across all 5 characters when present, else pooled raw."""
+    opp = rel.get("opponent_generation")
+    g = (rel.get("gate") or {}).get("pooled") or {}
+    au = aivat_uniform_mean(rel)
+    if au is not None:
+        score, _se, pairs, is_uni = au
+        kind = "AIVAT uniform" if is_uni else "AIVAT"
+        games_n = g.get("games") or (2 * pairs)
+        return tile(f"{100 * score:.1f}%", "Promotion test", f"{kind} · vs g{opp} · {games_n} games")
+    return tile(pct(g.get("score")), "Promotion test", f'vs g{opp} · {g.get("games")} games')
+
+
+def aivat_section(rel: dict) -> str:
+    """Single clean per-character AIVAT promotion-test section for /bots/gN/ (replaces the noisy raw gate grid)."""
+    au = aivat_uniform_mean(rel)
+    if au is None:
+        return ""
+    u_score, u_se, pairs, is_uni = au
+    a = rel["gate"]["aivat"]
+    opp = rel.get("opponent_generation")
+    vs = f" against g{opp}" if opp is not None else ""
+    mir = a.get("mirror")
+    mir_note = ""
+    if isinstance(mir, dict):
+        mp, mm, mse = mir.get("pairs"), mir.get("mean"), mir.get("se")
+        if (not isinstance(mp, bool) and isinstance(mp, int) and mp > 0
+                and not isinstance(mm, bool) and isinstance(mm, (int, float)) and math.isfinite(mm)
+                and not isinstance(mse, bool) and isinstance(mse, (int, float)) and math.isfinite(mse) and mse >= 0):
+            mir_note = f", mirrors {100 * mm:.1f}% ± {100 * mse:.1f}% ({mp} pairs)"
+    cards = []
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        for c in CHARACTERS:
+            cv = raw_chars.get(c)
+            if not isinstance(cv, dict):
+                continue
+            cp, cm, cse = cv.get("pairs"), cv.get("mean"), cv.get("se")
+            if (not isinstance(cp, bool) and isinstance(cp, int) and cp > 0
+                    and not isinstance(cm, bool) and isinstance(cm, (int, float)) and math.isfinite(cm)
+                    and not isinstance(cse, bool) and isinstance(cse, (int, float)) and math.isfinite(cse) and cse >= 0):
+                cards.append(tile(f"{100 * cm:.1f}%", f"as {c}", f"±{100 * cse:.1f}% · {cp} pairs"))
+    if not cards:
+        return ""
+    summary = (f"uniform across all 5 characters: {100 * u_score:.1f}%, overall {100 * float(a['mean']):.1f}% ± {100 * u_se:.1f}%"
+               if is_uni else f"overall: {100 * u_score:.1f}% ± {100 * u_se:.1f}%")
+    return (f'<section><div class="sechead"><h2>Promotion score by character (AIVAT)</h2></div>'
+            f'<p class="small">Variance-reduced score from its {pairs}-pair promotion test{vs} ({summary}{mir_note}). '
+            f'AIVAT removes opening and matchup luck so small samples reflect true strength.</p>'
+            f'<div class="tiles">{"".join(cards)}</div></section>')
+
+
 def heatmap(rel: dict, name: str) -> str:
-    """A promotion test's score by character pairing, as a table: rows are the first character, columns the second.
-    Diverging around 50%: the new generation's colour when it scored more, its opponent's when less."""
-    mus = {k: m for k, m in (rel["gate"].get("matchups") or {}).items() if m.get("score") is not None}
+    """A generation's score by character pairing, as a color-coded table.
+    Prefers per-cell AIVAT (`rel["gate"]["aivat"]["matchups"]`, with a right-hand `Overall` character column) when
+    present; next prefers the 5x5 directed grid (`rel["gate"]["directed_matchups"]`); falls back to legacy unordered
+    `rel["gate"]["matchups"]` for older generations."""
+    if has_aivat_grid(rel):
+        a_obj = rel["gate"]["aivat"]
+        mus = {k: m for k, m in a_obj["matchups"].items()
+               if isinstance(m, dict) and isinstance(m.get("mean"), (int, float))
+               and not isinstance(m.get("mean"), bool) and math.isfinite(m["mean"])
+               and isinstance(m.get("games"), int) and not isinstance(m.get("games"), bool) and m["games"] > 0}
+        chars_map = a_obj.get("characters") if isinstance(a_obj.get("characters"), dict) else {}
+        firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
+        seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
+        me = short(house(rel["generation"]))
+        opp_g = rel.get("opponent_generation")
+        opp = short(house(opp_g)) if opp_g is not None else "prev"
+        thin_below = 8
+        any_thin = False
+        has_overall = any(isinstance(chars_map.get(c), dict) and isinstance(chars_map[c].get("mean"), (int, float))
+                          for c in firsts)
+        head = ("".join(f'<th scope="col">{esc(c)}</th>' for c in seconds)
+                + ('<th scope="col">Overall</th>' if has_overall else ""))
+        body = []
+        for a in firsts:
+            cells = []
+            for b in seconds:
+                m = mus.get(f"{a} vs {b}")
+                if not m:
+                    cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
+                    continue
+                s, n = float(m["mean"]), int(m["games"])
+                se = m.get("se")
+                se_ok = isinstance(se, (int, float)) and not isinstance(se, bool) and math.isfinite(se) and se >= 0
+                is_thin = n < thin_below
+                any_thin = any_thin or is_thin
+                k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))
+                se_txt = f" ± {100 * float(se):.1f}%" if se_ok else ""
+                tip = f"{me} AIVAT {100 * s:.1f}%{se_txt}\n{me} as {a} vs {opp} as {b}\n{n} games"
+                cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
+                cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
+                             f'<b>{round(100 * s)}</b><small>{n}</small></td>')
+            if has_overall:
+                ov = chars_map.get(a)
+                if (isinstance(ov, dict) and isinstance(ov.get("mean"), (int, float))
+                        and not isinstance(ov.get("mean"), bool) and math.isfinite(ov["mean"])):
+                    om = float(ov["mean"])
+                    ose = ov.get("se")
+                    op = ov.get("pairs")
+                    ok_k = min(100, round(100 * abs(om - 0.5) / 0.3))
+                    ose_txt = (f" ± {100 * float(ose):.1f}%"
+                               if isinstance(ose, (int, float)) and not isinstance(ose, bool) and math.isfinite(ose) and ose >= 0
+                               else "")
+                    op_txt = f"{op} pairs" if isinstance(op, int) and not isinstance(op, bool) and op > 0 else ""
+                    tip = f"{me} as {a} overall AIVAT {100 * om:.1f}%{ose_txt}" + (f"\n{op_txt}" if op_txt else "")
+                    cls = f'hmc {"pos" if om >= 0.5 else "neg"}{" strong" if ok_k >= 55 else ""}'
+                    sub = f"{op}p" if isinstance(op, int) and not isinstance(op, bool) and op > 0 else ""
+                    cells.append(f'<td class="{cls}" style="--k:{ok_k}%" tabindex="0" data-tip="{esc(tip)}">'
+                                 f'<b>{100 * om:.1f}</b><small>{sub}</small></td>')
+                else:
+                    cells.append('<td class="hmc none"><span class="sr">no overall</span></td>')
+            body.append(f'<tr><th scope="row">{esc(a)}</th>{"".join(cells)}</tr>')
+        corner = f'<span class="axes">{esc(me)} ↓ · {esc(opp)} →</span>'
+        thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
+        au = aivat_uniform_mean(rel)
+        u_key = (f'<span class="u25key">{"AIVAT uniform" if au[3] else "AIVAT overall"}: '
+                 f'<b>{100 * au[0]:.1f}%</b></span>') if au is not None else ""
+        legend = (f'<div class="hmlegend"><span>{esc(opp)} better</span><i class="ramp" aria-hidden="true"></i>'
+                  f'<span>{esc(me)} better</span>{thin_key}{u_key}</div>')
+        return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
+                f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
+
+    dm = rel["gate"].get("directed_matchups") or {}
+    directed = bool(dm.get("matchups"))
+    raw = dm.get("matchups") if directed else (rel["gate"].get("matchups") or {})
+    mus = {k: m for k, m in raw.items() if m.get("score") is not None}
     if not mus:
         return ""
-    cow = cowboy_gate(rel)
+    cow = (not directed) and cowboy_gate(rel)
     firsts = [c for c in CHARACTERS if any(k.partition(" vs ")[0] == c for k in mus)]
     seconds = [c for c in CHARACTERS if any(k.partition(" vs ")[2] == c for k in mus)]
-    me, opp = short(house(rel["generation"])), short(house(rel["opponent_generation"]))
+    me, opp = short(house(rel["generation"])), short(house(grid_opponent(rel)))
+    thin_below = 8 if (directed and dm.get("source") == "uniform") else THIN
+    any_thin = False
     head = "".join(f'<th scope="col">{"vs " if cow else ""}{esc(c)}</th>' for c in seconds)
     body = []
     for a in firsts:
@@ -705,18 +1221,24 @@ def heatmap(rel: dict, name: str) -> str:
                 cells.append('<td class="hmc none"><span class="sr">not played</span></td>')
                 continue
             s, n = float(m["score"]), int(m.get("games") or 0)
-            k = min(100 if n >= THIN else 40, round(100 * abs(s - 0.5) / 0.3))  # few games: a paler cell
+            is_thin = n < thin_below
+            any_thin = any_thin or is_thin
+            k = min(40 if is_thin else 100, round(100 * abs(s - 0.5) / 0.3))  # few games: a paler cell
             lo, hi = (m.get("ci95") or [None, None])[:2]
-            where = f"{me} as {a} vs {opp} as {b}" if cow else f"P1 {a} vs P2 {b}, both bots on both sides"
+            where = f"{me} as {a} vs {opp} as {b}" if (directed or cow) else f"P1 {a} vs P2 {b}, both bots on both sides"
             tip = (f"{me} scored {pct(s)}\n{where}\n{n} games"
                    + (f" · 95% {pct(lo)} to {pct(hi)}" if lo is not None else ""))
-            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if n < THIN else ""}{" strong" if k >= 55 else ""}'
+            cls = f'hmc {"pos" if s >= 0.5 else "neg"}{" thin" if is_thin else ""}{" strong" if k >= 55 else ""}'
             cells.append(f'<td class="{cls}" style="--k:{k}%" tabindex="0" data-tip="{esc(tip)}">'
                          f'<b>{round(100 * s)}</b><small>{n}</small></td>')
         body.append(f'<tr><th scope="row">{"as " if cow else ""}{esc(a)}</th>{"".join(cells)}</tr>')
-    corner = "" if cow else '<span class="axes">P1 ↓ · P2 →</span>'
-    legend = (f'<div class="hmlegend" aria-hidden="true"><span>{esc(opp)} better</span><i class="ramp"></i>'
-              f'<span>{esc(me)} better</span><span class="thinkey"><i></i>under {THIN} games</span></div>')
+    corner = (f'<span class="axes">{esc(me)} ↓ · {esc(opp)} →</span>' if directed else
+              ("" if cow else '<span class="axes">P1 ↓ · P2 →</span>'))
+    thin_key = f'<span class="thinkey"><i></i>under {thin_below} games</span>' if any_thin else ""
+    u25 = uniform25_score(rel)
+    u25_key = f'<span class="u25key">Uniform-25: <b>{pct(u25[0])}</b></span>' if u25 is not None else ""
+    legend = (f'<div class="hmlegend"><span>{esc(opp)} better</span><i class="ramp" aria-hidden="true"></i>'
+              f'<span>{esc(me)} better</span>{thin_key}{u25_key}</div>')
     return (f'<div class="hm-wrap"><table class="hm" aria-label="{esc(name)}"><thead><tr><th>{corner}</th>{head}</tr>'
             f'</thead><tbody>{"".join(body)}</tbody></table>{legend}</div>')
 
@@ -897,33 +1419,732 @@ def record_book(rels, vids, point) -> dict[str, list[dict]]:
 
 
 # --- the build -------------------------------------------------------------------------------------------------
+def _json_or(path: Path | None) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path is not None and path.exists() else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def search_k(search: str) -> int | None:
+    """The shortlist size of a `top-K` search (the spec's name for it; `smart-K` was its name before Era 2 played)."""
+    m = re.fullmatch(r"(?:top|smart)-(\d+)", search or "")
+    return int(m.group(1)) if m else None
+
+
+def search_parts(search: str) -> tuple[str, str]:
+    """(short name, what it does) for the Arena spec's `search`, in a builder's words."""
+    k = search_k(search)
+    if k:
+        return (f"Top-{k}", f"Your policy net picks your {k} best moves. The search weighs them against every reply, "
+                f"scoring positions with your value net.")
+    if search == "full":
+        return ("Full search", "Every move on the menu, weighed against every reply by double-oracle search with "
+                "toggle and aim refinement, scored by your value net.")
+    if search == "matrix-do":
+        return ("Double oracle", "Every move on the menu, weighed against every reply by double-oracle search, "
+                "scored by your value net.")
+    return (search or "?", "Every bot plays the same search with its own value net.")
+
+
+def era_tag(aspec: dict) -> str:
+    """The git tag of the spec's evaluation version (arena/README.md), "" for a spec without one."""
+    v = (aspec or {}).get("evaluation")
+    return f"arena-{v}" if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v) else ""
+
+
+def era_name(aspec: dict) -> str:
+    """"Era 2" for the current spec: eras are counted by the spec changes that played rated games (ERA_STARTS)."""
+    h = spec_hash(aspec) if aspec else ""
+    return f"Era {list(ERA_STARTS).index(h) + 1}" if h in ERA_STARTS else "This era"
+
+
+def era_facts(aspec: dict) -> list[tuple[str, str, str]]:
+    """(label, value, one line) for the four rules an entry is rated under, from arena/spec.json."""
+    sname, sdesc = search_parts(aspec.get("search", ""))
+    chars = aspec.get("characters") or CHARACTERS
+    k = search_k(aspec.get("search", ""))
+    return [
+        ("Search", sname, sdesc),
+        ("Moves", f"Candidate set {aspec.get('candidate_set', '?')}",
+         "Train both nets on this set." if k else "Train your value net on this set."),
+        ("Matchups", f"All {len(chars) ** 2} pairings", "Every character pairing, from both seats."),
+        ("Budget", "Same for every bot", "Fixed per move, not by time: a faster PC doesn't help."),
+    ]
+
+
+def era_format(aspec: dict, house_names: list[str]) -> str:
+    """The Enter page's rules card: four rules at a glance, the fine print folded away."""
+    if not aspec:
+        return ""
+    facts = "".join(f'<div class="fact"><span class="tname">{esc(k)}</span><b>{esc(v)}</b><p>{esc(d)}</p></div>'
+                    for k, v, d in era_facts(aspec))
+    k = search_k(aspec.get("search", ""))
+    feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
+    opp = ", ".join(f"g{gen_of(h)}" if gen_of(h) is not None else h for h in house_names)
+    start = ERA_STARTS.get(spec_hash(aspec))
+    why = (f'<p class="keynote"><b>Train the policy net as carefully as the value net.</b> A move it leaves out of the '
+           f'top {k} is never played.</p>') if k else \
+          '<p class="keynote"><b>Every bot runs the same full search.</b> Your rating measures how well your value ' \
+          'net judges positions.</p>'
+    bot_line = (f'one <code>.npz</code> with both nets, 25 MB at most, arrays only: a value net on '
+                f'features v{" or v".join(map(str, feats)) or "?"} and a policy net on v3.'
+                if k else
+                f'one <code>value.npz</code>, 25 MB at most, arrays only: a value net on '
+                f'features v{" or v".join(map(str, feats)) or "?"}.')
+    fine = (f'<details class="explain"><summary>The fine print</summary><div><ul>'
+            + (f'<li><b>Opponents:</b> {esc(opp)} (the house bot) and every other entry.</li>' if opp else "")
+            + f'<li><b>{"Bot file" if k else "Value net"}:</b> {bot_line} Nothing you send is run as '
+            f'code.</li><li><b>Ratings:</b> a Bradley&ndash;Terry fit over every rated game of the era, with 95% '
+            f'intervals.</li><li><b>Pinned:</b> '
+            + (f'evaluation {esc(aspec["evaluation"])}, the code at git tag <a href="{REPO}/tree/{era_tag(aspec)}">'
+               f'{era_tag(aspec)}</a>: ' if era_tag(aspec) else "")
+            + f'the game build ({esc(str((aspec.get("game") or {}).get("version", "?")))}), the simulator build '
+            f'({esc(str((aspec.get("engine") or {}).get("build_sha", "?"))[:7])}), the play code and the rules are fixed '
+            f'in <a href="{REPO}/blob/main/arena/spec.json">arena/spec.json</a>{" since " + esc(start[0]) if start else ""}'
+            f' (spec {spec_hash(aspec)}). New rules start a new era, announced at least 14 days ahead; ratings from '
+            f'different versions are never compared.</li>'
+            f'</ul></div></details>')
+    return (f'<section class="format" id="format"><div class="sechead"><div><p class="eyebrow">{esc(era_name(aspec))} '
+            f'rules</p><h2>How entries are rated</h2></div></div><div class="facts">{facts}</div>{why}{fine}</section>')
+
+
+def era_strip(aspec: dict) -> str:
+    """The Submit page's one-line reminder of the rules, linking to the full card."""
+    if not aspec:
+        return ""
+    chips = "".join(f'<span class="chip"><i>{esc(k)}</i> {esc(v)}</span>' for k, v, _ in era_facts(aspec))
+    return (f'<div class="erastrip"><span class="tname">Rated under {esc(era_name(aspec))}</span><div class="chips">{chips}'
+            f'</div><a class="more" href="{L("/enter/#format")}">The rules →</a></div>')
+
+
+SUBMIT_RULES = """
+<h2>What you send</h2>
+<p>One value net file, <code>value.npz</code>: arrays only, in yomibench's own format, trained on candidate set {cset}
+with net features {feats}. It scores positions (who is winning, from one side's view), and the Arena runs the same
+full search for every bot. The harness's training loop writes it directly (see the
+<a href="@@L:/enter/training/@@">Training guide</a>). A net from another trainer must match that format exactly. Nothing
+you send is ever run as code.</p>
+<p>You can also include an optional <b>bot style</b> (<code>.style</code> from YOMI Hustle's custom style editor, or
+<code>style.json</code>) so your bot wears its own colors, outline, hitspark and auras in rendered Arena replays — just
+like HustleBot. Base-game styles only (no mod modifiers); personal creator/Steam metadata is stripped in your browser
+before upload.</p>
+<h2>Check it first</h2>
+<p>The page checks the files as you add them. The full checks run after you submit, and you can run the same ones
+yourself:</p>
+<div class="codebox"><pre><code>python tools/validate_submission.py --value value.npz --name my-bot-1 [--style my.style]</code></pre></div>
+<h2>Good to know</h2>
+<ul>
+<li>An entry is a pull request (your value net, plus optional notes and <code>style.json</code>) on the public <a href="https://huggingface.co/datasets/{ds}">{ds}</a> dataset, opened under
+your Hugging Face account, so your net and style are public once you submit. The checker replies on it, and merges it when the
+bot passes.</li>
+<li>A name is taken once a bot enters with it. A new version needs a new name (<code>my-bot-2</code>).</li>
+<li>Submit nets you trained or have the right to enter. No game files, and no data from other players' replays. Bots
+never play online: the Arena runs on our machines.</li>
+</ul>
+"""
+
+
+def _style_schema_json() -> str:
+    """Export the exact style schema from src/yomibench/style.py so browser and server validation stay in sync."""
+    p = HERE.parent / "src" / "yomibench" / "style.py"
+    spec = importlib.util.spec_from_file_location("_yb_style_schema", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    schema = {
+        "maxStyle": mod.MAX_STYLE_BYTES,
+        "maxRaw": mod.MAX_RAW_STYLE_BYTES,
+        "maxDepth": mod.MAX_VARIANT_DEPTH,
+        "maxItems": mod.MAX_VARIANT_ITEMS,
+        "maxStr": mod.MAX_VARIANT_STRING,
+        "maxAuras": mod.MAX_AURAS,
+        "colorKeys": list(mod.COLOR_KEYS),
+        "topBoolKeys": list(mod.TOP_BOOL_KEYS),
+        "topKeys": sorted(mod.TOP_KEYS),
+        "stripOnImport": sorted(mod.STRIP_ON_IMPORT),
+        "modKeys": list(mod.MOD_KEYS),
+        "customHitsparkKeys": sorted(mod.CUSTOM_HITSPARK_KEYS),
+        "hitsparkNames": sorted(mod.HITSPARK_NAMES),
+        "customHitsparkSprites": sorted(mod.CUSTOM_HITSPARK_SPRITES),
+        "pColor": sorted(mod.PARTICLE_COLOR_KEYS),
+        "pEnums": {k: sorted(v) for k, v in mod.PARTICLE_ENUMS.items()},
+        "pBool": sorted(mod.PARTICLE_BOOL_KEYS),
+        "pInt": {k: list(v) for k, v in mod.PARTICLE_INT_BOUNDS.items()},
+        "pFloat": {k: list(v) for k, v in mod.PARTICLE_FLOAT_BOUNDS.items()},
+    }
+    return json.dumps(schema, separators=(",", ":")).replace("<", "\\u003c")
+
+
+def submit_page(cfg: dict, aspec: dict, house_names: list[str] = ()) -> str:
+    """The Submit page: sign in with Hugging Face, add your value net, optional style, name the bot. Everything
+    happens in the browser (SUBMIT_JS); the entry is a pull request under the player's account, checked by
+    tools/hf_submissions.py."""
+    ds = str(cfg.get("dataset", ""))
+    feats = [f for f in aspec.get("features", []) if isinstance(f, int)]
+    attrs = {"client-id": cfg.get("hf_client_id", ""), "dataset": ds,
+             "scopes": cfg.get("scopes", "openid profile write-discussions"), "features": json.dumps(feats),
+             "max": str(25 * 1024 * 1024)}
+    data = " ".join(f'data-{k}="{esc(str(v))}"' for k, v in attrs.items())
+    rules = SUBMIT_RULES.replace("{ds}", esc(ds)).replace("{cset}", esc(str(aspec.get("candidate_set", "?")))) \
+        .replace("{feats}", esc(" or ".join(map(str, feats)) or "?"))
+    step = lambda n, title, body: (f'<li class="step"><div class="stephead"><span class="num">{n}</span><h2>{title}</h2>'
+                                   f'</div><div class="stepbody">{body}</div></li>')
+    return (
+        subnav(ENTER_NAV, "/submit/", "Enter a bot")
+        + '<header class="pagehead"><p class="eyebrow">Enter a bot · last step</p><h1>Submit your bot</h1><p class="lead">'
+        'Sign in with Hugging Face, drop in your value net (and an optional fighter style) and give it a name. The '
+        'checks take a few minutes, and a bot that passes joins the rated games.</p></header>'
+        + era_strip(aspec)
+        + f'<p class="small">No value net yet? <a href="{L("/enter/")}">Build one first →</a></p>'
+        f'<section id="hfsubmit" class="submitform" {data}><ol class="steps">'
+        + step(1, "Sign in",
+               '<button type="button" class="btn primary" data-act="signin">Sign in with Hugging Face</button>'
+               '<p class="who" hidden><img alt="" width="28" height="28" data-avatar><span>Signed in as '
+               '<b data-who></b></span><button type="button" class="linkbtn" data-act="signout">Sign out</button></p>'
+               '<p class="hint" data-signin-hint>A free account is enough. The page asks only to open pull requests '
+               'under your name: that\'s how an entry is filed.</p>')
+        + step(2, "Add your value net",
+               '<label class="drop" data-drop><input type="file" accept=".npz" data-files>'
+               '<b>Drop your value net here</b><span>one value.npz file; click to choose</span></label>'
+               '<ul class="slots"><li data-slot="value"><b>Value net</b><span>scores a position</span>'
+               '<em data-state>not added</em></li></ul>')
+        + step(3, 'Bot style <i class="dim">optional</i>',
+               '<label class="drop" data-style-drop><input type="file" accept=".style,.json" data-style-file>'
+               '<b>Drop a YOMI Hustle .style or style.json here</b>'
+               '<span>colors, outline, auras &amp; custom hitsparks · click to choose</span></label>'
+               '<p class="hint">Saved by the game in <code>%APPDATA%\\YourOnlyMoveIsHUSTLE\\custom\\</code> (Windows) '
+               'or <code>~/.local/share/YourOnlyMoveIsHUSTLE/custom/</code> (Linux). Base-game styles only; creator '
+               'name and Steam ID are stripped in your browser before upload.</p>'
+               '<ul class="slots"><li data-slot="style"><div class="slothead"><b>Bot style</b>'
+               '<span class="swatches" data-swatches></span>'
+               '<button type="button" class="linkbtn" data-act="clear-style" hidden>Remove</button></div>'
+               '<span>worn in rendered Arena replays</span>'
+               '<em data-state>optional · default fighter look</em></li></ul>')
+        + step(4, "Name it",
+               '<label class="field"><span>Bot name</span><input type="text" data-name maxlength="40" autocomplete="off"'
+               ' spellcheck="false" autocapitalize="off" placeholder="my-bot-1"></label>'
+               '<p class="hint" data-name-msg>1&ndash;40 of a&ndash;z 0&ndash;9 . _ -, starting and ending with a letter '
+               'or digit.</p><label class="field"><span>Notes <i class="dim">optional, shown on your bot\'s page</i>'
+               '</span><textarea data-notes maxlength="500" rows="3" placeholder="trained 2 days on one PC"></textarea>'
+               '</label>')
+        + step(5, "Submit",
+               '<p class="hint">Submitting makes your network, bot name, notes and optional style public under '
+               'your Hugging Face account.</p>'
+               '<button type="button" class="btn primary" data-act="submit" disabled>Submit</button>'
+               '<p class="status" data-status role="status" aria-live="polite">Sign in to submit.</p>')
+        + '</ol><section class="entries" data-entries-box hidden><h2>Your entries</h2><ul data-entries></ul></section>'
+        '<noscript><p class="callout">This page needs JavaScript to sign in and upload.</p></noscript></section>'
+        f'<details class="explain submitmore"><summary>What you send, and what happens next</summary>'
+        f'<article class="doc submitrules">{rules}</article></details>'
+        f'<script type="application/json" id="style-schema">{_style_schema_json()}</script>' + SUBMIT_JS)
+
+
+# The Submit page's script. It runs only on that page and talks only to huggingface.co, with the player's own
+# sign-in (PKCE, no secret): it reads the value net's metadata in the browser (a .npz is a zip of .npy arrays),
+# then uploads value.npz as a pull request on the dataset, and lists the player's entries with the checker's replies.
+SUBMIT_JS = r"""<script type="module">
+import { oauthLoginUrl, oauthHandleRedirectIfPresent, uploadFiles } from "https://cdn.jsdelivr.net/npm/@huggingface/hub@2.17.10/+esm";
+const root = document.getElementById("hfsubmit");
+if (root && !root.dataset.ready) {
+  root.dataset.ready = "1";
+  const HUB = "https://huggingface.co", cfg = root.dataset, ds = cfg.dataset, MAX = +cfg.max;
+  const FEATURES = JSON.parse(cfg.features || "[]"), KEY = "yomi-hf-signin";
+  const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
+  const RESERVED = /^(?:g|gen)[-_.]?\d+$|^(?:house|yomibench|random|matrix|matrix-do|policy)(?:[-_.].*)?$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/;
+  const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+  const ST = JSON.parse(document.getElementById("style-schema").textContent);
+  const $ = (s) => root.querySelector(s);
+  let net = null, style = null;
+  let auth = null, taken = new Set(), poll = null, busy = false;
+  const here = () => location.origin + location.pathname;
+  const mb = (n) => n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const store = { get() { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (_) { return null; } },
+                  set(v) { try { v ? sessionStorage.setItem(KEY, JSON.stringify(v)) : sessionStorage.removeItem(KEY); } catch (_) {} } };
+  const hub = async (path, opts = {}) => {
+    const r = await fetch(HUB + path, { ...opts, headers: { ...(opts.headers || {}), ...(auth ? { Authorization: "Bearer " + auth.token } : {}) } });
+    if (!r.ok) throw Object.assign(new Error("Hugging Face said " + r.status), { status: r.status });
+    return r.json();
+  };
+
+  // --- .npz files in the browser: a .npz is a zip of .npy arrays; `meta` is a 0-d unicode array holding JSON ---
+  async function readZip(file) {
+    if (file.size > MAX) throw new Error("is " + mb(file.size) + "; the limit is " + mb(MAX));
+    const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+    const bad = () => new Error("isn't a .npz file");
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw bad();
+    let count = dv.getUint16(eocd + 10, true), cd = dv.getUint32(eocd + 16, true);
+    if ((cd === 0xffffffff || count === 0xffff) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+      const z = Number(dv.getBigUint64(eocd - 12, true));
+      if (dv.getUint32(z, true) !== 0x06064b50) throw bad();
+      count = Number(dv.getBigUint64(z + 32, true)); cd = Number(dv.getBigUint64(z + 48, true));
+    }
+    if (count > 513) throw new Error("holds more than 513 arrays");
+    const entries = {};
+    for (let n = 0, p = cd; n < count; n++) {
+      if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw bad();
+      let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true), off = dv.getUint32(p + 42, true);
+      const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen));
+      for (let e = p + 46 + nlen; e + 4 <= p + 46 + nlen + elen; e += 4 + dv.getUint16(e + 2, true)) {
+        if (dv.getUint16(e, true) !== 1) continue;
+        let q = e + 4;
+        if (usize === 0xffffffff) { usize = Number(dv.getBigUint64(q, true)); q += 8; }
+        if (csize === 0xffffffff) { csize = Number(dv.getBigUint64(q, true)); q += 8; }
+        if (off === 0xffffffff) off = Number(dv.getBigUint64(q, true));
+      }
+      if (!name.endsWith(".npy") || name.includes("/")) throw bad();
+      entries[name] = { method: dv.getUint16(p + 10, true), csize, usize, off };
+      p += 46 + nlen + elen + clen;
+    }
+    return { buf, dv, entries };
+  }
+  async function bytesOf(z, name) {
+    const m = z.entries[name], dv = z.dv;
+    if (dv.getUint32(m.off, true) !== 0x04034b50) throw new Error("isn't a .npz file");
+    const start = m.off + 30 + dv.getUint16(m.off + 26, true) + dv.getUint16(m.off + 28, true);
+    const raw = z.buf.subarray(start, start + m.csize);
+    if (m.method === 0) return raw;
+    if (m.method === 8) return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    throw new Error("uses a compression this page can't read");
+  }
+  async function metaOf(z, name) {
+    if (!z.entries[name]) return null;
+    if (z.entries[name].usize > 1 << 24) throw new Error("has metadata over 16 MB");
+    const b = await bytesOf(z, name);
+    if (b[0] !== 0x93 || String.fromCharCode(...b.subarray(1, 6)) !== "NUMPY") throw new Error("isn't a .npz file");
+    const bv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const hs = b[6] === 1 ? 10 : 12, hl = b[6] === 1 ? bv.getUint16(8, true) : bv.getUint32(8, true);
+    const u = String.fromCharCode(...b.subarray(hs, hs + hl)).match(/'descr':\s*'<U(\d+)'/);
+    if (!u) throw new Error("has metadata that isn't text");
+    let s = "";
+    for (let i = 0, o = hs + hl; i < +u[1] && o + 4 <= b.length; i++, o += 4) { const c = bv.getUint32(o, true); if (!c) break; s += String.fromCodePoint(c); }
+    let meta;
+    try { meta = JSON.parse(s); } catch (_) { throw new Error("has metadata that isn't JSON"); }
+    if (!meta || typeof meta !== "object") throw new Error("has metadata that isn't JSON");
+    return meta;
+  }
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  function zipStored(files) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let off = 0;
+    for (const [name, data] of files) {
+      const n = enc.encode(name), crc = crc32(data), h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(12, 33, true); h.setUint32(14, crc, true);
+      h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, n.length, true);
+      parts.push(new Uint8Array(h.buffer), n, data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 33, true);
+      c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+      c.setUint16(28, n.length, true); c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), n);
+      off += 30 + n.length + data.length;
+    }
+    const size = central.reduce((s, x) => s + x.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, size, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: "application/octet-stream" });
+  }
+  async function extractValue(z) {
+    const files = [];
+    for (const name of Object.keys(z.entries)) if (name.startsWith("value.")) files.push([name.slice(6), await bytesOf(z, name)]);
+    return zipStored(files);
+  }
+  // Read a value.npz (or extract value.* from a yomibench-bot archive).
+  async function classify(file) {
+    const z = await readZip(file), top = await metaOf(z, "meta.npy");
+    if (top && top.format === "yomibench-bot") {
+      const v = await metaOf(z, "value.meta.npy");
+      if (!v) throw new Error("is a bot file without a value net");
+      return { meta: v, blob: await extractValue(z), extracted: true };
+    }
+    if (!top) throw new Error("has no metadata: save it with the yomibench harness");
+    if ("policy_features" in top) throw new Error("is a policy net; the Arena needs a value net (value.npz)");
+    return { meta: top, blob: file, extracted: false };
+  }
+  const featureProblem = (meta) => FEATURES.length && !FEATURES.includes(meta.features)
+    ? "features version " + meta.features + "; the Arena plays " + FEATURES.join(" or ") : "";
+
+  async function addFiles(list) {
+    const f = list[list.length - 1];
+    if (!f) return;
+    try {
+      const r = await classify(f), fp = featureProblem(r.meta);
+      net = { blob: r.blob, ok: !fp,
+              msg: f.name + (fp ? ": " + fp : (r.extracted ? " · value net extracted · " : " · ") + mb(r.blob.size)) };
+    } catch (e) {
+      net = { ok: false, msg: f.name + " " + e.message };
+    }
+    render();
+  }
+
+  // --- YOMI Hustle .style (Godot 3.x Variant binary) & style.json in the browser ---
+  const _set = (a) => new Set(a || []);
+  const ST_TOP = _set(ST.topKeys), ST_STRIP = _set(ST.stripOnImport), ST_MOD = _set(ST.modKeys);
+  const ST_COL = _set(ST.colorKeys), ST_BOOL = _set(ST.topBoolKeys), ST_CH = _set(ST.customHitsparkKeys);
+  const ST_HS = _set(ST.hitsparkNames), ST_CH_SPR = _set(ST.customHitsparkSprites);
+  const ST_PC = _set(ST.pColor), ST_PB = _set(ST.pBool);
+  const ST_PE = Object.fromEntries(Object.entries(ST.pEnums || {}).map(([k, v]) => [k, _set(v)]));
+  const r6 = (x) => Math.round(x * 1e6) / 1e6;
+  const clampByte = (c) => { if (!Number.isFinite(c)) throw new Error("has a non-finite color"); return Math.max(0, Math.min(255, Math.round(c * 255))); };
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+  function decodeGodotStyle(buf) {
+    if (buf.length < 8) throw new Error("is too short to be a .style file");
+    if (buf.length > ST.maxRaw) throw new Error("is larger than " + mb(ST.maxRaw));
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) + 4 !== buf.length) throw new Error("isn't a valid Godot .style file");
+    let pos = 4;
+    const dec = new TextDecoder("utf-8", { fatal: true });
+    const need = (n) => { if (pos + n > buf.length) throw new Error("is a truncated .style file"); };
+    const u32 = () => { need(4); const v = dv.getUint32(pos, true); pos += 4; return v; };
+    const i32 = () => { need(4); const v = dv.getInt32(pos, true); pos += 4; return v; };
+    const i64 = () => { need(8); const v = dv.getBigInt64(pos, true); pos += 8; return Number(v); };
+    const f32 = () => { need(4); const v = dv.getFloat32(pos, true); pos += 4; if (!Number.isFinite(v)) throw new Error("has a non-finite number"); return v; };
+    const f64 = () => { need(8); const v = dv.getFloat64(pos, true); pos += 8; if (!Number.isFinite(v)) throw new Error("has a non-finite number"); return v; };
+    function readVar(depth) {
+      if (depth > ST.maxDepth) throw new Error("is nested too deeply");
+      const h = u32(), base = h & 0xffff, flags = h >>> 16;
+      if (base === 0) return null;
+      if (base === 1) return u32() !== 0;
+      if (base === 2) return (flags & 1) ? i64() : i32();
+      if (base === 3) return r6((flags & 1) ? f64() : f32());
+      if (base === 4) {
+        const n = u32();
+        if (n > ST.maxStr) throw new Error("has an oversized string");
+        const pad = (n + 3) & ~3; need(pad);
+        let s; try { s = dec.decode(buf.subarray(pos, pos + n)); } catch (_) { throw new Error("has invalid UTF-8 text"); }
+        pos += pad; return s;
+      }
+      if (base === 5) return [r6(f32()), r6(f32())];
+      if (base === 14) {
+        const rr = clampByte(f32()), gg = clampByte(f32()), bb = clampByte(f32()), aa = clampByte(f32());
+        return "#" + hex2(rr) + hex2(gg) + hex2(bb) + (aa >= 255 ? "" : hex2(aa));
+      }
+      if (base === 18) {
+        const cnt = u32() & 0x7fffffff;
+        if (cnt > ST.maxItems) throw new Error("has too many entries");
+        const obj = Object.create(null);
+        for (let i = 0; i < cnt; i++) {
+          const k = readVar(depth + 1);
+          if (typeof k !== "string") throw new Error("has a non-string key");
+          obj[k] = readVar(depth + 1);
+        }
+        return obj;
+      }
+      if (base === 19) {
+        const cnt = u32() & 0x7fffffff;
+        if (cnt > ST.maxItems) throw new Error("has too many list items");
+        const arr = [];
+        for (let i = 0; i < cnt; i++) arr.push(readVar(depth + 1));
+        return arr;
+      }
+      throw new Error("uses an unsupported Godot type (" + base + ")");
+    }
+    const out = readVar(0);
+    if (pos !== buf.length) throw new Error("has unexpected trailing data");
+    if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("doesn't hold a style dictionary");
+    return out;
+  }
+  const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  function checkColor(v, p) { if (v === null) return null; if (typeof v !== "string" || !HEX.test(v)) throw new Error(p + " must be a #RRGGBB color"); return v.toLowerCase(); }
+  function checkEnum(v, allowed, p, allowNull) { if (v === null && allowNull) return null; if (typeof v !== "string" || !allowed.has(v)) throw new Error(p + " is not a base-game option"); return v; }
+  function checkBool(v, p) { if (typeof v !== "boolean") throw new Error(p + " must be true or false"); return v; }
+  function checkParticle(raw, path) {
+    if (raw === null) return null;
+    if (!isPlain(raw)) throw new Error(path + " must be an object");
+    const out = {};
+    for (const k of Object.keys(raw).sort()) {
+      const v = raw[k], kp = path + "." + k;
+      if (ST_PC.has(k)) out[k] = checkColor(v, kp);
+      else if (Object.prototype.hasOwnProperty.call(ST_PE, k)) out[k] = checkEnum(v, ST_PE[k], kp, false);
+      else if (ST_PB.has(k)) out[k] = checkBool(v, kp);
+      else if (k === "direction") {
+        if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => isNum(x) && x >= -10 && x <= 10)) throw new Error(kp + " must be [x, y] in [-10, 10]");
+        out[k] = [r6(v[0]), r6(v[1])];
+      } else if (Object.prototype.hasOwnProperty.call(ST.pInt, k)) {
+        const [lo, hi] = ST.pInt[k];
+        if (!isNum(v) || Math.trunc(v) !== v || v < lo || v > hi) throw new Error(kp + " must be a whole number in [" + lo + ", " + hi + "]");
+        out[k] = Math.trunc(v);
+      } else if (Object.prototype.hasOwnProperty.call(ST.pFloat, k)) {
+        const [lo, hi] = ST.pFloat[k];
+        if (!isNum(v) || v < lo || v > hi) throw new Error(kp + " must be in [" + lo + ", " + hi + "]");
+        out[k] = r6(v);
+      } else throw new Error("unknown particle key " + k);
+    }
+    return out;
+  }
+  function checkStyle(raw, fromBinary) {
+    if (!isPlain(raw)) throw new Error("must be a style object");
+    const src = Object.create(null);
+    for (const k of Object.keys(raw)) {
+      if (fromBinary && ST_STRIP.has(k)) continue;
+      src[k] = raw[k];
+    }
+    for (const mk of ST.modKeys) {
+      const mv = src[mk];
+      if (mv && ((Array.isArray(mv) && mv.length) || (isPlain(mv) && Object.keys(mv).length) || (!Array.isArray(mv) && !isPlain(mv))))
+        throw new Error("uses custom mod modifiers; only base-game styles are supported");
+    }
+    if (src.ivy_effect) throw new Error("ivy_effect is not allowed");
+    if (src.creator || src.creator_id) throw new Error("remove creator / creator_id before submitting");
+    const out = {};
+    for (const k of Object.keys(src).sort()) {
+      if (ST_MOD.has(k) || k === "ivy_effect") continue;
+      if (!ST_TOP.has(k)) throw new Error("has unknown key " + k);
+      const v = src[k];
+      if (ST_COL.has(k)) out[k] = checkColor(v, k);
+      else if (ST_BOOL.has(k)) out[k] = checkBool(v, k);
+      else if (k === "hitspark") out[k] = checkEnum(v, ST_HS, k, true);
+      else if (k === "custom_hitspark") {
+        if (v === null) out[k] = null;
+        else {
+          if (!isPlain(v)) throw new Error("custom_hitspark must be an object");
+          const ch = {};
+          for (const ck of Object.keys(v).sort()) {
+            if (!ST_CH.has(ck)) throw new Error("custom_hitspark has unknown key " + ck);
+            if (ck === "sprite") ch[ck] = checkEnum(v[ck], ST_CH_SPR, "custom_hitspark.sprite", true);
+            else if (ck === "particles" || ck === "particles_2") ch[ck] = checkParticle(v[ck], "custom_hitspark." + ck);
+            else ch[ck] = checkBool(v[ck], "custom_hitspark." + ck);
+          }
+          out[k] = ch;
+        }
+      } else if (k === "aura_settings" || k === "aura_settings_2") out[k] = checkParticle(v, k);
+      else if (k === "auras") {
+        if (v === null) out[k] = null;
+        else {
+          if (!Array.isArray(v) || v.length > ST.maxAuras) throw new Error("auras can have at most " + ST.maxAuras + " slots");
+          out[k] = v.map((it, idx) => {
+            if (!isPlain(it) || Object.keys(it).some((ak) => ak !== "show" && ak !== "settings")) throw new Error("auras[" + idx + "] must hold only show and settings");
+            const sl = {};
+            if ("show" in it) sl.show = checkBool(it.show, "auras[" + idx + "].show");
+            if ("settings" in it) sl.settings = checkParticle(it.settings, "auras[" + idx + "].settings");
+            return sl;
+          });
+        }
+      }
+    }
+    if (out.hitspark === "custom" && !isPlain(out.custom_hitspark)) throw new Error("hitspark is 'custom' but custom_hitspark is missing");
+    const hasAura = Boolean((out.show_aura && out.aura_settings) || (out.show_aura_2 && out.aura_settings_2)
+      || (Array.isArray(out.auras) && out.auras.some((a) => a && a.show && a.settings)));
+    const colors = ST.colorKeys.map((k) => out[k]).filter(Boolean);
+    if (!colors.length && !out.use_outline && !out.hitspark && !hasAura) throw new Error("has no active style settings");
+    const jsonText = JSON.stringify(out) + "\n";
+    const blob = new Blob([jsonText], { type: "application/json" });
+    if (blob.size > ST.maxStyle) throw new Error("is larger than " + mb(ST.maxStyle));
+    const hasCustomHs = Boolean(out.hitspark === "custom" && out.custom_hitspark);
+    const tags = ["colors"];
+    if (out.use_outline) tags.push("outline");
+    if (hasAura) tags.push("aura");
+    if (hasCustomHs) tags.push("custom hitspark");
+    return { clean: out, blob, colors, tags };
+  }
+  async function addStyleFile(list) {
+    const f = list[list.length - 1];
+    if (!f) return;
+    try {
+      if (f.size > ST.maxRaw) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxRaw));
+      const rawBuf = new Uint8Array(await f.arrayBuffer());
+      const buf = (rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf) ? rawBuf.subarray(3) : rawBuf;
+      let first = 0; while (first < buf.length && (buf[first] === 32 || buf[first] === 9 || buf[first] === 10 || buf[first] === 13)) first++;
+      const isJson = buf[first] === 0x7b;
+      let raw;
+      if (isJson) {
+        if (f.size > ST.maxStyle) throw new Error("is " + mb(f.size) + "; the limit is " + mb(ST.maxStyle));
+        try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf)); } catch (_) { throw new Error("isn't valid UTF-8 JSON"); }
+      } else {
+        raw = decodeGodotStyle(rawBuf);
+      }
+      const r = checkStyle(raw, !isJson);
+      style = { blob: r.blob, ok: true, colors: r.colors,
+                msg: f.name + " · " + r.tags.join(" + ") + " · " + mb(r.blob.size) };
+    } catch (e) {
+      style = { ok: false, colors: [], msg: f.name + ": " + e.message };
+    }
+    render();
+  }
+
+  function nameProblem(n) {
+    if (!n) return "";
+    if (!NAME.test(n)) return "Use 1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
+    if (RESERVED.test(n)) return "That name is reserved for house generations and built-in bots.";
+    if (taken.has(n)) return "A bot already entered with that name. Try " + n + "-2.";
+    return "";
+  }
+
+  function render() {
+    const signed = !!auth;
+    $("[data-act=signin]").hidden = signed; $(".who").hidden = !signed; $("[data-signin-hint]").hidden = signed;
+    if (signed) { $("[data-who]").textContent = auth.user; const a = $("[data-avatar]"); if (auth.avatar) a.src = auth.avatar; else a.hidden = true; }
+    const li = root.querySelector("[data-slot=value]");
+    li.classList.toggle("ok", !!(net && net.ok)); li.classList.toggle("bad", !!(net && !net.ok));
+    li.querySelector("[data-state]").textContent = net ? (net.ok ? "✓ " : "✗ ") + net.msg : "not added";
+    const sli = root.querySelector("[data-slot=style]");
+    if (sli) {
+      sli.classList.toggle("ok", !!(style && style.ok)); sli.classList.toggle("bad", !!(style && !style.ok));
+      sli.querySelector("[data-state]").textContent = style ? (style.ok ? "✓ " : "✗ ") + style.msg : "optional · default fighter look";
+      $("[data-act=clear-style]").hidden = !style;
+      const sw = $("[data-swatches]");
+      sw.replaceChildren(...(style && style.ok ? style.colors.map((c) => {
+        const s = document.createElement("span"); s.className = "swatch"; s.style.background = c; s.title = c; return s;
+      }) : []));
+    }
+    const n = $("[data-name]").value.trim(), np = nameProblem(n), nm = $("[data-name-msg]");
+    nm.classList.toggle("err", !!np);
+    nm.textContent = np || "1–40 of a–z 0–9 . _ -, starting and ending with a letter or digit.";
+    const missing = !signed ? "Sign in to submit." : !(net && net.ok)
+      ? "Add your value net." : (style && !style.ok) ? "Fix or remove your bot style." : !n || np ? "Pick a name." : "";
+    $("[data-act=submit]").disabled = !!missing || busy;
+    if (!busy) setStatus(missing || ("Ready: this opens a pull request with your value net" + (style && style.ok ? " and style" : "") + " under your account."));
+  }
+  const setStatus = (t, cls = "") => { const s = $("[data-status]"); s.textContent = t; s.className = "status " + cls; };
+
+  async function loadTaken() {
+    try { taken = new Set((await hub(`/api/datasets/${ds}/tree/main/bots`)).filter((e) => e.type === "directory").map((e) => e.path.split("/")[1])); }
+    catch (_) { taken = new Set(); }
+    render();
+  }
+
+  async function loadEntries() {
+    if (!auth) return;
+    let list;
+    try { list = (await hub(`/api/datasets/${ds}/discussions?author=${encodeURIComponent(auth.user)}&type=pull_request`)).discussions || []; }
+    catch (e) { if (e.status === 401) signOut("Your sign-in ran out. Sign in again."); return; }
+    const box = $("[data-entries-box]"), ul = $("[data-entries]");
+    box.hidden = !list.length; ul.replaceChildren();
+    for (const d of list.slice(0, 20)) {
+      const li = document.createElement("li"), head = document.createElement("div"), tag = document.createElement("span");
+      const a = document.createElement("a");
+      a.href = `${HUB}/datasets/${ds}/discussions/${d.num}`; a.textContent = d.title.replace(/^Entry: /, ""); a.target = "_blank"; a.rel = "noopener";
+      const st = { open: ["Checking…", "wait"], merged: ["Entered", "win"], closed: ["Checks failed", "loss"], draft: ["Draft", "wait"] }[d.status] || [d.status, ""];
+      tag.className = "tag " + st[1]; tag.textContent = st[0];
+      head.append(a, tag); li.append(head);
+      if (d.status === "closed" || d.status === "merged") {
+        try {
+          const full = await hub(`/api/datasets/${ds}/discussions/${d.num}`);
+          const c = (full.events || []).filter((e) => e.type === "comment" && e.author && e.author.name !== auth.user).pop();
+          if (c && d.status === "closed") {
+            const pre = document.createElement("pre");
+            pre.textContent = c.data.latest.raw.replace(/<sub>.*?<\/sub>/s, "").replace(/\*\*/g, "").replace(/```(text)?/g, "").trim();
+            li.append(pre);
+          }
+        } catch (_) {}
+      }
+      ul.append(li);
+    }
+    clearTimeout(poll);
+    if (list.some((d) => d.status === "open")) poll = setTimeout(() => { loadEntries(); loadTaken(); }, 15000);
+  }
+
+  function signOut(msg) { auth = null; store.set(null); clearTimeout(poll); $("[data-entries-box]").hidden = true; render(); if (msg) setStatus(msg, "err"); }
+
+  async function submit() {
+    const name = $("[data-name]").value.trim(), notes = $("[data-notes]").value.trim();
+    busy = true; render(); setStatus("Uploading your value net" + (style && style.ok ? " and style" : "") + "…");
+    const files = [{ path: `bots/${name}/value.npz`, content: net.blob }];
+    if (notes) files.push({ path: `bots/${name}/entry.json`, content: new Blob([JSON.stringify({ notes })], { type: "application/json" }) });
+    if (style && style.ok) files.push({ path: `bots/${name}/style.json`, content: style.blob });
+    try {
+      await uploadFiles({ repo: { type: "dataset", name: ds }, accessToken: auth.token, isPullRequest: true,
+                          commitTitle: "Entry: " + name, commitDescription: "Submitted from the yomibench site.", files });
+      busy = false; net = null; style = null; $("[data-name]").value = ""; $("[data-notes]").value = ""; render();
+      setStatus("Submitted. The checks usually take a few minutes; this page shows the result.", "okmsg");
+      loadEntries();
+    } catch (e) {
+      busy = false; render();
+      const s = e.statusCode || e.status;
+      if (s === 401) signOut("Your sign-in ran out. Sign in again, then submit.");
+      else setStatus("The upload didn't go through (" + (e.message || e) + "). Try again in a minute.", "err");
+    }
+  }
+
+  root.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    if (b.dataset.act === "signin") {
+      b.disabled = true;
+      try { location.href = await oauthLoginUrl({ clientId: cfg.clientId, scopes: cfg.scopes, redirectUrl: here() }); }
+      catch (err) { b.disabled = false; setStatus("Couldn't reach Hugging Face to sign in. Try again.", "err"); }
+    } else if (b.dataset.act === "signout") signOut();
+    else if (b.dataset.act === "clear-style") { style = null; render(); }
+    else if (b.dataset.act === "submit" && !b.disabled) submit();
+  });
+  const drop = $("[data-drop]");
+  $("[data-files]").addEventListener("change", (e) => { addFiles([...e.target.files]); e.target.value = ""; });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles([...e.dataTransfer.files]); });
+  const sdrop = $("[data-style-drop]");
+  if (sdrop) {
+    $("[data-style-file]").addEventListener("change", (e) => { addStyleFile([...e.target.files]); e.target.value = ""; });
+    sdrop.addEventListener("dragover", (e) => { e.preventDefault(); sdrop.classList.add("over"); });
+    sdrop.addEventListener("dragleave", () => sdrop.classList.remove("over"));
+    sdrop.addEventListener("drop", (e) => { e.preventDefault(); sdrop.classList.remove("over"); addStyleFile([...e.dataTransfer.files]); });
+  }
+  root.addEventListener("input", (e) => { if (e.target.matches("[data-name]")) render(); });
+
+  (async () => {
+    try {
+      const r = await oauthHandleRedirectIfPresent();
+      if (r) {
+        store.set({ token: r.accessToken, expires: +new Date(r.accessTokenExpiresAt), user: r.userInfo.preferred_username, avatar: r.userInfo.picture });
+        history.replaceState(null, "", here());
+      }
+    } catch (e) { setStatus("Sign-in didn't finish (" + (e.message || e) + "). Try again.", "err"); history.replaceState(null, "", here()); }
+    const s = store.get();
+    auth = s && s.expires > Date.now() + 60000 ? s : null;
+    if (!auth) store.set(null);
+    render(); loadTaken(); loadEntries();
+  })();
+}
+</script>"""
+
+
 def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = None, site_url: str = "",
-          spa: Path | None = None, spa_title: str = "yomibench", spa_head: str = "") -> dict[str, tuple[str, str, str]]:
+          spa: Path | None = None, spa_title: str = "yomibench", spa_head: str = "",
+          submit_open: bool | None = None, *, electric: bool = False) -> dict[str, tuple[str, str, str]]:
     """Writes the site to `out` (pretty URLs) and/or the one-file preview to `spa`; returns the routes."""
     rels = sorted((json.loads(p.read_text(encoding="utf-8")) for p in releases.glob("gen-*.json")),
                   key=lambda r: r["generation"])
+    arena_manifests = []
+    for p in sorted(releases.glob("arena-*.json")):
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"warning: skipping malformed Arena replay manifest {p.name}: {exc}", file=sys.stderr)
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("videos"), list):
+            arena_manifests.append(obj)
+        else:
+            print(f"warning: skipping Arena replay manifest {p.name} (missing 'videos' list)", file=sys.stderr)
     entered, rows, aspec = load_arena(arena)
     if out is not None and out.exists():
         shutil.rmtree(out)
     dirs = [d / "media" for d in (out, spa.parent if spa else None) if d is not None]
     for media in dirs:
         media.mkdir(parents=True, exist_ok=True)
-        for r in rels:
-            for v in r["videos"]:
-                for name in (v["file"], Path(v["file"]).with_suffix(".jpg").name):
+        for src_vids in [r["videos"] for r in rels] + [m["videos"] for m in arena_manifests]:
+            for v in src_vids:
+                if not isinstance(v, dict):
+                    continue
+                fname = _safe_media_file(v.get("file"))
+                if not fname:
+                    continue
+                for name in (fname, Path(fname).with_suffix(".jpg").name):
                     if (releases / name).exists() and not (media / name).exists():
                         shutil.copyfile(releases / name, media / name)
     media = dirs[0]
-    # Until every bot has ARENA_ONLY_GAMES games in this spec's era, the house generations' promotion tests fill in.
-    arena_bots = {x for r in rows for x in (r["a"], r["b"])}
-    pool = set(json.loads((arena / "house.json").read_text(encoding="utf-8"))) \
-        if arena is not None and (arena / "house.json").exists() else {house(r["generation"]) for r in rels}
-    arena_only = bool(rows) and all(sum(r["games"] for r in rows if b in (r["a"], r["b"])) >= ARENA_ONLY_GAMES
-                                    for b in arena_bots | pool | {e["name"] for e in entered})
-    rated_rels = [] if arena_only else rels
-    point, ci = ratings(rated_rels, rows) if rated_rels else ratings_rows(rows, rels)
-    res = results(rated_rels, rows)
+    # HustleBot's own ratings (the house ladder, its pages, the hero) come from its promotion tests alone, on one scale
+    # with the first published generation at 0. The Arena ladder fits this era's rated games on their own (below), anchored to that scale, so
+    # an Arena result never moves a house rating and every generation keeps its page however many Arena games exist.
+    point, ci = ratings(rels)
+    res = results(rels)
     vids = games(rels, media)
+    arena_vids = arena_games(arena_manifests, media)
+    all_vids = vids + arena_vids
     by_gen = {house(r["generation"]): r for r in rels}
     owners = {b["name"]: b.get("owner", "") for b in entered}
     board = sorted(point, key=lambda b: -point[b])
@@ -934,9 +2155,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     cur_era = json.dumps(cur["era"], sort_keys=True) if cur else None
     base_bot = house(rels[0]["generation"]) if rels else None
     champ = board[0] if board else None
-    # HustleBot's weights are published two generations behind the current best: the newest two have none public.
-    weights_lag = {house(r["generation"]) for r in rels[-WEIGHTS_LAG:]}
-    has_play = (docs / "PLAYING.md").exists()
+    # Public starter weights stop at gen-20; gen-21 and newer keep their weights private.
+    weights_lag = {house(r["generation"]) for r in rels if r["generation"] > PUBLIC_WEIGHTS_MAX_GEN}
+    has_play = PLAY_PUBLIC and (docs / "PLAYING.md").exists()
     routes: dict[str, tuple[str, str, str]] = {}  # path -> (title, section, body)
     redirects: dict[str, str] = {"/arena/": "/"}  # path -> the route it moved to
 
@@ -959,23 +2180,19 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     if champ:
         cr = by_gen.get(champ)
         if cr:
-            g = cr["gate"]["pooled"]
             facts = [tile(f"{point[champ]:.0f}", "Rating", "from promotion tests"),
-                     tile(pct(g.get("score")), "Promotion test",
-                          f'vs g{cr.get("opponent_generation")} · {g.get("games")} games'),
-                     tile(kcount(cr.get("games_trained")), "Self-play games", "in its training window"),
-                     tile(esc(mday(cr.get("promoted_utc"))), "Best since", esc(str(when(cr.get("promoted_utc")).year))
-                          if when(cr.get("promoted_utc")) else "")]
-            lead = (f'Promoted {esc(day(cr.get("promoted_utc")))} after scoring {pct(g.get("score"))} against '
-                    f'{esc(label(house(cr["opponent_generation"])))} over {g.get("games")} games. It learned by '
-                    f'playing itself.')
+                     promotion_tile(cr)]
+            champ_games = _pos_int(cr.get("cumulative_games"))
+            lead = (f'Learned from {big_count(champ_games) if champ_games else kcount(cr.get("games_trained"))} '
+                    f'games against itself. Best since {esc(day(cr.get("promoted_utc")))}.')
         else:
             facts = [tile(f"{point[champ]:.0f}", "Rating", ci_text(champ, ci, base_bot)),
                      tile(str(played[champ]), "Games"),
                      tile(pct(scored[champ] / played[champ] if played[champ] else None), "Score", "share of points")]
             lead = f'An Arena entry by {esc(owners.get(champ) or "—")}.'
         btns = [f'<a class="btn primary" href="{L(bot_route(champ) + "#in-action")}">{PLAY_ICON}Watch '
-                f'{esc(short(champ))} play</a>']
+                f'{esc(short(champ))} play</a>'] if any(v["bots"][0] == champ and v.get("group") == "featured"
+                                                        for v in vids) else []  # its page's #in-action section
         if has_play and is_house(champ):
             btns.append(f'<a class="btn ghost" href="{L("/play/")}">Play against HustleBot</a>')
         vid = ""
@@ -987,25 +2204,21 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             vid = (f'<figure class="herovid"><div class="screen"><video data-autoplay muted loop playsinline controls '
                    f'preload="metadata"{poster} src="{M(best["file"])}"></video></div><figcaption>'
                    f'<p class="eyebrow">Showcase match</p><p class="vsline">{seat_line(best, bold=False, small=True)}'
-                   f'</p><p class="small">{esc(why)}.'
-                   f'{" " + esc(short(a)) + " played " + esc(best["new_side"]) + "." if best.get("new_side") else ""}'
                    f'</p><div class="chips">{"".join(f"<span class=chip>{esc(x)}</span>" for x in chips)}</div>'
                    f'</figcaption></figure>')
         hero = (f'<section class="hero{"" if vid else " novid"}"><div class="herotext"><p class="kicker">{CROWN}'
-                f'Current best HustleBot</p><h2 class="champname"><a href="{L(bot_route(champ))}">'
+                f'Current best HustleBot · the house bot</p><h2 class="champname"><a href="{L(bot_route(champ))}">'
                 + (f'HustleBot <span>g{gen_of(champ)}</span>' if is_house(champ) else esc(champ))
                 + f'</a></h2><p class="lead">{lead}</p><div class="tiles hero-tiles">{"".join(facts)}</div>'
                 f'<div class="btns">{"".join(btns)}</div></div>{vid}</section>')
 
-    # the ladder: one table; "This era" hides the earlier eras' rows (CSS), "All time" shows them
-    if arena_only:
-        groups = [(None, board)]
-    else:  # promotion history: one block per settings era, newest era first, ranked within each
-        key = lambda b: (json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen  # noqa: E731
-                         else "before" if is_house(b) else "entries")
-        order = ["entries"] + [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
-        eras = sorted({key(b) for b in board}, key=lambda e: order.index(e) if e in order else len(order))
-        groups = [(e, [b for b in board if key(b) == e]) for e in eras]
+    # the house ladder (on the HustleBot page): one table; "This era" hides the earlier eras' rows (CSS), "All time" shows them
+    lab_board = [b for b in board if is_house(b)]
+    # promotion history: one block per settings era, newest era first, ranked within each
+    key = lambda b: json.dumps(by_gen[b]["era"], sort_keys=True) if b in by_gen else "before"  # noqa: E731
+    order = [json.dumps(r["era"], sort_keys=True) for r in reversed(rels)] + ["before"]
+    eras = sorted({key(b) for b in lab_board}, key=lambda e: order.index(e) if e in order else len(order))
+    groups = [(e, [b for b in lab_board if key(b) == e]) for e in eras]
     trs = []
     for era_key, members in groups:
         now = era_key in (None, "entries", cur_era)
@@ -1028,7 +2241,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                        f'</td><td class="cicol">{cibar(ci[b][0], ci[b][1], point[b], scale)}</td>'
                        f'<td class="num hide-s delta">{"" if d is None else signed(d)}</td>'
                        f'<td class="num hide-s">{played[b]:,}</td></tr>')
-    multi_era = not arena_only and len(groups) > 1
+    multi_era = len(groups) > 1
     ladder_tabs = ('<div class="seg" role="group" aria-label="Which bots"><input type="radio" name="lad" id="lad-now" '
                    'checked><label for="lad-now">This era</label><input type="radio" name="lad" id="lad-all">'
                    '<label for="lad-all">All time</label></div>') if multi_era else ""
@@ -1039,22 +2252,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<span><b>{esc(name)}</b>: scored {pct(1 - sum(s * n for _, s, n in xs) / sum(n for _, _, n in xs))} '
             f'in {sum(n for _, _, n in xs)} games against '
             + ", ".join(f"g{g}" for g, _, _ in xs) + "</span>" for name, xs in bl.items()) + "</p>"
-    if arena_only:
-        board_eyebrow, board_title = "Leaderboard", "The ladder"
-        board_lead = "Rated on the Arena's own ranked games."
-        note = "Every rating comes from the Arena's own ranked games."
-        era_start = ERA_STARTS.get(spec_hash(aspec)) if aspec else None
-        if era_start:
-            note += (f" A new rating era started with spec {spec_hash(aspec)} on {era_start[0]}; earlier results stay "
-                     f"under the old spec {era_start[1]}.")
-    else:
-        board_eyebrow, board_title = "House ladder", "HustleBot generations"
-        board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
-                      "(mostly Cowboy). These are not Arena ratings: how Arena matches will be weighted is still being "
-                      "decided.")
-        note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
-                f"{gate_history(rels)} Compare ratings within an era.")
-    ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
+    board_eyebrow, board_title = "The house ladder", "Every generation, rated"
+    board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
+                  "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
+                  "uniformly, seat-swapped.")
+    note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
+            f"{gate_history(rels)} Compare ratings within an era.")
+    house_ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
               f'<h2>{board_title}</h2></div>{ladder_tabs}</div><p class="small note">{esc(board_lead)}</p>'
               f'<div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th>'
               f'<th>Bot</th><th class="num">Rating</th><th class="cicol"><span class="sr">95% interval</span></th>'
@@ -1067,128 +2271,135 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
               f'real game; every video on this site is the game replayed in the real game.</p></div>'
               f'</details></section>')
 
-    # the champion's matchup chart, and ratings by character
-    matchup_sec = ""
-    if champ in by_gen and by_gen[champ].get("opponent_generation") is not None:
-        cr = by_gen[champ]
-        hm = heatmap(cr, f"{short(champ)} against g{cr['opponent_generation']} by character pairing")
-        if hm:
-            how = ("Its promotion test against " + esc(short(house(cr["opponent_generation"]))) +
-                   (", with " + esc(short(champ)) + " as Cowboy every game." if cowboy_gate(cr) else
-                    ": every character pairing, P1's character down the side, P2's across the top, each played from "
-                    "both seats. Hover a cell for its games and interval."))
-            matchup_sec = (f'<div class="panelbox"><div class="sechead"><div><p class="eyebrow">Matchups</p><h2>How '
-                           f'{esc(short(champ))} fares by character</h2></div></div><p class="small">{how}</p>{hm}</div>')
-    tabs, panels = [], []
-    for i, c in enumerate(CHARACTERS):
-        rt = char_rt[c]
-        tabs.append(f'<input type="radio" name="chartab" id="ct-{c}"{" checked" if i == 0 else ""}>'
-                    f'<label for="ct-{c}">{c}</label>')
-        if rt:
-            body_rows = "".join(
-                f'<tr><td class="rank">{k}</td><th scope="row"><a class="botname" href="{L(bot_route(b))}">'
-                f'<span class="full">{esc(label(b))}</span><span class="shortn">{esc(short(b))}</span></a>'
-                + ('<span class="era">provisional: promotion tests only</span>' if prov else "")
-                + f'</th><td class="num rating"><b>{th:.0f}</b><span class="ci">{lo:.0f} to {hi:.0f}</span></td>'
-                f'<td class="num">{n}</td></tr>'
-                for k, (b, (th, lo, hi, n, prov)) in enumerate(sorted(rt.items(), key=lambda kv: -kv[1][0])[:8], 1))
-            inner = (f'<div class="tablewrap flat"><table class="board compact"><thead><tr><th class="rank">#</th>'
-                     f'<th>Bot</th><th class="num">As {c}</th><th class="num">Games</th></tr></thead>'
-                     f'<tbody>{body_rows}</tbody></table></div>')
-        else:
-            inner = f'<p class="small empty">No games as {c} yet. They come with the Arena\'s own ranked matches.</p>'
-        panels.append(f'<div class="tp tp-{c}">{inner}</div>')
-    by_character = (f'<div class="panelbox bychar"><div class="sechead"><div><p class="eyebrow">Per character</p><h2>'
-                    f'Rating by character</h2></div></div><p class="small">How strong each bot is playing that '
-                    f'character, against opponents at their overall ratings. Promotion tests count only for Cowboy, and '
-                    f'only the Cowboy-focused ones, so those numbers are provisional.</p><div class="tabs">'
-                    f'{"".join(tabs)}<div class="tabpanels">{"".join(panels)}</div></div></div>')
-
-    # recent results: promotion tests and the Arena's matches, newest first
-    feed = []
-    for r in rels:
-        g = r["gate"]["pooled"]
-        if r.get("opponent_generation") is not None and g.get("score") is not None:
-            feed.append((r.get("promoted_utc") or "", "Promotion test", house(r["generation"]),
-                         house(r["opponent_generation"]), g["score"], int(g.get("games") or 0)))
-    pairs: dict[tuple, list] = {}
-    for row in rows:
-        if row.get("score") is None or not row.get("games"):
-            continue
-        a, b, s = row["a"], row["b"], float(row["score"])
-        if (b, a) in pairs:
-            a, b, s = b, a, 1 - s
-        t = pairs.setdefault((a, b), [0.0, 0, ""])
-        t[0] += s * row["games"]
-        t[1] += int(row["games"])
-        t[2] = max(t[2], row.get("utc") or "")
-    if arena_only:  # the Arena's own matches count once it rates on them; earlier test runs stay off the home page
-        feed += [(u, "Arena", a, b, w / n, n) for (a, b), (w, n, u) in pairs.items() if n]
-    feed = [(u, k, a, b, s, n) if s >= 0.5 else (u, k, b, a, 1 - s, n) for u, k, a, b, s, n in feed]  # winner first
-    feed.sort(key=lambda x: x[0], reverse=True)
-    feed_html = "".join(
-        f'<li><span class="when">{esc(mday(u))}</span><span class="kind{" arena" if k == "Arena" else ""}">{esc(k)}'
-        f'</span><span class="pair"><a href="{L(bot_route(a))}" class="{"w" if s >= 0.5 else ""}">{esc(short(a))}</a>'
-        f'<span class="score"><b>{round(100 * s)}</b>–<b>{100 - round(100 * s)}</b></span>'
-        f'<a href="{L(bot_route(b))}" class="{"w" if s < 0.5 else ""}">{esc(short(b))}</a></span>'
-        f'<span class="split" aria-hidden="true"><i style="width:{100 * s:.0f}%"></i></span>'
-        f'<span class="n">{n:,} games</span></li>' for u, k, a, b, s, n in feed[:6])
-    recent = (f'<div class="panelbox"><div class="sechead"><div><p class="eyebrow">Results</p><h2>Recent promotions</h2>'
-              f'</div><a class="more" href="{L("/history/")}">Full history →</a></div><ol class="feed">{feed_html}</ol>'
-              f'</div>') if feed_html else ""
     champ_vids = [v for v in vids if v["bots"][0] == champ and v.get("group") == "featured"]
     latest = (f'<section><div class="sechead"><div><p class="eyebrow">Replays</p><h2>{esc(short(champ))} in action</h2>'
-              f'</div><a class="more" href="{L("/replays/")}">All {len(vids)} replays →</a></div>'
+              f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
               f'{replay_grid(champ_vids, show_gen=False)}</section>') if champ_vids else ""
-    total_trained = sum(r.get("games_trained") or 0 for r in rels)
+    arena_feat = pick_home_arena_replays([v for v in arena_vids if v.get("group") == "featured"] or arena_vids, limit=4)
+    arena_replays_sec = (
+        f'<section><div class="sechead"><div><p class="eyebrow">Arena replays</p><h2>Arena matches in action</h2>'
+        f'</div><a class="more" href="{L("/replays/")}">All {len(all_vids)} replays →</a></div>'
+        f'{replay_grid(arena_feat, show_gen=False)}</section>'
+    ) if arena_feat else ""
+    cum_vals = [c for r in rels if (c := _pos_int(r.get("cumulative_games"))) is not None]
+    all_cum = bool(rels) and len(cum_vals) == len(rels)
+    total_trained = max(cum_vals) if cum_vals else sum(r.get("games_trained") or 0 for r in rels)
     total_test = sum(int(r["gate"]["pooled"].get("games") or 0) for r in rels)
-    strip = ""
-    if rels:
-        strip = ('<div class="strip">' + "".join(
-            f'<div><b>{v}</b><span>{esc(t)}</span></div>' for v, t in (
-                (str(len(rels)), "generations promoted"), (big_count(total_trained), "self-play games trained on"),
-                (f"{total_test:,}", "promotion-test games"), (str(len(vids)), "replays in the real game"),
-                (str(len(CHARACTERS)), "characters"))) + "</div>")
-    status = ("" if arena_only else
-              '<div class="status"><span class="pill closed">Submissions closed</span><span class="pill">Rating format '
-              'being decided</span></div>')
-    intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, rated on the Arena's own ranked matches."
-             if arena_only else
-             "A bot arena for <i>Your Only Move Is HUSTLE</i>. It isn't open yet: submissions are closed while we decide "
-             "how Arena matches are weighted and rated. Until then, this page follows HustleBot, the house bot, as it "
-             "trains.")
-    body = (f'<header class="pagehead arenahead"><p class="eyebrow">Your Only Move Is HUSTLE · bot arena</p>'
-            f'<h1>The Arena</h1><p class="lead">{intro}</p>{status}</header>'
-            f'{hero}{strip}{ladder}<div class="twocol">{matchup_sec}<div class="stack">{recent}'
-            f'{by_character if arena_only else ""}</div></div>{latest}'
-            f'<section class="cards three cta"><a class="card" href="{L("/get-started/")}">{ICONS["bolt"]}'
-            f'<b>Train your own</b><span>One PC and your copy of the game: self-play, training and promotion in one '
-            f'command.</span></a>'
-            + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
-               f'the real game with the vs-bot mod.</span></a>' if has_play else "")
-            + f'<a class="card" href="{L("/history/")}">{ICONS["chart"]}<b>The climb</b><span>Every generation, its '
-            f'rating and the test that promoted it.</span></a></section>')
+    sub_cfg = _json_or(arena / "submit.json" if arena is not None else None)
+    sub_open_now = bool(submit_open if submit_open is not None else sub_cfg.get("open"))
+    house_names = list(json.loads((arena / "house.json").read_text(encoding="utf-8"))) \
+        if arena is not None and (arena / "house.json").exists() else []
+    era = era_name(aspec) if aspec else "This era"
+    CTA["label"], CTA["open"] = ("Enter a bot" if sub_open_now else "Build a bot"), sub_open_now
+    era_start = ERA_STARTS.get(spec_hash(aspec)) if aspec else None
+
+    # this era's Arena ladder: its own rated games only, on the house ladder's scale (its oldest house generation keeps
+    # its house rating), so the numbers read alongside the HustleBot page's
+    era_players = list(dict.fromkeys(house_names + [e["name"] for e in entered]))
+    era_res = results([], rows)
+    apt, aci = {}, {}
+    if era_res:
+        era_rated = {b for i, j, _, _ in era_res for b in (i, j)}
+        anchor = min((h for h in house_names if gen_of(h) is not None and h in era_rated), key=gen_of, default="")
+        if not anchor:
+            anchor = min((h for h in era_rated if gen_of(h) is not None), key=gen_of, default="")
+        apt, aci = _fit(era_res, anchor)
+        off = point.get(anchor, 0.0) if anchor in apt else 0.0
+        apt = {b: v + off for b, v in apt.items()}
+        aci = {b: (lo + off, hi + off) for b, (lo, hi) in aci.items()}
+        era_players += [b for b in apt if b not in era_players]
+    era_games = {b: sum(n for i, j, _, n in era_res if b in (i, j)) for b in era_players}
+    era_won = {b: sum((s if i == b else 1 - s) * n for i, j, s, n in era_res if b in (i, j)) for b in era_players}
+    ranked = sorted((b for b in era_players if b in apt), key=lambda b: -apt[b]) + [b for b in era_players if b not in apt]
+    ascale = (min(lo for lo, _ in aci.values()), max(hi for _, hi in aci.values())) if aci else (0, 1)
+    lad = []
+    for k, b in enumerate(ranked, 1):
+        rated = b in apt
+        who = (("house bot · weights not public" if b in weights_lag else "house bot · weights public") if is_house(b)
+               else f'by {owners.get(b) or "—"}')
+        inner = (f'{badge(b, True, False)}<span class="bn"><span class="full">{esc(label(b))}</span>'
+                 f'<span class="shortn">{esc(short(b))}</span><span class="era">{esc(who)}</span></span>')
+        name = f'<a class="botname" href="{L(bot_route(b))}">{inner}</a>'  # every bot on it has a page
+        lad.append(f'<tr{" class=top1" if k == 1 and rated else ""}><td class="rank">{k if rated else "–"}</td>'
+                   f'<th scope="row">{name}</th>'
+                   + (f'<td class="num rating"><b>{apt[b]:.0f}</b><span class="ci">{aci[b][0]:.0f} to {aci[b][1]:.0f}'
+                      f'</span></td><td class="cicol">{cibar(aci[b][0], aci[b][1], apt[b], ascale)}</td>' if rated else
+                      '<td class="num rating"><span class="dim">no games yet</span></td><td class="cicol"></td>')
+                   + f'<td class="num hide-s">{pct(era_won[b] / era_games[b]) if era_games.get(b) else "—"}</td>'
+                   f'<td class="num hide-s">{era_games.get(b, 0):,}</td></tr>')
+    n_games = sum(n for _, _, _, n in era_res)
+    n_entries = len(entered)
+    state = (f'v{aspec["evaluation"]} · ' if era_tag(aspec) else "") + \
+        (f'Open since {era_start[0]}' if era_start and sub_open_now else "Open" if sub_open_now
+         else "Submissions closed") + (f' · {n_entries} entr{"y" if n_entries == 1 else "ies"} · '
+                                           f'{n_games:,} rated game{"" if n_games == 1 else "s"}')
+    seat = (f'<a class="openseat" href="{L("/enter/")}"><span class="gb ghost" aria-hidden="true">+</span><span><b>Your bot '
+            f'here</b><span class="small">{"Be the first entry." if not n_entries else "Train a value net on your PC and enter."}'
+            f'</span></span><span class="go">Enter a bot →</span></a>'
+            if sub_open_now else "")
+    arena_ladder = (
+        f'<section class="ladder arenaladder" id="ladder"><div class="sechead"><div><p class="eyebrow">Leaderboard · '
+        f'{esc(era)}</p><h2>The Arena ladder</h2></div>'
+        + (f'<a class="more" href="{L("/enter/#format")}">How entries are rated →</a>' if aspec else "")
+        + f'</div><div class="ladmeta"><span class="pill{"" if sub_open_now else " closed"}">{esc(state)}</span>'
+        f'</div><div class="tablewrap"><table class="board"><thead><tr><th class="rank">#</th><th>Bot</th>'
+        f'<th class="num">Rating</th><th class="cicol"><span class="sr">95% interval</span></th>'
+        f'<th class="num hide-s">Score</th><th class="num hide-s">Games</th></tr></thead><tbody>{"".join(lad)}</tbody>'
+        f'</table></div>{seat}</section>')
+
+    intro = ("Bots play <i>Your Only Move Is HUSTLE</i> head to head, all under the same rules. "
+             + (f"{esc(era)} is open: train one on your PC and enter it." if sub_open_now else
+                "Submissions are closed right now."))
+    head_btns = (f'<a class="btn primary" href="{L("/enter/")}">Enter a bot</a>' if sub_open_now else
+                 f'<a class="btn primary" href="{L("/enter/")}">Build a bot</a>') + \
+        f'<a class="btn ghost" href="{L("/replays/")}">{PLAY_ICON}Watch replays</a>'
+    cta_cards = (
+        '<section class="cards two cta">'
+        + (f'<a class="card" href="{L("/play/")}">{ICONS["mod"]}<b>Play HustleBot</b><span>Take on the house bot in '
+           f'the real game with the HustleBot Workshop mod.</span></a>' if has_play else
+           f'<a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
+           f'games, the quickest knockouts, the narrowest promotions.</span></a>')
+        + f'<a class="card" href="{L("/hustlebot/")}">{ICONS["chart"]}<b>HustleBot\'s journey</b><span>Every generation, '
+        f'its rating and the test that promoted it.</span></a></section>')
+    arena_h2h = arena_h2h_matrix(ranked, era_res)
+    body = (f'<header class="pagehead arenahead"><div class="headrow"><div class="headtext"><p class="eyebrow">Your Only '
+            f'Move Is HUSTLE · bot arena</p><h1>The Arena</h1><p class="lead">{intro}</p></div>'
+            f'<div class="btns">{head_btns}</div></div></header>'
+            f'{hero}{arena_ladder}{arena_h2h}{arena_replays_sec}{latest}{cta_cards}')
     routes["/"] = ("Arena", "arena", body)
 
     # a page per bot: for a house generation, its showcase too ---------------------------------------------------
     gens_sorted = [r["generation"] for r in rels]
-    for b in board:
-        opp = {}
-        for i, j, s, n in res:
+    bot_pages = set(board) | set(era_players)
+    for b in board + [b for b in era_players if b not in point]:
+        opp: dict[tuple[str, bool], list[float]] = {}
+        for i, j, s, n in (res if b in point else era_res):
             if b in (i, j):
                 o, sc = (j, s) if i == b else (i, 1 - s)
-                t = opp.setdefault(o, [0.0, 0])
+                t = opp.setdefault((o, b not in point), [0.0, 0])
                 t[0] += sc * n
                 t[1] += n
-        opp_rows = "".join(f'<tr><th scope="row">{bot_link(o)}</th><td class="num">{pct(w / n)}</td>'
-                           f'<td class="metercol">{meter(w / n)}</td><td class="num">{n}</td></tr>'
-                           for o, (w, n) in sorted(opp.items(), key=lambda kv: -point.get(kv[0], 0)))
+        if b in point:
+            for i, j, s, n in era_res:
+                if b in (i, j):
+                    o, sc = (j, s) if i == b else (i, 1 - s)
+                    t = opp.setdefault((o, True), [0.0, 0])
+                    t[0] += sc * n
+                    t[1] += n
+        opp_rows = "".join(
+            f'<tr><th scope="row">{bot_link(o)}'
+            + (' <span class="era">Arena</span>' if (is_ar and b in point) else "")
+            + f'</th><td class="num">{pct(w / n)}</td>'
+            f'<td class="metercol">{meter(w / n)}</td><td class="num">{int(n)}</td></tr>'
+            for (o, is_ar), (w, n) in sorted(opp.items(), key=lambda kv: (kv[0][1], -point.get(kv[0][0], apt.get(kv[0][0], 0))))
+        )
         r = by_gen.get(b)
-        own = [v for v in vids if v["bots"][0] == b]
+        own = [v for v in all_vids if v["bots"][0] == b and not v.get("arena")]
         feat = [v for v in own if v.get("group") == "featured"]
         cast = [v for v in own if v.get("group") == "cast"]
         rest = [v for v in own if v.get("group") not in ("featured", "cast")]
-        seen = [v for v in vids if v["bots"][1] == b]
+        arena_vids_for_b = [v for v in all_vids if v.get("arena") and b in v["bots"]]
+        seen = [v for v in all_vids if not v.get("arena") and v["bots"][1] == b]
         entry = next((e for e in entered if e["name"] == b), None)
         facts = []
         if r:
@@ -1198,7 +2409,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             facts = [f'by {entry.get("owner", "")}', f'entered {day(entry.get("entered_utc"))}']
         elif is_house(b):
             facts = ["An early generation without a release of its own, rated from its results against later ones"]
-        arena_mu = arena_matchups(rows, b)
+        arena_mu, arena_mu_by_opp = arena_matchups_by_opp(rows, b)
         mine = [(c, char_rt[c][b]) for c in CHARACTERS if b in char_rt[c] and char_rt[c][b][3] >= CHAR_TILE_GAMES]
         by_char = ("".join(tile(f"{th:.0f}", f"as {c}", f"{lo:.0f} to {hi:.0f} · {n} games"
                                 + (" · provisional" if prov else "")) for c, (th, lo, hi, n, prov) in mine))
@@ -1206,16 +2417,23 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         links = ((f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release</a> · house bot, weights not public'
                   if b in weights_lag else
                   f' · <a href="{REPO}/releases/tag/gen-{r["generation"]}">release and weights</a>') if r else "")
-        tiles = tile(f"{point[b]:.0f}", "Rating", ci_text(b, ci, base_bot), True) + \
-            tile(f"#{board.index(b) + 1}", "Rank", f"of {len(board)}")
+        tiles = (tile(f"{point[b]:.0f}", "House rating", ci_text(b, ci, base_bot), True)
+                 + tile(f"#{board.index(b) + 1}", "House rank", f"of {len(board)}")) if b in point else ""
+        tiles += (tile(f"{apt[b]:.0f}", "Arena rating", f"{aci[b][0]:.0f} to {aci[b][1]:.0f} · {era}", b not in point)
+                  if b in apt else tile("—", "Arena rating", "no rated games yet", True) if b not in point else "")
         if r:
-            g = r["gate"]["pooled"]
-            tiles += tile(pct(g.get("score")), "Promotion test", f'vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")} games') + tile(kcount(r.get("games_trained")), "Self-play games",
-                                                            "in its training window")
-        else:
+            cg = _pos_int(r.get("cumulative_games"))
+            if cg is not None:
+                sub = f"{kcount(r.get('games_trained'))} in its training window" if r.get("games_trained") else "cumulative"
+                tiles += promotion_tile(r) + tile(big_count(cg), "Self-play games", sub)
+            else:
+                tiles += promotion_tile(r) + tile(kcount(r.get("games_trained")), "Self-play games", "in its training window")
+        elif b in point:
             tiles += tile(f"{played[b]:,}", "Games") + \
                 tile(pct(scored[b] / played[b] if played[b] else None), "Score", "share of points")
+        else:
+            tiles += tile(f"{era_games.get(b, 0):,}", "Arena games", era) + \
+                tile(pct(era_won[b] / era_games[b] if era_games.get(b) else None), "Score", "share of points")
         g_n = gen_of(b)
         step = ""
         if r and g_n in gens_sorted:
@@ -1231,40 +2449,91 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             tags.append(f'<span class="tag champ">{CROWN}Current best</span>')
         if r:
             tags.append(f'<span class="tag">{esc(era_short(r["era"]))}</span>')
-        hm = heatmap(r, f"{short(b)} against g{r['opponent_generation']} by character pairing") \
-            if r and r.get("opponent_generation") is not None else ""
-        crumb = (f'<a href="{L("/history/")}">← History</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
+        if entry and isinstance(entry.get("style"), dict):
+            st = entry["style"]
+            sw = "".join(f'<span class="swatch" style="background:{esc(st[k])}" title="{esc(st[k])}"></span>'
+                         for k in ("character_color", "extra_color_1", "extra_color_2", "outline_color")
+                         if isinstance(st.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", st[k]))
+            if sw:
+                tags.append(f'<span class="tag styletag"><span class="swatches">{sw}</span>Custom style</span>')
+        aivat_grid = bool(r and has_aivat_grid(r))
+        aivat_html = aivat_section(r) if (r and not aivat_grid) else ""
+        hm_opp = r.get("opponent_generation") if aivat_grid else (grid_opponent(r) if r else None)
+        hm = heatmap(r, f"{short(b)} against g{hm_opp} by character pairing") \
+            if r and hm_opp is not None and not aivat_html else ""
+        crumb = (f'<a href="{L("/hustlebot/")}">← The climb</a>' if is_house(b) else f'<a href="{L("/")}">← Arena</a>')
+        arena_mu_sec = ""
+        if arena_mu:
+            slug_b = re.sub(r"[^a-z0-9]+", "-", b.lower()).strip("-") or "bot"
+            panes = [("all", "All opponents", arena_mu, "Opponents")]
+            if len(arena_mu_by_opp) > 1:
+                for o_name, o_mus in arena_mu_by_opp.items():
+                    panes.append((re.sub(r"[^a-z0-9]+", "-", o_name.lower()).strip("-") or "opp",
+                                  short(o_name), o_mus, short(o_name)))
+            switcher = ""
+            if len(panes) > 1:
+                radios = []
+                for idx_p, (pkey, plabel, _pmus, _popp) in enumerate(panes):
+                    rid = f"am-{slug_b}-{pkey}"
+                    chk = " checked" if idx_p == 0 else ""
+                    radios.append(f'<input type="radio" name="am-{slug_b}" id="{rid}" data-am-target="{rid}"{chk}>'
+                                  f'<label for="{rid}">{esc(plabel)}</label>')
+                switcher = f'<div class="seg" role="radiogroup" aria-label="Arena opponent">{"".join(radios)}</div>'
+            pane_html = []
+            for idx_p, (pkey, plabel, pmus, popp) in enumerate(panes):
+                rid = f"am-{slug_b}-{pkey}"
+                hid = " hidden" if idx_p > 0 else ""
+                hm_a = arena_heatmap(pmus, short(b), popp, f"{short(b)} vs {plabel} in the Arena")
+                pane_html.append(f'<div data-am-pane="{rid}"{hid}>{hm_a}</div>')
+            arena_mu_sec = (f'<section class="am-sec"><div class="sechead"><h2>Record by matchup in the Arena</h2>'
+                            f'{switcher}</div><p class="small">{esc(short(b))}\'s character down the side, opponent\'s '
+                            f'across the top; each pairing is played from both seats. Hover a cell for its score and '
+                            f'game count.</p>{"".join(pane_html)}</section>')
+        opp_rating = lambda o: apt.get(o, point.get(o, -1e9))  # noqa: E731
+        ar_picker, ar_panes = arena_replay_panes(b, arena_vids_for_b, rating_of=opp_rating,
+                                                 linked_bots=bot_pages, feature=(r is None), show_gen=(r is not None))
+        in_action_sec = (
+            f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
+            f'{featured_scope(feat)} from the test that promoted it: its {lead_slot(feat)}, biggest win, best '
+            f'comeback and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
+            if (r and feat) else
+            f'<section id="in-action" class="rp-sec"><div class="sechead"><div><h2>{esc(short(b))} in action</h2>'
+            f'<span class="small">Featured Arena matches, replayed in the real game</span></div>'
+            f'{ar_picker}</div>{ar_panes}</section>'
+            if (not r and arena_vids_for_b) else ""
+        )
+        house_arena_sec = (
+            f'<section class="rp-sec"><div class="sechead"><div><h2>Arena matches</h2>'
+            f'<span class="small">Featured Arena replays involving {esc(short(b))}</span></div>'
+            f'{ar_picker}</div>{ar_panes}</section>'
+            if (r and arena_vids_for_b) else ""
+        )
         body = (f'<nav class="crumbs">{crumb}{step}</nav>'
                 f'<header class="pagehead bothead">{badge(b, in_cur_era(b), b == champ)}<div><p class="eyebrow">'
                 f'{"The house bot" if is_house(b) else "Arena entry"}</p><h1>{esc(label(b))}</h1>'
                 f'<div class="tagrow">{"".join(tags)}</div><p class="small">{esc(" · ".join(facts))}{links}</p>{notes}'
                 f'</div></header><div class="tiles">{tiles}</div>'
-                + (f'<section id="in-action"><div class="sechead"><h2>{esc(short(b))} in action</h2><span class="small">'
-                   f'Cowboy mirror games from the test that promoted it: its longest win, biggest win, best comeback '
-                   f'and worst loss</span></div>{replay_grid(feat, show_gen=False, feature=True)}</section>'
-                   if feat else "")
-                + (f'<details class="panel"><summary>Cowboy vs the cast · {len(cast)} games</summary>'
+                + in_action_sec
+                + (f'<details class="panel"><summary>{cast_title(cast)} · {len(cast)} games</summary>'
                    f'{replay_grid(cast, show_gen=False)}</details>' if cast else "")
                 + (replay_grid(rest, show_gen=False) if rest else "")
-                + (f'<section><div class="sechead"><h2>Record by matchup in its promotion test</h2></div>'
-                   f'<p class="small">' + (f"It played Cowboy in every game, against {esc(label(house(r['opponent_generation'])))}."
-                                           if cowboy_gate(r) else
-                                           f"Against {esc(label(house(r['opponent_generation'])))}: P1's character down "
-                                           f"the side, P2's across the top; it played each pairing from both seats.")
-                   + f'</p>{hm}</section>' if hm else "")
+                + house_arena_sec
+                + aivat_html
+                + (f'<section><div class="sechead"><h2>'
+                   + ("Record by character matchup (AIVAT)" if aivat_grid
+                      else "Record by character matchup" if (r["gate"].get("directed_matchups") or {}).get("source") == "uniform"
+                      else "Record by matchup in its promotion test")
+                   + f'</h2></div><p class="small">{esc(heatmap_caption(r, full_opp=True))}</p>{hm}</section>' if hm else "")
                 + (f'<section><h2>Rating by character</h2><div class="tiles">{by_char}</div></section>' if by_char else "")
                 + f'<section><h2>Results by opponent</h2><div class="tablewrap"><table><thead><tr><th>Opponent</th>'
                 f'<th class="num">Score</th><th class="metercol"><span class="sr">Score bar</span></th>'
                 f'<th class="num">Games</th></tr></thead><tbody>{opp_rows}</tbody></table></div></section>'
-                + (f'<section><h2>Record by matchup in the Arena</h2><p class="small">Its character first, from its '
-                   f'own games in the Arena; each pairing is played from both seats.</p><div class="mus">'
-                   + "".join(f'<div class="mu"><span>{esc(k)}</span>{meter(s)}<b>{pct(s)}</b><span class="dim">{n}'
-                             f'</span></div>' for k, (s, n) in arena_mu.items()) + '</div></section>' if arena_mu else "")
+                + arena_mu_sec
                 + (f'<details class="panel"><summary>As the opponent · {len(seen)} games</summary>'
-                   f'{replay_grid(seen)}</details>' if seen else ""))
-        routes[bot_route(b)] = (label(b), "history" if is_house(b) else "arena", body)
+                   f'{replay_grid(seen, linked_bots=bot_pages)}</details>' if seen else ""))
+        routes[bot_route(b)] = (label(b), "hustlebot" if is_house(b) else "arena", body)
 
-    # History: the climb ------------------------------------------------------------------------------------------
+    # HustleBot: HustleBot's journey ------------------------------------------------------------------------------------------
     house_gens = sorted(gen_of(b) for b in point if is_house(b))
     era_of = lambda g: by_gen[house(g)]["era"] if house(g) in by_gen else None  # noqa: E731
     stats = ""
@@ -1283,12 +2552,13 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     for r in rels:
         tl.append((r, what_changed(r, prev)))
         prev = r
-    tl_html, last_era = [], None
+    tl_html, tl_old, last_era = [], [], None
     for r, changed in reversed(tl):
         e = json.dumps(r["era"], sort_keys=True)
+        dest = tl_html if e == cur_era else tl_old  # earlier eras fold away
         if e != last_era:
             members = [x["generation"] for x, _ in tl if json.dumps(x["era"], sort_keys=True) == e]
-            tl_html.append(f'<li class="tl-era"><span>{"Current era" if e == cur_era else "Era"}</span>'
+            dest.append(f'<li class="tl-era"><span>{"Current era" if e == cur_era else "Era"}</span>'
                            f'<b>{esc(era_label(r["era"]))}</b><span class="dim">g{members[0]}'
                            f'{"–g" + str(members[-1]) if len(members) > 1 else ""}</span></li>')
             last_era = e
@@ -1297,7 +2567,9 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         pv = next((v["poster"] for v in vids if v["gen"] == r["generation"] and v.get("poster")
                    and v.get("group") == "featured"), None)
         d = delta(hb)
-        tl_html.append(
+        cg = _pos_int(r.get("cumulative_games")) if all_cum else None
+        games_txt = big_count(cg) if cg is not None else (kcount(r.get("games_trained")) if r.get("games_trained") else "")
+        dest.append(
             f'<li class="tl-item{" champ" if hb == champ else ""}"><a class="tl-card" href="{L(bot_route(hb))}">'
             + (f'<img src="{M(pv)}" alt="" loading="lazy">' if pv else '<span class="noposter"></span>')
             + f'<div class="tl-body"><div class="tl-top">{badge(hb, e == cur_era, hb == champ)}<b>HustleBot '
@@ -1306,44 +2578,61 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
             f'<p class="tl-res">{"Beat" if (g.get("score") or 0) > 0.5 else "Promoted against"} g{r.get("opponent_generation")} '
             f'<b>{pct(g.get("score"))}</b> over '
             f'{g.get("games")} games{" · " + signed(d) + " rating" if d is not None else ""}'
-            f'{" · " + kcount(r.get("games_trained")) + " self-play games" if r.get("games_trained") else ""}</p>'
+            f'{" · " + games_txt + " self-play games" if games_txt else ""}</p>'
             f'<p class="changed">{esc("; ".join(changed))}</p></div></a></li>')
+    old_gens = [r["generation"] for r in rels if json.dumps(r["era"], sort_keys=True) != cur_era]
+    tl_more = (f'<details class="explain tlmore"><summary>Earlier eras · g{old_gens[0]}–g{old_gens[-1]}</summary>'
+               f'<ol class="tl">{"".join(tl_old)}</ol></details>') if tl_old and old_gens else ""
     table_rows = []
     for r in reversed(rels):
         n, g = r["generation"], r["gate"]["pooled"]
         hb = house(n)
         d = delta(hb)
+        cg = _pos_int(r.get("cumulative_games")) if all_cum else None
+        games_cell = (f'{big_count(cg)}<span class="ci">{kcount(r.get("games_trained"))} window</span>'
+                      if cg is not None and r.get("games_trained") else
+                      (big_count(cg) if cg is not None else kcount(r.get("games_trained"))))
         table_rows.append(f'<tr><th scope="row">{bot_link(hb)}</th><td class="hide-s">{esc(day(r.get("promoted_utc")))}</td>'
                           f'<td class="hide-s">{esc(era_label(r["era"]))}</td>'
                           + (f'<td class="num rating"><b>{point[hb]:.0f}</b><span class="ci">{ci_text(hb, ci, base_bot)}'
                              f'</span></td>' if hb in point else '<td class="num">—</td>')
                           + f'<td class="num">{"" if d is None else signed(d)}</td>'
                           f'<td class="num">{pct(g.get("score"))}<span class="ci">vs g{r.get("opponent_generation")} · '
-                          f'{g.get("games")}</span></td><td class="num hide-s">{kcount(r.get("games_trained"))}</td></tr>')
-    body = (subnav(HISTORY_NAV, "/history/", "History")
-            + f'<header class="pagehead"><p class="eyebrow">History</p><h1>The climb</h1><p class="lead">Every '
-            f'HustleBot generation learned from its own games and had to pass a head-to-head test against the best generation '
-            f'before it. This is that ladder, one promotion at a time.</p></header>{stats}'
+                          f'{g.get("games")}</span></td><td class="num hide-s">{games_cell}</td></tr>')
+    body = (subnav(LAB_NAV, "/hustlebot/", "HustleBot")
+            + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>HustleBot\'s journey</h1><p class="lead">'
+            f'yomibench\'s own bot. Each generation learned from games against itself, and had to beat the one before '
+            f'it to be promoted.</p></header>{stats}'
             f'<section><div class="sechead"><div><h2>Rating by generation</h2></div><span class="small">by generation · 95% band · '
             f'g{rels[0]["generation"] if rels else "?"} = 0 · eras shaded</span></div>'
             f'{dual(rating_chart, house_gens, point, ci, era_of, champ)}'
             f'<p class="small note">A chain of promotion tests tends to overstate gains: a promoted net is the one that '
             f'won its test. Match settings and the move set changed between eras, so ratings compare cleanly only '
             f'within one.</p></section>'
-            f'<section><div class="sechead"><div><h2>How each promotion was won</h2></div><span class="small">score '
-            f'against the generation before · 95% interval</span></div>'
+            f'{house_ladder}'
+            f'<details class="explain"><summary>How each promotion was won</summary><div><p class="small">Score '
+            f'against the generation before, with a 95% interval.</p>'
             f'{dual(margin_chart, rels, wide=(960, 240), small=(420, 220))}'
             f'<details class="panel"><summary>As a table</summary><div class="tablewrap flat"><table><thead><tr>'
             f'<th>Generation</th><th class="hide-s">Promoted</th><th class="hide-s">Era</th><th class="num">Rating</th>'
             f'<th class="num">Gain</th><th class="num">Promotion test</th><th class="num hide-s">Self-play games</th>'
-            f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div></details></section>'
+            f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div></details></div></details>'
             f'<section><div class="sechead"><div><p class="eyebrow">Timeline</p><h2>Every generation</h2></div>'
-            f'<a class="more" href="{L("/history/records/")}">The record book →</a></div>'
-            f'<ol class="tl">{"".join(tl_html)}</ol></section>')
-    routes["/history/"] = ("History", "history", body)
-    redirects["/lab/generations/"] = "/history/"
+            f'<a class="more" href="{L("/hustlebot/records/")}">The record book →</a></div>'
+            f'<ol class="tl">{"".join(tl_html)}</ol>{tl_more}</section>'
+            f'<section class="cards three"><a class="card" href="{L("/hustlebot/how-it-works/")}">{ICONS["gear"]}<b>How it '
+            f'works</b><span>Candidates, the solve, the value net, self-play and promotion.</span>'
+            f'</a><a class="card" href="{L("/hustlebot/records/")}">{ICONS["trophy"]}<b>The record book</b><span>The longest '
+            f'games, the quickest knockouts, the narrowest promotions.</span></a><a class="card" '
+            f'href="{L("/replays/")}">{ICONS["play"]}<b>Replays</b><span>Every published game, replayed in the real '
+            f'game.</span></a></section>{CREDITS}')
+    routes["/hustlebot/"] = ("HustleBot's journey", "hustlebot", body)
+    redirects["/history/"] = "/hustlebot/"
+    if not PLAY_PUBLIC:
+        redirects["/play/"] = "/"
+    redirects["/lab/generations/"] = "/hustlebot/"
 
-    # History: the record book ------------------------------------------------------------------------------------
+    # HustleBot: the record book ------------------------------------------------------------------------------------
     book = record_book(rels, vids, point)
     groups_html = []
     for gname, recs in book.items():
@@ -1368,32 +2657,60 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                            + f'</div><div class="recs{" big" if gname == "On camera" else ""}">{"".join(cards)}</div>'
                            f'</section>')
     era_rows = []
+    prev_era_cum = 0
     for e in dict.fromkeys(json.dumps(r["era"], sort_keys=True) for r in rels):
         members = [r for r in rels if json.dumps(r["era"], sort_keys=True) == e]
         top = max(members, key=lambda r: point.get(house(r["generation"]), -1e9))
+        if all_cum:
+            era_end = max(r["cumulative_games"] for r in members)
+            era_games = max(0, era_end - prev_era_cum)
+            prev_era_cum = max(prev_era_cum, era_end)
+        else:
+            era_games = sum(r.get("games_trained") or 0 for r in members)
         era_rows.append(f'<tr><th scope="row">{esc(era_label(json.loads(e)))}</th><td>g{members[0]["generation"]}'
                         f'{"–g" + str(members[-1]["generation"]) if len(members) > 1 else ""}</td>'
                         f'<td>{bot_link(house(top["generation"]))}</td>'
                         f'<td class="num">{point.get(house(top["generation"]), 0):.0f}</td>'
-                        f'<td class="num hide-s">{kcount(sum(r.get("games_trained") or 0 for r in members))}</td></tr>')
-    body = (subnav(HISTORY_NAV, "/history/records/", "History")
-            + f'<header class="pagehead"><p class="eyebrow">History</p><h1>The record book</h1><p class="lead">'
+                        f'<td class="num hide-s">{big_count(era_games)}</td></tr>')
+    body = (subnav(LAB_NAV, "/hustlebot/records/", "HustleBot")
+            + f'<header class="pagehead"><p class="eyebrow">HustleBot</p><h1>The record book</h1><p class="lead">'
             f'The longest games, the quickest knockouts, the narrowest promotions: the extremes of HustleBot\'s '
             f'history so far. Every record updates itself when a new generation is promoted.</p></header>'
             + "".join(groups_html)
             + f'<section><h2>Era by era</h2><div class="tablewrap"><table><thead><tr><th>Era</th><th>Generations</th>'
             f'<th>Best</th><th class="num">Rating</th><th class="num hide-s">Self-play games</th></tr></thead><tbody>'
             f'{"".join(reversed(era_rows))}</tbody></table></div></section>')
-    routes["/history/records/"] = ("Record book", "history", body)
+    routes["/hustlebot/records/"] = ("Record book", "hustlebot", body)
+    redirects["/history/records/"] = "/hustlebot/records/"
 
     # Replays ----------------------------------------------------------------------------------------------------
-    ordered = sorted(vids, key=lambda v: (-v["gen"], v.get("group") != "featured"))
-    mus = sorted({f"{sides(v)[0]} {'mirror' if sides(v)[0] == sides(v)[1] else 'vs ' + sides(v)[1]}" for v in vids},
+    ordered = (sorted(arena_vids, key=lambda v: (v.get("utc") or "", v["id"]), reverse=True)
+               + sorted(vids, key=lambda v: (-v["gen"], v.get("group") != "featured")))
+    mus = sorted({f"{sides(v)[0]} {'mirror' if sides(v)[0] == sides(v)[1] else 'vs ' + sides(v)[1]}" for v in all_vids},
                  key=lambda m: (m.split()[0] != "Cowboy", "mirror" not in m, m))
     opt = lambda val, text: f'<option value="{esc(val)}">{esc(text)}</option>'  # noqa: E731
+    if arena_vids:
+        arena_bots = list(dict.fromkeys(b for v in arena_vids for b in v["bots"] if not is_house(b)))
+        arena_opts = "".join(opt(f"b:{b}", b) for b in arena_bots)
+        house_opts = "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels))
+        gen_opts = (opt("", "All") + opt("arena", "Arena matches")
+                    + (f'<optgroup label="Arena bots">{arena_opts}</optgroup>' if arena_opts else "")
+                    + (f'<optgroup label="HustleBot">{house_opts}</optgroup>' if house_opts else ""))
+        gen_label = "Bot"
+        replays_lead = (f'{len(all_vids)} games from Arena matches and promotion tests, each replayed in the real game '
+                        f'(with custom bot styles in Arena replays)'
+                        + (f': for every generation its {lead_slot(vids)}, biggest win, best comeback and worst loss, '
+                           f'and {cast_copy(vids)}.' if vids else '.'))
+    else:
+        gen_opts = opt("", "All") + "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels))
+        gen_label = "Generation"
+        feat_vids = [v for v in vids if v.get("group") == "featured"]
+        mirror_clause = " in the Cowboy mirror" if featured_scope(feat_vids) == "Cowboy mirror games" else ""
+        replays_lead = (f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
+                        f'{lead_slot(vids)}, biggest win, best comeback and worst loss{mirror_clause}, and {cast_copy(vids)}. '
+                        f'Each card says which side the new generation played.')
     filters = (f'<form class="filters" data-filter="rgrid" aria-label="Filter replays">'
-               f'<label><span>Generation</span><select name="gen">{opt("", "All")}'
-               + "".join(opt(str(r["generation"]), f"g{r['generation']}") for r in reversed(rels)) + '</select></label>'
+               f'<label><span>{gen_label}</span><select name="gen">{gen_opts}</select></label>'
                f'<label><span>Matchup</span><select name="mu">{opt("", "All")}'
                + "".join(opt(m, m) for m in mus) + '</select></label>'
                f'<fieldset class="chipset"><legend>Moment</legend>'
@@ -1402,70 +2719,82 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
                f'<fieldset class="chipset"><legend>Result</legend>'
                + "".join(f'<label><input type="radio" name="result" value="{k}"{" checked" if not k else ""}><span>{t}'
                          f'</span></label>' for k, t in (("", "All"), ("win", "Wins"), ("loss", "Losses"))) + '</fieldset>'
-               f'<output class="count" aria-live="polite">{len(vids)} replays</output></form>')
+               f'<output class="count" aria-live="polite">{len(all_vids)} replays</output></form>')
     body = (f'<header class="pagehead"><p class="eyebrow">Replays</p><h1>Every published game</h1><p class="lead">'
-            f'{len(vids)} games from the promotion tests, each replayed in the real game: for every generation its '
-            f'longest win, biggest win, best comeback and worst loss in the Cowboy mirror, and from g10 on, Cowboy '
-            f'against the rest of the cast. Each card says which side the new generation played.</p></header>'
-            f'{filters}{replay_grid(ordered)}<p class="small empty nores" hidden>No replays match those filters.</p>')
+            f'{replays_lead}</p></header>'
+            f'{filters}{replay_grid(ordered, linked_bots=bot_pages)}<p class="small empty nores" hidden>No replays match those filters.</p>')
     routes["/replays/"] = ("Replays", "replays", body)
     if cur:
         redirects["/lab/showcase/"] = f"/bots/g{cur['generation']}/"
     for r in rels:
         redirects[f"/lab/showcase/g{r['generation']}/"] = f"/bots/g{r['generation']}/"
 
-    # Lab overview -----------------------------------------------------------------------------------------------
     writeups = sorted((docs / "lab").glob("*.md")) if (docs / "lab").is_dir() else []
-    tiles = ""
-    if cur:
-        g, cb = cur["gate"]["pooled"], house(cur["generation"])
-        tiles = (tile(f'g{cur["generation"]}', "Current best HustleBot", f'promoted {day(cur.get("promoted_utc"))}', True)
-                 + tile(pct(g["score"]), "Promotion test",
-                        f'vs g{cur["opponent_generation"]}, {pct((g.get("ci95") or [None])[0])}–'
-                        f'{pct((g.get("ci95") or [None, None])[1])}, {g["games"]} games')
-                 + (tile(f"{point[cb]:.0f}", "Rating", f"{ci[cb][0]:.0f} to {ci[cb][1]:.0f}") if cb in point else "")
-                 + tile(str(len(rels)), "Generations",
-                        f'published, {rels[0]["generation"]} to {rels[-1]["generation"]}'))
-    cards = [("/lab/how-it-works/", "How it works", "Search over the game's real moves, scored by a value net.", "gear"),
-             ("/lab/training/", "Training", "Self-play, training and promotion, on one PC or many.", "loop"),
-             ("/history/", "History", "The rating climb, generation by generation, and the record book.", "chart"),
-             ("/replays/", "Replays", "Every published game, replayed in the real game.", "play"),
-             ("/lab/mod/", "The game mod", "The in-game engine server the harness talks to.", "mod")]
-    cards = [c for c in cards if c[0] not in ("/lab/how-it-works/", "/lab/training/", "/lab/mod/")
-             or (docs / next(k for k, v in DOC_ROUTES.items() if v == c[0])).exists()]
-    cards += [(f"/lab/writeups/{w.stem.lower()}/", w.stem.replace("-", " ").title(), "Write-up", "doc") for w in writeups]
-    card_html = "".join(f'<a class="card" href="{L(p)}">{ICONS[i]}<b>{esc(t)}</b><span>{esc(d)}</span></a>'
-                        for p, t, d, i in cards)
-    body = (subnav(LAB_NAV, "/lab/", "Lab") + f'<header class="pagehead"><p class="eyebrow">The Lab</p><h1>HustleBot: a '
-            f'bot that learns by playing itself</h1><p class="lead">yomibench is an open-source fan project for <i>Your '
-            f'Only Move Is HUSTLE</i>, made with the developer Ivy Sly\'s permission and credited below; it isn\'t an '
-            f'official product of the game. HustleBot is its bot: each generation trains on its own games and is '
-            f'promoted only if it beats the best generation before it. This page updates itself on every promotion.'
-            f'</p><p class="small">HustleBot trains in a private simulator, a Rust rewrite of the game\'s engine made '
-            f'with Ivy Sly\'s permission and checked against the real game; every video on this site is replayed in '
-            f'the real game. Everything you can download runs on the regular game: headless copies of your own Steam '
-            f'install.</p></header><div class="tiles">{tiles}</div>'
-            f'<section class="cards three">{card_html}</section>{CREDITS}')
-    routes["/lab/"] = ("Lab", "lab", body)
 
-    # Get started ------------------------------------------------------------------------------------------------
-    steps = [("Download the harness", "You need your own copy of the game on Steam, Python 3.11 or newer and uv. "
-              "Clone the repository, then follow the setup guide.", "/get-started/setup/", "Setup guide",
-              f"git clone {REPO}\ncd yomibench\nuv sync --extra train"),
-             ("Train your own on one PC", "One command runs the whole loop on one machine: self-play in headless "
-              "copies of your game, training, and a promotion test. Start from scratch or from a published generation "
-              "(weights are published two generations behind the current best).",
-              "/lab/training/", "Training guide", "uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train")]
-    body = ('<header class="pagehead"><p class="eyebrow">Get started</p><h1>Train a bot</h1><p class="lead">'
-            'Two steps from your copy of the game to a bot of your own.</p></header>'
-            + agent_prompt("start", "Prompt to get started",
-                           "A prompt that walks you through setup and training", PROMPT_START)
-            + '<ol class="steps">'
-            + "".join(f'<li><h2>{esc(t)}</h2><p>{esc(d)}</p><pre class="cmd" id="step-{i}">'
-                      f'{copy_button(f"step-{i}", "Copy commands", one_line(c), small=True)}<code>{esc(c)}</code></pre>'
-                      f'<a class="more" href="{L(h)}">{esc(lk)} →</a></li>'
-                      for i, (t, d, h, lk, c) in enumerate(steps, 1)) + "</ol>")
-    routes["/get-started/"] = ("Get started", "start", body)
+    # Enter a bot: the steps first, then the rules and the questions ------------------------------------------------
+    cset = aspec.get("candidate_set", "?") if aspec else "?"
+    sname = (aspec.get("search") or "") if aspec else ""
+    pub = next((r["generation"] for r in reversed(rels) if house(r["generation"]) not in weights_lag), None)
+    steps = [
+        ("Set up", "Your Steam copy of the game, Python 3.11+ and uv.", "/enter/setup/", "Setup guide",
+         f"git clone{' --branch ' + era_tag(aspec) if era_tag(aspec) else ''} {REPO}\ncd yomibench\n"
+         "uv sync --extra train"),
+        ("Train a value net", "Self-play, train, test, repeat. Your best net is kept."
+         + (f" Tip: start from g{pub}'s public weights." if pub else ""), "/enter/training/", "Training guide",
+         f"uv run python tools/train_loop.py \\\n  --out ~/.yomibench/train --candidate-set {cset}"),
+        ("Check it", "Run the same checks the Arena runs on your value net.", "", "",
+         "uv run python tools/validate_submission.py \\\n  --value PATH/TO/value.npz --name my-bot-1"),
+    ]
+    funnel = "".join(
+        f'<li><div class="ftext"><div class="fhead"><span class="fnum">{i}</span><h3>{esc(t)}</h3></div><p>{esc(d)}</p>'
+        + (f'<a class="more" href="{L(h)}">{esc(lk)} →</a>' if h else "")
+        + f'</div><pre class="cmd" id="step-{i}">'
+        f'{copy_button(f"step-{i}", "Copy commands", one_line(c), small=True)}<code>{esc(c)}</code></pre></li>'
+        for i, (t, d, h, lk, c) in enumerate(steps, 1))
+    funnel += (f'<li class="last"><div class="ftext"><div class="fhead"><span class="fnum">{len(steps) + 1}</span>'
+               f'<h3>Submit</h3></div><p>Sign in with Hugging Face and drop in your value net.</p></div><div class="fgo">'
+               + (f'<a class="btn primary" href="{L("/submit/")}">Submit a bot →</a>' if sub_open_now else
+                  '<span class="pill closed">Submissions are closed; entries open with the next era</span>')
+               + '</div></li>')
+    faq = [
+        ("How soon does my bot get a rating?", "The checker answers within a few minutes. Rated games then run on our "
+         "machines against the house bot and every other entry, and your bot shows on the ladder from its first "
+         "results."),
+        ("Can I test under the Arena's rules on my PC?", "Yes. tools/arena_match.py plays two value nets under "
+         "everything the Arena pins: the search"
+         + (f" ({sname}:VALUE.npz)" if sname else "") + ", the moves, the match settings and the characters. "
+         "See the Training guide, \"Test it like the Arena\"."),
+        ("Can I start from HustleBot?", "Yes, from its published starter value net (up through "
+         + (f"g{pub}" if pub else f"g{PUBLIC_WEIGHTS_MAX_GEN}")
+         + "; newer generations keep their weights private). Fine-tune it with the "
+         "training loop's --start-from. HustleBot's own nets, unchanged, are refused as entries."),
+        ("Is what I submit public?", "Yes. An entry is a pull request on a public Hugging Face dataset, under your "
+         "account. Only the arrays are stored; nothing is run as code."),
+        ("Can I update my bot?", "Enter the new version under a new name (my-bot-2). Names are first come, first "
+         "served."),
+        ("What's not allowed?", "Nets you don't have the right to enter, game files, and data from other players' "
+         "replays. Bots never play online."),
+    ]
+    faq_html = "".join(f'<details class="panel faq"><summary>{esc(q)}</summary><p>{esc(a)}</p></details>' for q, a in faq)
+    state = (f'{esc(era)} is open · {n_entries} entr{"y" if n_entries == 1 else "ies"} so far' if sub_open_now
+             else "Submissions are closed")
+    body = (subnav(ENTER_NAV, "/enter/", "Enter a bot")
+            + f'<header class="pagehead"><div class="headrow"><div class="headtext"><p class="eyebrow">Enter a bot</p>'
+            f'<h1>Build a bot for the Arena</h1><p class="lead">Train a small value net on your PC, check it, submit '
+            f'it. It plays HustleBot and every other entry.</p><span class="pill{"" if sub_open_now else " closed"}">'
+            f'{state}</span></div></div></header>'
+            + f'<section><div class="sechead"><div><p class="eyebrow">Step by step</p><h2>From your PC to the ladder'
+            f'</h2></div></div><ol class="funnel">{funnel}</ol>'
+            + agent_prompt("start", "Prefer a coding agent?", "Paste this prompt and it walks you through every step",
+                           PROMPT_START) + '</section>'
+            + era_format(aspec or {}, house_names)
+            + f'<section><div class="sechead"><div><p class="eyebrow">Questions</p><h2>Good to know</h2></div></div>'
+            f'<div class="faqs">{faq_html}</div></section>')
+    routes["/enter/"] = ("Enter a bot", "enter", body)
+    for old, new in (("/get-started/", "/enter/"), ("/get-started/setup/", "/enter/setup/"),
+                     ("/lab/training/", "/enter/training/"), ("/lab/mod/", "/hustlebot/how-it-works/"), ("/lab/", "/hustlebot/"),
+                     ("/lab/records/", "/hustlebot/records/"), ("/lab/how-it-works/", "/hustlebot/how-it-works/")):
+        redirects[old] = new
 
     # docs and write-ups -----------------------------------------------------------------------------------------
     try:
@@ -1500,8 +2829,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         page = md(fix(text)).replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
         return with_copy(page, copy_key) if copy_key else page
 
-    sections = {"/get-started/setup/": "start", "/lab/training/": "lab", "/lab/how-it-works/": "lab", "/play/": "play",
-                "/lab/mod/": "lab"}
+    sections = {"/enter/setup/": "enter", "/enter/training/": "enter", "/hustlebot/how-it-works/": "hustlebot", "/play/": "play"}
     for name, path in DOC_ROUTES.items():
         src = docs / name
         if not src.exists():
@@ -1509,40 +2837,48 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
         text = src.read_text(encoding="utf-8")
         title = (re.search(r"^#\s+(.+)$", text, re.M) or [None, name[:-3].title()])[1]
         top = ""
-        if path == "/get-started/setup/":
-            top = f'<nav class="crumbs"><a href="{L("/get-started/")}">← Get started</a></nav>'
-        sub = subnav(LAB_NAV, path, "Lab") if sections[path] == "lab" else ""
+        sub = (subnav(LAB_NAV, path, "HustleBot") if sections[path] == "hustlebot" else
+               subnav(ENTER_NAV, path, "Enter a bot") if sections[path] == "enter" else "")
         copy_key = {"/play/": "play"}.get(path, "")  # the pages people copy commands from
         routes[path] = (title, sections[path], f'{sub}{top}<article class="doc">{doc_html(text, copy_key)}</article>')
-    # Submissions are paused while the Arena is redesigned: /submit/ is only this note (docs/SUBMIT.md stays in the
-    # repository, marked paused, and isn't built), so old links land somewhere; nothing on the site links here.
-    routes["/submit/"] = ("Submissions paused", "arena",
-                          '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Submissions are paused</h1>'
-                          '</header><div class="callout"><div><b>The Arena is being redesigned.</b><span>Two divisions '
-                          'are coming: Model alone (submit a model file, rated with no search) and Full bot (your own '
-                          'bot and search, run in a sealed container with the same time per move for everyone). '
-                          'Submissions are paused until then.</span></div></div>')
+    # /submit/ is the Hugging Face entry form once arena/submit.json says the Arena is open (or --submit-open previews
+    # it); until then it's only the paused note, so old links land somewhere, and nothing on the site links here.
+    if sub_open_now:
+        routes["/submit/"] = ("Submit a bot", "enter", submit_page(sub_cfg, aspec or {}, house_names))
+    else:
+        routes["/submit/"] = ("Submissions paused", "enter",
+                              '<header class="pagehead"><p class="eyebrow">Submit</p><h1>Submissions are paused</h1>'
+                              '</header><div class="callout"><div><b>The Arena is being redesigned.</b><span>Two '
+                              'divisions are coming: Model alone (submit a model file, rated with no search) and Full '
+                              'bot (your own bot and search, run in a sealed container with the same time per move for '
+                              'everyone). Submissions are paused until then.</span></div></div>')
     for w in writeups:
-        routes[f"/lab/writeups/{w.stem.lower()}/"] = (
-            w.stem.replace("-", " ").title(), "lab",
-            subnav(LAB_NAV, "", "Lab") + f'<article class="doc">{doc_html(w.read_text(encoding="utf-8"))}</article>')
+        routes[f"/hustlebot/writeups/{w.stem.lower()}/"] = (
+            w.stem.replace("-", " ").title(), "hustlebot",
+            subnav(LAB_NAV, "", "HustleBot") + f'<article class="doc">{doc_html(w.read_text(encoding="utf-8"))}</article>')
     notfound = ('<header class="pagehead"><p class="eyebrow">404</p><h1>Page not found</h1><p class="lead">That page '
-                f'isn\'t here. Try the <a href="{L("/")}">Arena</a>, <a href="{L("/history/")}">History</a> or '
+                f'isn\'t here. Try the <a href="{L("/")}">Arena</a>, <a href="{L("/hustlebot/")}">HustleBot</a> or '
                 f'<a href="{L("/replays/")}">Replays</a>.</p></header>')
     redirects = {p: t for p, t in redirects.items() if p not in routes}
 
     targets = set(re.findall(r"@@L:([^@#]*)", "".join(b for _, _, b in routes.values()) + notfound + nav_html("")
-                             + FOOTER))
+                             + footer_html()))
     targets |= set(redirects.values())
     missing = sorted(targets - set(routes))
     if missing:  # a link to a page that isn't built: usually a doc missing from --docs
         raise SystemExit(f"links to routes that weren't built: {missing}")
     if out is not None:
-        write_pages(out, routes, notfound, site_url, redirects)
+        if electric:
+            from electric_site import write_electric
+            write_electric(sys.modules[__name__], out, routes, notfound, site_url, redirects,
+                           arena, aspec or {}, sub_open_now, rels, point, ci, ranked, rows,
+                           all_vids, book, total_trained, total_test)
+        else:
+            write_pages(out, routes, notfound, site_url, redirects)
     if spa is not None:
         write_spa(spa, routes, notfound, spa_title, spa_head, redirects)
     print(f"{len(rels)} generations, {len(entered)} entries, {len(board)} rated bots, {len(routes)} routes, "
-          f"{len(redirects)} redirects, {sum(len(r['videos']) for r in rels)} videos -> {out or spa}")
+          f"{len(redirects)} redirects, {len(all_vids)} videos -> {out or spa}")
     return routes
 
 
@@ -1562,19 +2898,22 @@ THEME_ICON = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1
 HEADER = ('<a class="skip" href="#main">Skip to content</a><header class="top"><div class="bar"><a class="brand" '
           'href="{home}"><span class="mark" aria-hidden="true"></span><span class="brandtext">yomibench</span></a>'
           '<nav class="mainnav" aria-label="Site">{nav}</nav><div class="actions">'
-          '<a class="btn primary sm cta{start_on}" href="{start}" data-section="start">Train a bot</a>'
+          '<a class="btn primary sm cta{start_on}" href="{start}" data-section="enter">{cta}</a>'
           f'<button type="button" class="themebtn" aria-label="Switch light or dark theme" title="Light or dark">'
           f'{THEME_ICON}</button><a class="gh" href="{REPO}" aria-label="yomibench on GitHub">{GITHUB}</a></div></div>'
           '</header>')
+SUBMIT_LINK = f'<a href="{L("/submit/")}">Submit</a>'
 FOOTER = ('<footer class="foot"><div class="footin"><div class="footgrid"><div class="footabout"><a class="brand" '
           f'href="{L("/")}"><span class="mark" aria-hidden="true"></span><span>yomibench</span></a>'
           '<p><b>yomibench</b> is open source (MIT), '
           f'<a href="{REPO}">on GitHub</a>: a fan project, made with the developer\'s permission, not an official product. The videos show bot matches played in <i>Your Only Move Is HUSTLE</i>, Ivy '
           'Sly\'s game; no game files are distributed here, and the harness runs on your own copy from Steam.</p></div>'
-          f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/history/")}">History</a>'
-          f'<a href="{L("/history/records/")}">Record book</a><a href="{L("/replays/")}">Replays</a></nav>'
-          f'<nav aria-label="Build"><b>Build</b><a href="{L("/get-started/")}">Get started</a><a href="{L("/lab/")}">'
-          f'The Lab</a><a href="{REPO}/releases">Releases</a><a href="{REPO}">Source</a></nav></div>'
+          f'<nav aria-label="Explore"><b>Explore</b><a href="{L("/")}">Arena</a><a href="{L("/replays/")}">Replays</a>'
+          f'<a href="{L("/hustlebot/")}">HustleBot\'s journey</a><a href="{L("/hustlebot/records/")}">Record book</a>'
+          + (f'<a href="{L("/play/")}">Play HustleBot</a>' if PLAY_PUBLIC else "") + '</nav>'
+          f'<nav aria-label="Build"><b>Build</b><a href="{L("/enter/")}">Enter a bot</a>{SUBMIT_LINK}'
+          f'<a href="{L("/enter/training/")}">Training guide</a><a href="{REPO}/releases">Releases</a>'
+          f'<a href="{REPO}">Source</a></nav></div>'
           f'<p class="dim">{FOOT_CREDITS}</p></div></footer>')
 # Applies a theme the viewer picked before (the toggle stores it) before the first paint.
 THEME_EARLY = ('<script>try{var t=localStorage.getItem("yomi-theme");if(t==="light"||t==="dark")'
@@ -1639,14 +2978,37 @@ SCRIPT = r"""<script>
     if (!f) return;
     var q = new FormData(f), n = 0;
     document.querySelectorAll(".rgrid .rcard").forEach(function (c) {
-      var ok = (!q.get("gen") || c.dataset.gen === q.get("gen")) && (!q.get("mu") || c.dataset.mu === q.get("mu"))
+      var g = q.get("gen");
+      var bots = (c.dataset.bots || "").split("|");
+      var okGen = !g || (g === "arena" ? c.dataset.arena === "1"
+        : g.indexOf("b:") === 0 ? (c.dataset.arena === "1" && bots.indexOf(g) !== -1)
+        : (c.dataset.gen === g || (c.dataset.arena === "1" && bots.indexOf("g:" + g) !== -1)));
+      var ok = okGen && (!q.get("mu") || c.dataset.mu === q.get("mu"))
         && (!q.get("slot") || c.dataset.slot === q.get("slot")) && (!q.get("result") || c.dataset.result === q.get("result"));
       c.hidden = !ok; if (ok) n++;
     });
     var o = f.querySelector(".count"); if (o) o.textContent = n + (n === 1 ? " replay" : " replays");
     var none = document.querySelector(".nores"); if (none) none.hidden = n > 0;
   }
-  document.addEventListener("change", function (e) { if (e.target.closest("form.filters")) filter(); });
+  document.addEventListener("change", function (e) {
+    if (e.target.closest("form.filters")) filter();
+    var am = e.target.closest("input[data-am-target]");
+    if (am) {
+      var sec = am.closest(".am-sec");
+      if (sec) sec.querySelectorAll("[data-am-pane]").forEach(function (p) {
+        p.hidden = p.getAttribute("data-am-pane") !== am.getAttribute("data-am-target");
+      });
+    }
+    var rp = e.target.closest("select[data-rp-select]");
+    if (rp) {
+      var rsec = rp.closest(".rp-sec");
+      if (rsec) rsec.querySelectorAll("[data-rp-pane]").forEach(function (p) {
+        var hide = p.getAttribute("data-rp-pane") !== rp.value;
+        if (hide) p.querySelectorAll("video").forEach(function (v) { v.pause(); });
+        p.hidden = hide;
+      });
+    }
+  });
   document.addEventListener("submit", function (e) { if (e.target.closest("form.filters")) e.preventDefault(); });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", window.yomiInit);
   else window.yomiInit();
@@ -1667,13 +3029,22 @@ COPY = ('<script>document.addEventListener("click",function(e){var b=e.target.cl
         'pick)}else{pick()}})</script>')
 
 
+CTA = {"label": "Enter a bot", "open": True}  # set per build: the header button's label, and whether entries are open  # the header button's words: "Build a bot" while submissions are closed (build sets it)
+
+
+def footer_html() -> str:
+    """The footer; while submissions are closed it has no Submit link."""
+    return FOOTER if CTA["open"] else FOOTER.replace(SUBMIT_LINK, "")
+
+
 def header_html(section: str) -> str:
-    return HEADER.format(home=L("/"), nav=nav_html(section), start=L("/get-started/"),
-                         start_on=" on" if section == "start" else "")
+    return HEADER.format(home=L("/"), nav=nav_html(section), start=L("/enter/"), cta=esc(CTA["label"]),
+                         start_on=" on" if section == "enter" else "")
 
 
 def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict[str, str] | None = None) -> None:
     shutil.copyfile(HERE / "style.css", out / "style.css")
+    shutil.copyfile(HERE / ICON, out / ICON)
     base = site_url.rstrip("/")
 
     def doc(path, title, section, body, canonical=True, base_href="", moved_to=None):
@@ -1686,9 +3057,9 @@ def write_pages(out: Path, routes, notfound: str, site_url: str, redirects: dict
                 f'Move Is HUSTLE: bots that learn by playing themselves, rated head to head.">'
                 f'<meta name="color-scheme" content="light dark">'
                 + (f'<link rel="canonical" href="{esc(base + canon)}">' if base and canonical else "")
-                + f'<link rel="icon" href="{ICON}"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+                + f'<link rel="icon" type="image/svg+xml" sizes="any" href="{rel_to(path, ICON)}"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
                 f'<link rel="stylesheet" href="{FONTS}"><link rel="stylesheet" href="{css}">{THEME_EARLY}</head><body>')
-        return (head + header_html(section) + f'<main id="main" class="wrap">{body}</main>' + FOOTER + SCRIPT + COPY
+        return (head + header_html(section) + f'<main id="main" class="wrap">{body}</main>' + footer_html() + SCRIPT + COPY
                 + "</body></html>")
 
     for path, (title, section, body) in routes.items():
@@ -1716,7 +3087,10 @@ SPA_SCRIPT = """<script>
   var view = document.getElementById("main"), routes = {};
   document.querySelectorAll("template[data-route]").forEach(function (t) { routes[t.dataset.route] = t; });
   function show() {
-    var name = decodeURIComponent(location.hash.slice(1)) || "arena";
+    var parts = decodeURIComponent(location.hash.slice(1)).split("~"), name = parts[0] || "arena", sec = parts[1];
+    if (!routes[name] && !sec && document.getElementById(name)) {  // an in-page link (the skip link's #main)
+      document.getElementById(name).focus({preventScroll: true}); document.getElementById(name).scrollIntoView(); return;
+    }
     var t = routes[name] || routes["not-found"];
     if (t.dataset.redirect && t.dataset.redirect !== name) { location.replace("#" + t.dataset.redirect); return; }
     view.replaceChildren(t.content.cloneNode(true));
@@ -1727,7 +3101,8 @@ SPA_SCRIPT = """<script>
       a.classList.toggle("on", on);
       if (on) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
     });
-    window.scrollTo(0, 0);
+    var target = sec && document.getElementById(sec);
+    if (target) { target.scrollIntoView(); } else { window.scrollTo(0, 0); }
   }
   window.addEventListener("hashchange", show);
   show();
@@ -1751,7 +3126,7 @@ def write_spa(spa: Path, routes, notfound: str, title: str = "yomibench", head: 
     page = (f'<meta charset="utf-8"><title>{esc(title)}</title>\n{head}\n<meta name="color-scheme" content="light dark">'
             f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="{FONTS}">'
             f'<link rel="stylesheet" href="style.css">{THEME_EARLY}\n'
-            + header_html("arena") + '<main id="main" class="wrap"></main>' + FOOTER
+            + header_html("arena") + '<main id="main" class="wrap"></main>' + footer_html()
             + tpl + SCRIPT + COPY + SPA_SCRIPT)
     spa.write_text(resolve(page, "/", True), encoding="utf-8")
 
@@ -1766,9 +3141,11 @@ def main(argv=None) -> int:
     ap.add_argument("--spa", type=Path, help="also write the one-file preview with hash routes")
     ap.add_argument("--spa-title", default="yomibench", help="the preview's title")
     ap.add_argument("--spa-head", default="", help="extra head markup the preview host needs")
+    ap.add_argument("--submit-open", action="store_true", help="build /submit/ as the entry form (a preview)")
+    ap.add_argument("--electric", action="store_true", help="pre-render Electric with shareable match pages")
     a = ap.parse_args(argv)
     out = a.out if a.out or a.spa else HERE.parent / "_site"
-    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head)
+    build(a.releases, a.docs, out, a.arena, a.site_url, a.spa, a.spa_title, a.spa_head, a.submit_open or None, electric=a.electric)
     return 0
 
 

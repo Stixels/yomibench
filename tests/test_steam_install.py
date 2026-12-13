@@ -51,3 +51,19 @@ def test_an_unsupported_game_build_warns_once(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().err == ""  # once per process
     monkeypatch.setenv("YOMIBENCH_NO_BUILD_WARNING", "1")
     assert game.warn_if_unsupported(d) is None
+
+
+def test_build_run_dir_use_steam_toggles_steam_stub_and_appid(tmp_path):
+    gdir = _library(tmp_path / "lib")
+    (gdir / game.PACK).write_bytes(b"")
+    run = tmp_path / "run"
+
+    game.build_run_dir(gdir, run, user_dir_name="YomiBenchRender",
+                       main_autoload=("YomiRender", "YomiRender.gd"), use_steam=True)
+    assert (run / "steam_appid.txt").read_text(encoding="utf-8").strip() == game.STEAM_APP_ID
+    assert "SteamStub.gd" not in (run / "override.cfg").read_text(encoding="utf-8")
+
+    game.build_run_dir(gdir, run, user_dir_name="YomiBenchRender",
+                       main_autoload=("YomiRender", "YomiRender.gd"), use_steam=False)
+    assert not (run / "steam_appid.txt").exists()
+    assert "SteamStub.gd" in (run / "override.cfg").read_text(encoding="utf-8")

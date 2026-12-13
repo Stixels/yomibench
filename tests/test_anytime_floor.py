@@ -1,12 +1,10 @@
 """The quick-menu floor (yomibench.anytime.think(floor=True), on the toy game): a fast search that finishes plays
 exactly the plain search; a slow one whose full search is cut before it converges plays the floor (a certified small
-menu), never its 1-2 round unconverged stub; only a converged round replaces the floor; and human play's auto switch
-follows the measured preview rate."""
+menu), never its 1-2 round unconverged stub; and only a converged round replaces the floor."""
 
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -167,54 +165,3 @@ def test_never_an_unconverged_answer_over_a_certified_one(converged):
                         floor=True)
     assert out.best is not None and out.best.info["converged"] is True
     assert out.path == ("partial-full" if converged else "floor")
-
-
-# --------------------------------------------------------------------------- human play's auto switch
-
-
-def _session(floor="auto", work=(0, 0.0)):
-    from yomibench.human_play import Session
-
-    s = SimpleNamespace(floor=floor, preview_work=list(work))
-    for name in ("preview_rate", "use_floor", "note_preview_rate"):
-        setattr(s, name, getattr(Session, name).__get__(s))
-    return s
-
-
-def test_auto_floor_follows_the_measured_preview_rate():
-    assert _session().use_floor() is True  # nothing measured yet: the safe side
-    slow = _session(work=(900, 20.0))  # 45 previews/s, the slow PC
-    assert slow.preview_rate() == 45.0 and slow.use_floor() is True
-    fast = _session(work=(6000, 10.0))  # 600/s
-    assert fast.use_floor() is False
-    assert _session("on", (6000, 10.0)).use_floor() is True and _session("off").use_floor() is False
-    s = _session()
-    s.note_preview_rate([{"stage": 1, "ms": 500.0, "work": {"previews": 400}},
-                         {"stage": 1, "ms": 10.0, "work": {"previews": 0}}])
-    assert s.preview_work == [400, 0.5] and s.use_floor() is False  # 800/s
-
-
-def test_auto_floor_rate_ignores_the_deep_stages():
-    """Thinking until lock-in: two-decision stages spend their time on branch continues, not previews. A fast PC's
-    rate is its quick and full searches' alone, so the deep stages never pull it under the threshold."""
-    s = _session()
-    s.note_preview_rate([
-        {"stage": 0, "ms": 200.0, "work": {"previews": 150, "continues": 0}},   # the floor
-        {"stage": 1, "ms": 800.0, "work": {"previews": 450, "continues": 0}},   # the full search: 600/s together
-        {"stage": 2, "ms": 3000.0, "work": {"previews": 120, "continues": 0}},  # widen
-        {"stage": 3, "ms": 9000.0, "work": {"previews": 40, "continues": 300}},  # two-decision, cut by a lock-in
-        {"stage": 4, "ms": 6000.0, "stopped": "lock-in", "work": {"previews": 10, "continues": 200}},
-    ])
-    assert s.preview_work == [600, 1.0] and s.preview_rate() == 600.0 and s.use_floor() is False
-    blended = (600 + 120 + 40 + 10) / 19.0  # what counting every stage would say: ~40/s, a "slow" PC
-    assert blended < anytime.FLOOR_RATE
-    cut = _session()
-    cut.note_preview_rate([{"stage": 1, "ms": 2000.0, "stopped": "deadline", "work": {"previews": 90}}])
-    assert cut.preview_work == [90, 2.0]  # a cut full search still counts: it measured this PC
-
-
-def test_session_refuses_an_unknown_floor():
-    from yomibench.human_play import Session
-
-    with pytest.raises(ValueError, match="floor"):
-        Session("matrix-do", 6, "unused", floor="sometimes")

@@ -52,13 +52,13 @@ uv run pytest -q
 | `tools/` | `train_loop.py`, `pool_eval.py`, `validate_submission.py`, `privacy_scan.py`, diagnostics |
 | `tests/` | pytest suite |
 | `mod/YomiBench/` | In-game GDScript engine server (`candidate_rules_v*.json` are hashed into records & Arena spec) |
-| `mod/YomiBenchVsBot/` | In-game "Multiplayer (vs bot)" mod |
+| `mod/HustleBot/` | In-game "Singleplayer (HustleBot)" mod front-end (MIT GDScript; compiled engine binary stays outside Git) |
 | `native/yomisolve/` | Optional bit-identical Rust regret-matching solver |
 | `docker/` | Linux game build in Docker (mounts user's own Steam library) |
 | `site/` | Static site generator (`build.py`, `style.css`) |
-| `docs/` | User-facing guides rendered to the site (`DOC_ROUTES` in `site/build.py`) + `PROTOCOL.md` + `SUBMIT.md` |
+| `docs/` | User-facing site guides (`DOC_ROUTES` in `site/build.py`) + `PROTOCOL.md` + `SUBMIT.md` |
 | `arena/` | Arena spec, house/entered bots, rated results (see [arena/README.md](arena/README.md)) |
-| `.github/` | Pages deploy workflow, submission validation workflow (must never execute submitted code) |
+| `.github/` | CI and Pages deploy workflows |
 
 ## Quick checks
 

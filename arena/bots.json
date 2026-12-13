@@ -1,1 +1,30 @@
-[]
+[
+ {
+  "name": "sh4d0w_v1",
+  "owner": "Sestivo",
+  "digest": "f90e7110302bed6abfef14e508b91db94443cc31d1fb189a8cad85f979be319d",
+  "settings": {},
+  "entered_utc": "2026-12-07T04:41:17Z",
+  "notes": "",
+  "style": {
+   "character_color": "#fff6cf",
+   "extra_color_1": "#e0162b",
+   "extra_color_2": "#e0162b",
+   "file": "style.json",
+   "has_aura": true,
+   "has_custom_hitspark": true,
+   "hitspark": "custom",
+   "outline_color": "#e0162b",
+   "sha256": "71d49590d0ff19fe14f2258ffbdab9861023b2b7a08e23a2d5a85ce18a9b597d",
+   "use_outline": true
+  }
+ },
+ {
+  "name": "stovoybot-v1",
+  "owner": "Stovoy",
+  "digest": "40bb6757a4cdb99f30ca237e073b4a4345fac7056c53165df5d8e3316f3e20d7",
+  "settings": {},
+  "entered_utc": "2026-12-06T00:47:19Z",
+  "notes": ""
+ }
+]

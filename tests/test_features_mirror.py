@@ -3,8 +3,8 @@
 mirror(s) swaps the players and reflects x about the stage centre (x = 0): positions, velocities,
 facing, DI x, aims, directional raw fields (MIRRORED_RAW), objects (owner ids swap) and hitbox
 facing. Any column that differs is information about which seat the net plays, which an
-antisymmetric value net can still learn from (round 3's first candidates did: a Cowboy start
-value read +100 from one seat and -100 from the other)."""
+antisymmetric value net can otherwise overfit to (e.g. a Cowboy start
+value reading +100 from one seat and -100 from the other)."""
 import copy
 
 import pytest

@@ -18,10 +18,9 @@ outcome targets after it, plus `explore_pick: {"kind": "least-tried", "seat", "m
 "options": {option: value}, "counts_at_pick": {"move_type": n, "options": {option: n}},
 "matched": m, "of": n}` (m of the n chosen option values matched by the candidate played).
 
-"Tried" comes from a **counts file** that the round-3 worker takes once per chunk from
-the fleet's shared file (`refresh_counts`; one writer, tools/round3_loop.py least-counts, PUTs it to the
-hub as COUNTS_HUB_NAME and every worker downloads it): every round-3 chunk tar on the hub, production
-and exploration-arm alike, is counted once, and each seat's pick on a decision where that seat had more than one candidate is
+"Tried" comes from a **counts file** refreshed periodically from self-play record tars (`refresh_counts`;
+a single writer updates the shared counts document as COUNTS_HUB_NAME and workers download it): every chunk tar
+in the rolling window is counted once, and each seat's pick on a decision where that seat had more than one candidate is
 counted per character x move type (`counts`) and per character x move type x option x value
 (`options`, every option of the candidate played); the newest tars that hold `window_games` games
 are summed. The per-tar counts are cached, so a refresh downloads only the tars it hasn't seen.
@@ -62,12 +61,12 @@ GAMES_DEFAULT = 1.0  # `games`: the share of games with least-tried picks (1: al
 # at least `min_error_positions` valued positions); a character whose legal types all caught up keeps
 # least-tried exploration in a share `floor` of its games.
 TAPER_DEFAULTS = {"min_positions": 2000, "error_ratio": 1.2, "floor": 0.015, "min_error_positions": 50}
-# Round-3 self-play chunk tars: production machines and exploration-arm machines (NAME.explore).
+# Self-play chunk tar naming pattern (standard and `.explore` exploration-arm tars).
 COUNT_TAR = re.compile(r"^r3-([A-Za-z0-9_-]+(?:\.explore)?)-g(\d+)-c(\d+)(?:p(\d+))?\.tar$")
-COVERAGE_HUB_NAME = "r3-move-coverage.json"  # the coverage report's JSON on the hub (its `taper`)
+COVERAGE_HUB_NAME = "r3-move-coverage.json"  # shared coverage report JSON (carries `taper`)
 COUNTS_FORMAT = 2  # 2: per-option counts (`options`)
 MODE = "least-tried"
-STATE_BOOST_MAX = 10.0  # the state-rarity boost's cap on p's multiplier (user decision)
+STATE_BOOST_MAX = 10.0  # cap on the state-rarity boost multiplier applied to p
 STATE_DECAY_FLOOR = 0.1  # a class with enough positions but not yet a normal error keeps this share of its boost
 EXPAND_MAX = 8  # with "expand": at most this many of the chosen type's candidates get their factors expanded
 
@@ -376,10 +375,9 @@ def write_counts(doc: dict, path: Path) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# --- the fleet's shared counts file -------------------------------------------------------------------
-# One writer (tools/round3_loop.py least-counts) refreshes the counts incrementally from new tars and PUTs
-# the counts document to the hub as COUNTS_HUB_NAME with a sha256 sidecar; every worker downloads it at
-# chunk start instead of counting the hub's tars itself.
+# --- shared counts file -------------------------------------------------------------------------------
+# A single writer refreshes counts incrementally from new tars and publishes the counts document as
+# COUNTS_HUB_NAME with a sha256 sidecar; workers download it at chunk start instead of scanning all tars.
 COUNTS_HUB_NAME = "r3-least-tried-counts.json"
 
 

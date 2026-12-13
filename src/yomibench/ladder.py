@@ -1,4 +1,4 @@
-"""Model bundles and a persistent Elo ladder (docs/MATCHES.md).
+"""Model bundles and a persistent Elo ladder.
 
 A bundle is one entrant's frozen nets: a zip holding `NAME/bundle.json` and `value.npz` and/or
 `policy.npz`. `bundle.json` names the entrant and owner and holds each file's sha256; the bundle's
@@ -515,7 +515,7 @@ def _markdown(season: Season, board: dict[str, Any]) -> str:
 
 
 def bundle_cli(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="yomibench bundle", description="pack or check a model bundle (docs/MATCHES.md)")
+    p = argparse.ArgumentParser(prog="yomibench bundle", description="pack or check a model bundle")
     sub = p.add_subparsers(dest="cmd", required=True)
     pk = sub.add_parser("pack", help="zip a value and/or policy net with a manifest")
     pk.add_argument("--name", required=True, help="entrant name: a-z 0-9 . _ -, at most 40")
@@ -545,7 +545,7 @@ def bundle_cli(argv: list[str]) -> int:
 def ladder_cli(argv: list[str]) -> int:
     from yomibench.cli import _match_settings  # one parser for --match-settings
 
-    p = argparse.ArgumentParser(prog="yomibench ladder", description="a persistent Elo ladder (docs/MATCHES.md)")
+    p = argparse.ArgumentParser(prog="yomibench ladder", description="a persistent Elo ladder")
     sub = p.add_subparsers(dest="cmd", required=True)
     sd = sub.add_parser("seed", help="season seed from both secrets, or --commit SECRET for the hash to share first")
     sd.add_argument("secrets", nargs="*")

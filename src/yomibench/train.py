@@ -13,8 +13,7 @@ never trained on: made with exploration off, they score every run on the same un
 The report compares the network's validation (and evaluation) error with the hand-written
 `evaluate`, by game phase: does the net predict the winner better than the hp lead?
 
-Exploration (an ablation, not a settled rule; tools/explore_ablation.py trains every setting on
-identical games and compares them on the same validation and evaluation positions): a decision
+Exploration: a decision
 whose `explore` marks a seat true was not played from the strategy. A
 uniform pick (opening noise from `--opening-epsilon`, or any mode but softmax) can take the game
 anywhere, so the final result says little about the positions before it; a softmax pick
@@ -45,8 +44,7 @@ value in the same game instead (weight `--cheap-value-weight`, default `--value-
 alone when no full turn follows), and `--full-turns-only` drops quick turns from training.
 
 Epoch selection (`--select`): `best` (the default here) keeps the epoch with the lowest validation
-MSE; `final` keeps the last epoch, a fixed training length (the round-3 trainer trains 3 epochs and
-keeps the last). Either way the meta and the ledger row record the choice (`select`), the epoch
+MSE; `final` keeps the last epoch (for a fixed training length). Either way the meta and the ledger row record the choice (`select`), the epoch
 kept (`kept_epoch`), its validation MSE (`val_mse`) and the lowest seen (`best_epoch`,
 `best_val_mse`).
 
@@ -61,7 +59,7 @@ taken on the unclipped sum (a clipped prediction would stop the gradient), valid
 clipped value, which is what play uses. The model's meta says `residual_hp: true`.
 
 Evaluation folders: a folder frozen by yomibench.evalset (with an `.evalset.json` manifest of
-record sha256s, e.g. round 3's gate games) is verified against its manifest, and every
+record sha256s, e.g. held-out gate games) is verified against its manifest, and every
 `--eval-dir` record is checked against every record in the training folders: a shared seed or
 record sha256 is refused, so evaluation games are never trained on. The meta and the ledger row
 report evaluation MSE by matchup and sign accuracy (`eval_mse_by_matchup`, `eval_sign_accuracy`).
@@ -1621,7 +1619,7 @@ def main(argv: list[str] | None = None) -> None:
         pred_e = saved_values(ev)
         print("evaluation (--eval-dir, never trained on), by game phase:")
         print("\n".join(report(ev, pred_e)))
-    # Per-phase errors in the meta too, so runs can be compared from their files (explore_ablation.py).
+    # Per-phase errors in the meta too, so runs can be compared from their files.
     model.meta["val_positions"], model.meta["eval_positions"] = len(va["y"]), len(ev["y"])
     model.meta["val_mse_by_phase"] = _phase_mse(va, pred) if len(va["y"]) else None
     model.meta["val_mse_by_matchup"] = matchup_mse(va, pred) if len(va["y"]) else None

@@ -6,8 +6,8 @@ strategies are in the FULL table, and how many previews double oracle would have
 
     python tools/do_check.py RECORD_DIR [--tolerance 0.001]
 
-With --net, compares solver settings on the recorded states of slim self-play records (round 3's
-set-4 net self-play) instead: each sampled decision's state is reached on a batch engine by
+With --net, compares solver settings on the recorded states of slim self-play records instead:
+each sampled decision's state is reached on a batch engine by
 replaying the record's picks (states checked against the record, as tools/render_record.py does),
 then searched by the record's own bot (its header config: refinement, factor exploration, which
 is seeded by match and turn) scoring with the given net, once per --settings TOL:FLOOR (the

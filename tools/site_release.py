@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -43,6 +44,68 @@ def video(v: dict, n: int, prev: int | None, folder: str) -> dict:
             "new_side": {"p1": "left, P1", "p2": "right, P2"}.get(seat), "opponent_generation": prev, "group": folder}
 
 
+AIVAT_CHARS = ("Cowboy", "Ninja", "Wizard", "Mutant", "Robot")
+
+
+def _aivat_stat(d: object) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    pairs = d.get("pairs") if "pairs" in d else d.get("n")
+    mean, se = d.get("mean"), d.get("se")
+    if (isinstance(pairs, bool) or not isinstance(pairs, int) or pairs <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    return {"pairs": pairs, "mean": round(float(mean), 5), "se": round(float(se), 5)}
+
+
+def _aivat_cell(d: object) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    games = d.get("games")
+    mean, se = d.get("mean"), d.get("se")
+    if (isinstance(games, bool) or not isinstance(games, int) or games <= 0
+            or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
+            or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
+        return None
+    return {"mean": round(float(mean), 5), "se": round(float(se), 5), "games": games}
+
+
+def aivat_block(a: object) -> dict | None:
+    """Sanitize a card's promotion AIVAT summary (overall, optional mirror, per-character stats, and per-cell
+    directed matchups) for gen-N.json."""
+    base = _aivat_stat(a)
+    if base is None or not isinstance(a, dict):
+        return None
+    mir = _aivat_stat(a.get("mirror"))
+    if mir is not None:
+        base["mirror"] = mir
+    raw_chars = a.get("characters")
+    if isinstance(raw_chars, dict):
+        chars = {}
+        for c in AIVAT_CHARS:
+            st = _aivat_stat(raw_chars.get(c))
+            if st is not None:
+                chars[c] = st
+        if chars:
+            base["characters"] = chars
+    raw_mus = a.get("matchups")
+    if isinstance(raw_mus, dict):
+        mus = {}
+        for k, v in raw_mus.items():
+            if not isinstance(k, str):
+                continue
+            norm = k.replace("-", " vs ")
+            a_c, sep, b_c = norm.partition(" vs ")
+            if sep and a_c in AIVAT_CHARS and b_c in AIVAT_CHARS:
+                st = _aivat_cell(v)
+                if st is not None:
+                    mus[f"{a_c} vs {b_c}"] = st
+        if mus:
+            base["matchups"] = mus
+    return base
+
+
 def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
     n = int(str(card["checkpoint"]).split("-g")[-1])
     prev = gen_of(card.get("opponent"))
@@ -54,13 +117,36 @@ def release(card: dict) -> tuple[dict, list[tuple[str, str]]]:
     vids = [video(v, n, prev, "featured") for v in card.get("featured") or []]
     if (card.get("cowboy_cast_source") or {}).get("source") == "gate":  # older cards' casts were self-play
         vids += [video(v, n, prev, "cast") for v in card.get("cowboy_cast") or []]
+    dm_card = card.get("directed_matchups")
+    dm_rel = None
+    if isinstance(dm_card, dict) and isinstance(dm_card.get("matchups"), dict) and dm_card["matchups"]:
+        dm_rel = {
+            "source": dm_card.get("source") or "gate",
+            "games": dm_card.get("games"),
+            "matchups": {k.replace("-", " vs "): block(b) for k, b in dm_card["matchups"].items()},
+        }
+        og = dm_card.get("opponent_generation")  # a uniform match against a pinned anchor, not the previous generation
+        if isinstance(og, int) and not isinstance(og, bool):
+            dm_rel["opponent_generation"] = og
+    gate_obj = {
+        "pooled": block(vo.get("pooled") or {}),
+        "matchups": {k.replace("-", " vs "): block(b) for k, b in (vo.get("pairings") or {}).items()},
+    }
+    if dm_rel is not None:
+        gate_obj["directed_matchups"] = dm_rel
+    if (aivat_rel := aivat_block(card.get("aivat"))) is not None:
+        gate_obj["aivat"] = aivat_rel
+    cg_raw = card.get("cumulative_games")
+    if isinstance(cg_raw, dict):
+        cg_raw = cg_raw.get("total")
+    cg_val = cg_raw if (isinstance(cg_raw, int) and not isinstance(cg_raw, bool) and cg_raw > 0) else None
     rel = {
         "generation": n, "promoted_utc": card.get("promoted"), "opponent_generation": prev,
         "era": {"settings": card.get("settings"), "candidate_set": card.get("candidate_set")},
         "model_sha256": Path(str(card.get("model", ""))).stem or None,
         "games_trained": (card.get("games_trained") or {}).get("total"),
-        "gate": {"pooled": block(vo.get("pooled") or {}),
-                 "matchups": {k.replace("-", " vs "): block(b) for k, b in (vo.get("pairings") or {}).items()}},
+        **({"cumulative_games": cg_val} if cg_val is not None else {}),
+        "gate": gate_obj,
         "anchors": anchors,
         "videos": [{k: v for k, v in x.items() if k != "source"} for x in vids],
     }

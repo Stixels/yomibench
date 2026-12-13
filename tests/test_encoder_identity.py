@@ -12,7 +12,7 @@ import textwrap
 
 from yomibench import cache
 
-FINGERPRINT = "d1bea9d79c533ea0"  # the same for the trainer code that built the live caches
+FINGERPRINT = "d1bea9d79c533ea0"  # pinned encoder fingerprint for cache compatibility
 
 
 def _strip_docstrings(tree):

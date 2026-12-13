@@ -238,6 +238,10 @@ class Engine:
         results = self._call({"cmd": "expand", "specs": specs})["results"]
         return [Candidate.parse(r["candidate"]) if "candidate" in r else str(r.get("error")) for r in results]
 
+    def toggle_pool(self, seat: int) -> list[dict[str, Any]]:
+        """Candidate set 7 L1: one seat's toggle pool (the values expand takes for each listed move)."""
+        return self._call({"cmd": "toggle_pool", "seat": seat})["moves"]
+
     def observe(self) -> Observation:
         return Observation.parse(self._call({"cmd": "observe"}))
 

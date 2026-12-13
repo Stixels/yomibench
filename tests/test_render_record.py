@@ -206,7 +206,7 @@ def test_only_nonstandard_match_settings_are_asked_for():
 def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
     """A set the game does not serve (e.g. a future set 7): no candidate check, the picks' own inputs through step_raw, state still
     checked at every decision."""
-    calls = []
+    calls, flags = [], []
 
     class RawEngine:
         def hello(self):
@@ -215,8 +215,9 @@ def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
         def new_match(self, *a, **k):
             return Observation(0, False, None, {"tick": 0, "players": []}, ((), ()))
 
-        def step_raw(self, inputs):
+        def step_raw(self, inputs, raw_option_by_id=False):
             calls.append(inputs)
+            flags.append(raw_option_by_id)
             return Observation(1, True, 0, {"tick": 10, "players": []}, ((), ()))
 
     head = {"characters": ["Cowboy", "Cowboy"], "seed": 1, "engine": {"candidate_set": "7", "candidate_rules": "x"}}
@@ -224,4 +225,23 @@ def test_a_set_the_game_cannot_serve_replays_on_exact_inputs():
     turns = [{"turn": 0, "state": {"tick": 0, "players": []}, "candidates": [[c], [dict(c, action="Grab")]], "picks": [0, 0]}]
     rr.replay(RawEngine(), head, turns, {"done": True, "winner": 0, "turns": 1, "hp": []})
     assert calls == [[c, dict(c, action="Grab")]]
+    assert flags == [True]  # option widgets checked by the recorded item (Ninja QuickSlash Attack ids 1-3)
     assert rr.exact_inputs(head) and not rr.exact_inputs({"engine": {"candidate_set": "5"}}) and not rr.exact_inputs({})
+
+
+def test_lookup_bot_style_resolves_submitted_and_house_styles(tmp_path):
+    (tmp_path / "my-bot").mkdir()
+    bot_style = tmp_path / "my-bot" / "style.json"
+    bot_style.write_text('{"character_color": "#ff0000"}', encoding="utf-8")
+    flat_style = tmp_path / "flat-bot.json"
+    flat_style.write_text('{"character_color": "#00ff00"}', encoding="utf-8")
+
+    head = {"bots": [{"bot": "my-bot"}, {"bot": "gen-25"}]}
+    assert rr._record_bot_names(head) == ("my-bot", "gen-25")
+    assert rr.lookup_bot_style("my-bot", tmp_path, hustlebot_style=True) == bot_style
+    assert rr.lookup_bot_style("flat-bot", tmp_path, hustlebot_style=True) == flat_style
+    assert rr.lookup_bot_style("gen-25", tmp_path, hustlebot_style=True) == "hustlebot"
+    assert rr.lookup_bot_style("gen-25", tmp_path, hustlebot_style=False) is None
+    assert rr.lookup_bot_style("..", tmp_path, hustlebot_style=True) is None
+    assert rr.lookup_bot_style(".", tmp_path, hustlebot_style=True) is None
+    assert rr.lookup_bot_style("../escape", tmp_path, hustlebot_style=True) is None

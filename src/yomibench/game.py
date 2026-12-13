@@ -29,7 +29,7 @@ LIB_GLOB = "*.so" if LINUX else "*.dll"
 PACK = "YourOnlyMoveIsHUSTLE.pck"
 DEFAULT_PORT = 7777
 MOD_SCRIPTS = ("SteamStub.gd", "YomiServer.gd", "YomiMatch.gd", "Candidates.gd", "Candidates4.gd", "Candidates2.gd", "YomiRender.gd",
-               "YomiHuman.gd", "candidate_rules_v4.json", "candidate_rules_v5.json", "candidate_rules_v6.json", "Legality.gd",
+               "candidate_rules_v4.json", "candidate_rules_v5.json", "candidate_rules_v6.json", "Legality.gd",
                "rules_aliases.json", "ActionSpace.gd")
 # Plugins may add files to the mod's scripts or replace some (yomibench.plugins.mod_overlays); none publicly.
 STEAM_SUBDIR = Path("steamapps") / "common" / "YourOnlyMoveIsHUSTLE"
@@ -160,7 +160,8 @@ def _steam_libraries() -> list[Path]:
 
 
 def build_run_dir(game_dir: Path, run_dir: Path | None = None, user_dir_name: str = "YomiBenchServer",
-                  main_autoload: tuple[str, str] = ("YomiServer", "YomiServer.gd")) -> Path:
+                  main_autoload: tuple[str, str] = ("YomiServer", "YomiServer.gd"),
+                  use_steam: bool = False) -> Path:
     """Copy the game binaries and our scripts into `run_dir` and write override.cfg. Idempotent."""
     if REQUIRE_STEAM_INSTALL and not steam_install_ok(game_dir):  # every copy is made here
         raise FileNotFoundError(NOT_STEAM.format(game_dir))
@@ -186,13 +187,20 @@ def build_run_dir(game_dir: Path, run_dir: Path | None = None, user_dir_name: st
         if old.name not in MOD_SCRIPTS and old.name not in overlays:
             old.unlink()
     # Godot wants forward slashes, even on Windows.
+    # Custom styles require the game's real SteamHustle autoload (via steam_appid.txt) rather than SteamStub.gd.
     s = scripts.resolve().as_posix()
+    appid = run_dir / "steam_appid.txt"
+    if use_steam:
+        appid.write_text(f"{STEAM_APP_ID}\n", encoding="utf-8")
+        autoloads = f'{main_autoload[0]}="*{s}/{main_autoload[1]}"\n'
+    else:
+        appid.unlink(missing_ok=True)
+        autoloads = f'SteamHustle="*{s}/SteamStub.gd"\n{main_autoload[0]}="*{s}/{main_autoload[1]}"\n'
     (run_dir / "override.cfg").write_text(
         "[application]\n"
         f'config/custom_user_dir_name="{user_dir_name}"\n\n'
         "[autoload]\n"
-        f'SteamHustle="*{s}/SteamStub.gd"\n'
-        f'{main_autoload[0]}="*{s}/{main_autoload[1]}"\n',
+        + autoloads,
         encoding="utf-8",
     )
     return run_dir

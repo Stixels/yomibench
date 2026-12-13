@@ -62,7 +62,7 @@ min_pairs_per_pairing (8) complete Cowboy mirror pairs. With mean +- z x SE over
 equally), at look k:
   pass if   (a) mirror mean - a x SE > 0.5, or
             (b) pooled mean - a x SE > 0.5 and mirror mean + g x SE >= 0.5 (the mirror not worse)
-                and mirror mean >= mirror_floor (0.47; user 2026-11-18: no pass carried by the Cowboy-
+                and mirror mean >= mirror_floor (0.47: no pass carried by the Cowboy-
                 vs-X cells while the mirror itself loses; a job preregistered without mirror_floor
                 keeps the old rule)
             a = accept_z[k] at looks 2 and 3 (2.862, 2.337; none at look 1), final_z (2.024) at the
@@ -72,8 +72,8 @@ equally), at look k:
             cell has 8 complete pairs (it plays on); at the final look a cell short of 8 is reported
             unguarded and does not block
   reject    early, only when the mirror is clearly worse: mirror mean + reject_z[k] x SE < 0.5;
-            never on the pooled score or a Cowboy-vs-X cell alone. Floor futility (floor_futility;
-            user 2026-11-18): at looks 2 and 3 a gate also stops and rejects when the conditional
+            never on the pooled score or a Cowboy-vs-X cell alone. Floor futility (floor_futility):
+            at looks 2 and 3 a gate also stops and rejects when the conditional
             power of a final mirror mean >= mirror_floor is < cp_min (0.10): the mirror's remaining
             scheduled pairs playing at the current mirror mean, with the pairs' sample SD (floor_cp);
             a job preregistered without floor_futility never stops on it. The final look rejects unless it
@@ -82,8 +82,8 @@ Every bound is in the stage dict (plan, mirror_pairs, cowboy_vs, cells, looks, r
 final_z, guard_z, cell_block_upper, not_worse, mirror_floor, floor_futility, min_pairs_per_pairing, pooled,
 rule).
 
-The per-character floor's extension (plan "cowboy_extension", cowboy_extension(); user decision
-2026-11-19): a Cowboy gate job may preregister cell_floor = {floor, extension_pairs} (cell_floor_rule).
+The per-character floor's extension (plan "cowboy_extension", cowboy_extension()):
+a Cowboy gate job may preregister cell_floor = {floor, extension_pairs} (cell_floor_rule).
 When that gate passes, every Cowboy-vs-X cell whose point score is below `floor` plays
 `extension_pairs` more candidate-character pairs (both seats, as in the gate), in that cell only, in one
 full-search stage with a single, final look (no early stop). Its game numbers continue the gate's
@@ -426,7 +426,7 @@ def cowboy_verdict(st: Mapping[str, Any], look: int, cells: Sequence[Mapping[str
 # --- the per-character floor's extension (plan "cowboy_extension") ------------------------------
 
 EXTENSION = "cowboy_extension"
-CELL_FLOOR = 0.47  # the per-character floor (user decision 2026-11-19)
+CELL_FLOOR = 0.47  # default per-character floor
 EXTENSION_PAIRS = 32  # pairs a low cell plays in its extension
 
 
@@ -443,9 +443,9 @@ def cell_floor_rule(floor: Any = CELL_FLOOR, extension_pairs: int = EXTENSION_PA
     """The per-character floor a Cowboy gate job preregisters (its `cell_floor`): a passing gate's
     Cowboy-vs-X cell with a point score below its floor plays `extension_pairs` more pairs and is judged
     over all of them (0: it is held instead, no extension). `floor` is one score for every cell, or a
-    map {"Cowboy v X": score} (user decision 11/19 9:28 pm ET: the control-relative floor, each cell's
-    equal-net control score minus 0.10; a cell missing from the map has no floor). `basis` records where
-    the floors came from (e.g. the control's per-cell numbers), kept with the rule."""
+    map {"Cowboy v X": score} (control-relative floor: each cell's equal-net control score minus 0.10;
+    a cell missing from the map has no floor). `basis` records where the floors came from (e.g. the
+    control's per-cell numbers), kept with the rule."""
     if isinstance(floor, Mapping):
         bad = {k: v for k, v in floor.items() if not str(k).startswith("Cowboy v ") or not _floor_value(v)}
         if not floor or bad:
@@ -536,7 +536,7 @@ def cowboy_extension(main: Mapping[str, Any], low: Sequence[Mapping[str, Any]],
 
 def control_test(basis: Mapping[str, Any] | None, cell: str, main: Mapping[str, Any], ext_scores: Sequence[float],
                  total: float | None, n: int) -> dict[str, Any] | None:
-    """The control-relative floor's noise check (coordination 11/19 9:50 pm ET): with a basis
+    """The control-relative floor's noise check: with a basis
     {"control": {cell: {score, se, pairs}}, "z": z}, the shortfall (candidate - control) is real only if its
     upper z bound is below 0. The candidate's SE pools the gate cell's (from its 95% interval) and the
     extension pairs' variance. None without a control basis for the cell (then the point floor alone decides)."""

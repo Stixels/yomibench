@@ -1,0 +1,166 @@
+/* The standalone OAuth route shares the site shell. Its controls belong to the Hub module. */
+.electric-submit {
+  --success: #80e5bd;
+  --error: #ffac9b;
+  overflow-wrap: anywhere;
+}
+.electric-submit [hidden] { display: none !important }
+.electric-submit .subnav { gap: clamp(12px, 3vw, 26px); border-bottom: 1px solid var(--line); flex-wrap: wrap }
+.electric-submit .subnav .on { color: var(--a); box-shadow: inset 0 -2px }
+.electric-submit .pagehead {
+  position: relative;
+  z-index: auto;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 32px 5px;
+  border: none;
+}
+.electric-submit .pagehead::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 34%;
+  background: url(assets/cast.webp) 50% 20% / 500% auto no-repeat;
+  mask-image: linear-gradient(100deg, transparent 6%, black 85%);
+  opacity: .8;
+  z-index: -1;
+}
+.electric-submit .eyebrow, .electric-submit .chip i, .electric-submit .tname {
+  color: var(--a);
+  text-transform: uppercase;
+  font: bold 12px/1.45 var(--m);
+  letter-spacing: .08em;
+}
+.electric-submit .eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 12px;
+  margin-right: 10px;
+  transform: skew(var(--slant));
+  background: repeating-linear-gradient(90deg,currentColor 0 5px,transparent 5px 8px);
+}
+.electric-submit .lead { max-width: min(65%, 64ch); font-size: 17px }
+.electric-submit .erastrip {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 22px;
+  align-items: center;
+  padding: 18px 22px;
+  border-left: 3px solid var(--a);
+  background: linear-gradient(112deg, var(--shine), var(--cardbg));
+}
+.electric-submit .chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px }
+.electric-submit .chip { font-weight: bold; font-size: 15px }
+.electric-submit .chip i { display: block; color: var(--mut); margin-bottom: 4px }
+.electric-submit .more { margin: 0 }
+.electric-submit .callout { display: block; margin-top: 20px }
+.electric-submit .callout b { display: block; margin-bottom: 8px }
+.electric-submit .callout a { color: var(--a) }
+.electric-submit .small { margin-top: 14px; font-size: 15px }
+.electric-submit :is(.small a, .more, .linkbtn, .entries a) { color: var(--a); font-weight: bold }
+.electric-submit :is(.small a, .more, .linkbtn, .entries a):hover { text-decoration: underline }
+
+.electric-submit .steps { display: block; list-style: none; padding: 0; margin: 25px 0 }
+.electric-submit .step {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 2.1fr);
+  gap: 24px;
+  padding: 30px 0;
+  border-top: 1px solid var(--line);
+}
+.electric-submit .stephead { display: flex; align-items: center; align-self: start; gap: 14px }
+.electric-submit .num {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  color: var(--a);
+  background: var(--shine);
+  font: 22px var(--t);
+  clip-path: var(--cut);
+}
+.electric-submit .stephead h2, .electric-submit .entries h2 { margin: 0; font-size: clamp(24px, 2.4vw, 32px) }
+.electric-submit .dim { font: normal 14px var(--f); color: var(--mut); text-transform: none; letter-spacing: 0 }
+.electric-submit .stephead .dim { display: block; margin-top: 4px }
+.electric-submit .stepbody { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+.electric-submit .hint, .electric-submit .status { font-size: 14px; max-width: 80ch }
+.electric-submit .step:last-child .hint { color: var(--ink); font-size: 15px }
+.electric-submit .btn { max-width: 100% }
+.electric-submit .btn:disabled { opacity: 1; color: var(--mut); background: var(--line) }
+.electric-submit .btn:focus-visible { clip-path: none }
+.electric-submit :is(.who, .slothead, .entries li > div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.electric-submit .who img { border-radius: 50% }
+.electric-submit .linkbtn { margin-left: auto; padding: 7px 0; font-size: 14px }
+.electric-submit .drop {
+  display: grid;
+  position: relative;
+  gap: 4px;
+  padding: 26px 15px;
+  border: 1px dashed #577095;
+  background: var(--cardbg);
+  text-align: center;
+  cursor: pointer;
+}
+.electric-submit .drop:hover, .electric-submit .drop:focus-within, .electric-submit .drop.over {
+  border-color: var(--a);
+  background: var(--shine);
+}
+.electric-submit .drop:focus-within { outline: 2px solid var(--a); outline-offset: 3px }
+.electric-submit .drop input[type=file] { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0 }
+.electric-submit .drop span, .electric-submit .slots li > span { color: var(--mut); font-size: 14px }
+.electric-submit .slots, .electric-submit .entries ul { padding: 0; list-style: none }
+.electric-submit .slots li { border-left: 3px solid var(--line); padding-left: 12px }
+.electric-submit .slots li > b { margin-right: 10px }
+.electric-submit .slots em { display: block; margin-top: 4px; font: 14px/1.5 var(--m); color: var(--mut) }
+.electric-submit .slots .ok { border-color: var(--success) }
+.electric-submit .slots .bad { border-color: var(--error) }
+.electric-submit :is(.ok em, .win, .okmsg) { color: var(--success) }
+.electric-submit :is(.bad em, .loss, .err) { color: var(--error) }
+.electric-submit .swatches { margin: 0; gap: 5px }
+.electric-submit .swatch { width: 20px; height: 20px; border: 1px solid var(--mut) }
+.electric-submit .field { display: grid; gap: 8px; font-weight: bold }
+.electric-submit .field :is(input, textarea) {
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #425474;
+  border-radius: 4px;
+  font: 16px/1.5 var(--f);
+  color: var(--ink);
+  background: var(--cardbg);
+  resize: vertical;
+}
+.electric-submit .field :is(input, textarea)::placeholder { color: var(--mut) }
+.electric-submit .entries { padding: 22px; margin-bottom: 25px; background: var(--cardbg) }
+.electric-submit .entries li { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
+.electric-submit .entries .tag { margin-left: auto }
+.electric-submit .entries .tag::before { display: none }
+.electric-submit pre { padding: 14px; white-space: pre-wrap; background: var(--bg); color: var(--ink) }
+.electric-submit .submitrules h2 { margin: 22px 0 10px; font-size: 21px }
+
+@media (max-width: 1050px) {
+  .electric-submit .erastrip { grid-template-columns: 1fr auto; gap: 14px }
+  .electric-submit .chips { grid-row: 2; grid-column: 1 / -1 }
+}
+@media (max-width: 760px) {
+  .electric-submit .step { grid-template-columns: minmax(0, 1fr); gap: 15px; padding: 22px 0 }
+  .electric-submit .stephead .dim { display: inline-block; margin: 0 0 0 4px }
+  .electric-submit .chips { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .electric-submit .chip { font-size: 14px }
+  .electric-submit .erastrip { padding: 14px }
+  .electric-submit .subnav { justify-content: space-between; gap: 4px; font-size: 13px }
+  .electric-submit .pagehead { padding-block: 24px }
+  .electric-submit .pagehead::before { width: 47%; height: 140px; opacity: .54; mask-image: radial-gradient(ellipse at 75% 36%, black 0, transparent 70%) }
+  .electric-submit .pagehead h1 { font-size: clamp(38px, 9vw, 60px) }
+  .electric-submit .lead { max-width: none; font-size: 15px }
+  .electric-submit .drop { padding: 20px 12px }
+  .electric-submit .btn { width: 100%; font-size: 15px }
+}

@@ -171,27 +171,6 @@ def test_load_refuses_a_missing_file_or_a_sha_mismatch(tmp_path, monkeypatch):
     assert qp.header() == {"sha256": sha, "file": "q.npz"}
 
 
-def test_human_play_flags_go_together_and_default_off(tmp_path, monkeypatch):
-    import argparse
-
-    from yomibench import policy
-    from yomibench.human_play import add_play_args, load_quick_policy
-
-    ap = argparse.ArgumentParser()
-    add_play_args(ap)
-    assert load_quick_policy(ap.parse_args([])) is None
-    f = tmp_path / "q.npz"
-    f.write_bytes(b"x")
-    with pytest.raises(SystemExit, match="go together"):
-        load_quick_policy(ap.parse_args(["--quick-policy", str(f)]))
-    with pytest.raises(SystemExit, match="sha256"):
-        load_quick_policy(ap.parse_args(["--quick-policy", str(f), "--quick-policy-sha256", "0" * 64]))
-    monkeypatch.setattr(policy.PolicyNet, "load", staticmethod(lambda p: StubNet()))
-    qp = load_quick_policy(ap.parse_args(["--quick-policy", str(f), "--quick-policy-sha256",
-                                          hashlib.sha256(b"x").hexdigest()]))
-    assert qp is not None and qp.file == "q.npz"
-
-
 # --------------------------------------------------------------------------- human play's search (anytime)
 
 

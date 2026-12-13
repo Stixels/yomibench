@@ -10,7 +10,7 @@ Files, first found wins:
 3. `~/.yomibench/config.toml`.
 
 Environment variables win over the file: `YOMIBENCH_GAME_DIR`, `YOMIBENCH_BEST`, `YB_REPO`,
-`YOMIBENCH_ENGINE_PLUGINS` (added to `plugins.modules`). See `yomibench.local.example.toml` and docs/CONFIG.md.
+`YOMIBENCH_ENGINE_PLUGINS` (added to `plugins.modules`). See `yomibench.local.example.toml`.
 """
 from __future__ import annotations
 
@@ -42,12 +42,12 @@ _ENV_OVERRIDES = {"game_dir": "YOMIBENCH_GAME_DIR", "best_url": "YOMIBENCH_BEST"
 
 @dataclass(frozen=True)
 class LocalConfig:
-    machine: str | None = None             # fleet machine id; None for a public user
+    machine: str | None = None             # optional machine id; None by default
     data_root: Path | None = None
     game_dir: Path | None = None           # else Steam discovery (game.find_game_dir)
     scene_dir: Path | None = None
     hub_url: str | None = None
-    best_url: str | None = None            # human play's current-best (a best.json URL or path)
+    best_url: str | None = None            # optional current-best manifest URL or path (else $YOMIBENCH_BEST)
     require_steam_install: bool = True     # False only on build rigs that run archived copies of the game
     plugins: tuple[str, ...] = ()          # extra plugin modules (yomibench.plugins)
     yomibench_repo: Path | None = None     # for tools that run this checkout's tools/ by path
