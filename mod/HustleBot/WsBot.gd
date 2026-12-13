@@ -60,6 +60,7 @@ var picks = [null, null]
 var pick_extra = [null, null]
 var submitted_for = [-1000, -1000]
 var single_clock = false
+var human_untimed = false
 var turn = 0
 var turn_log = []
 var cur = {}
@@ -112,9 +113,10 @@ func is_active():
 
 # --- match lifecycle ----------------------------------------------------------------------------------------------
 
-func begin_match(main_, seats_):
+func begin_match(main_, seats_, untimed = false):
 	main = main_
 	seats = seats_
+	human_untimed = untimed
 	_restore_panels()
 	panels = [null, null]
 	panel_saved = [null, null]
@@ -1363,6 +1365,11 @@ func _clock_left(id):
 	return t.time_left
 
 
+# Practice keeps the ranked settings and bot budget. Only the local player's timer stays paused.
+func _untimed(id):
+	return human_untimed and not seats[id - 1]
+
+
 func _take_clock():
 	var ui = main.ui_layer
 	single_clock = str(ui.timer_mode) != "none"
@@ -1374,10 +1381,11 @@ func _take_clock():
 			t.disconnect("timeout", ui, "_on_turn_timer_timeout")
 		if not t.is_connected("timeout", self, "_on_clock_timeout"):
 			t.connect("timeout", self, "_on_clock_timeout", [id])
-	for node_path in ["%P1TurnTimerLabel", "%P2TurnTimerLabel"]:
-		var n = ui.get_node_or_null(node_path)
-		if n != null:
-			n.show()
+		if _untimed(id):
+			t.paused = true
+		var label = ui.get_node_or_null(["%P1TurnTimerLabel", "%P2TurnTimerLabel"][id - 1])
+		if label != null:
+			label.visible = not _untimed(id)
 
 
 func _release_clock(stop_timers = false):
@@ -1426,7 +1434,7 @@ func _clock_turn_start():
 				t.start(ui.MIN_TURN_TIME)
 	var bars = ["%P1TurnTimerBar", "%P2TurnTimerBar"]
 	for id in [1, 2]:
-		var locked = lockin_tick[id - 1] == decision_tick
+		var locked = _untimed(id) or lockin_tick[id - 1] == decision_tick
 		_turn_timer(id).paused = locked
 		var bar = ui.get_node_or_null(bars[id - 1])
 		if bar != null:
@@ -1437,7 +1445,7 @@ func _clock_turn_start():
 
 
 func _on_clock_timeout(id):
-	if not single_clock or not is_instance_valid(game) or not is_instance_valid(main):
+	if not single_clock or not is_instance_valid(game) or not is_instance_valid(main) or _untimed(id):
 		return
 	var ui = main.ui_layer
 	var t = _turn_timer(id)

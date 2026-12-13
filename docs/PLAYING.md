@@ -30,8 +30,11 @@ Android/mobile as well as desktop).
    - **Your style** (optional): the **styles** and **?** buttons under *P1 · YOU* work like Character Select's — pick
      one of your saved styles (it becomes your equipped style) or a random style list (a style is drawn from it every
      match and rematch). HustleBot always plays in its signature style.
+   - **Your clock** defaults to **Ranked (15 min)**. Choose **Practice (untimed)** to take as long as you like
+     on each move. HustleBot keeps its usual clock. Rematches keep your choice, and Practice replays are
+     labeled **Practice**.
 4. **Click GO.** Matches use the ranked rules (stage width 600, ceiling 500, 3,000 ticks, 1.5 starting meter, sadness
-   on) and the ranked chess clock (15-minute bank, 15 s minimum per turn).
+   on). Ranked clocks give each side a 15-minute bank and at least 15 seconds per turn.
 
 ## How it works
 

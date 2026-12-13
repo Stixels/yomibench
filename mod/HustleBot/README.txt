@@ -1,9 +1,10 @@
 HustleBot: an offline AI opponent for Your Only Move Is HUSTLE (version 1.11.x).
 
 How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick your fighter and HustleBot's -> GO.
-- Every match uses the ranked rules (stage 600, ceiling 500, 3,000 ticks, starting meter 1.5, sadness on) and the
-  ranked clock: each side has a 15-minute chess clock that runs only while that side is choosing, and at least 15 s
-  every turn. HustleBot manages its ranked clock automatically and answers promptly once you lock in.
+- Your clock defaults to Ranked (15 min), with at least 15 seconds per turn. Choose Practice (untimed) to
+  take as long as you like on each move. Rematches keep your choice. Practice replays are labeled Practice.
+  HustleBot keeps its usual clock. Both modes use ranked rules (stage 600, ceiling 500, 3,000 ticks,
+  starting meter 1.5, sadness on).
 - HustleBot enters every match in its signature look (crisp white with a deep navy outline, electric-blue accents,
   aura, and electric hitsparks; no DLC required). Your fighter's look is not changed.
 - Your style: the "styles" and "?" buttons under "P1 · YOU" work like Character Select's: pick one of your saved
