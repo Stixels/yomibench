@@ -1,9 +1,10 @@
 """Candidate set 7 in the mod (Candidates.gd, YomiServer.gd): its rules hashes are the simulator's, and `probe` starts
 from fresh widgets and refuses DI while DI is disabled.
 
-The real-game test at the end runs only with YOMIBENCH_REAL_GAME_TESTS=1 and a game install (yomibench.game); it
-starts a muted, hidden server under set 7 + switch_sets."""
+The real-game tests require YOMIBENCH_REAL_GAME_TESTS=1 and a game install (yomibench.game).
+Each starts a muted, hidden server under set 7 + switch_sets."""
 
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -95,7 +96,8 @@ def _real_game():
 STD = {"stage_width": 600, "game_length": 3000, "starting_meter": "1.5", "has_ceiling": True, "ceiling_height": 500}
 
 
-def test_real_probe_is_fresh_and_refuses_disabled_di(tmp_path):
+@contextmanager
+def _real_engine(tmp_path):
     game = _real_game()
     server = game.GameServer(run_dir=tmp_path / "run", below_normal=True,
                              extra_args=["--yomi-candidate-set=7", "--yomi-set6=switch_sets=1"])
@@ -114,6 +116,31 @@ def test_real_probe_is_fresh_and_refuses_disabled_di(tmp_path):
             k32.SetPriorityClass(h, 0x4000)
             k32.CloseHandle(h)
     try:
+        yield engine
+    finally:
+        engine.close()
+
+
+def test_real_xyplot_direction_across_candidate_sets(tmp_path):
+    # Calling the old setter on 1.11.1+ can return a candidate with neutral DI.
+    with _real_engine(tmp_path) as engine:
+        call = engine._call
+        for sets in ([7, 5], [6, 4], [4, 2]):
+            call({"cmd": "new_match", "p1": "Ninja", "p2": "Cowboy", "seed": 7,
+                  "settings": STD, "candidate_sets": sets})
+            probes = [{"seat": seat, "action": "Continue", "di": {"x": 0.8, "y": 0.05, "snap": snap}}
+                      for seat in (0, 1) for snap in (False, True)]
+            results = call({"cmd": "probe", "probes": probes})["results"]
+            assert len(results) == len(probes)
+            for probe, result in zip(probes, results):
+                di = result["candidate"]["extra"]["DI"]
+                # Just off the horizontal axis, within the wheel's snap tolerance.
+                assert int(di["x"]) == 80, (sets, result)
+                assert int(di["y"]) == (0 if probe["di"]["snap"] else 5), (sets, result)
+
+
+def test_real_probe_is_fresh_and_refuses_disabled_di(tmp_path):
+    with _real_engine(tmp_path) as engine:
         call = engine._call
         assert engine.hello()["candidate_rules"] == SET7_SWITCH
         # A probe of a switch or panel value's widget clicks gives the expanded candidate's extras, whatever the
@@ -180,5 +207,3 @@ def test_real_probe_is_fresh_and_refuses_disabled_di(tmp_path):
         assert r["results"][0] == {"error": "DI is disabled"}
         r = call({"cmd": "probe", "probes": [{"seat": 0, "action": "Continue", "di": {"x": 0, "y": 0}}]})
         assert "candidate" in r["results"][0]
-    finally:
-        engine.close()

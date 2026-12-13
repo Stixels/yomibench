@@ -28,6 +28,9 @@ EXE = "YourOnlyMoveIsHUSTLE.x86_64" if LINUX else "YourOnlyMoveIsHUSTLE.exe"
 LIB_GLOB = "*.so" if LINUX else "*.dll"
 PACK = "YourOnlyMoveIsHUSTLE.pck"
 DEFAULT_PORT = 7777
+# 1.11.2 can launch a GPU probe and replace the game with a detached process.
+# Headless servers and offscreen renders need to own the original process until exit.
+HEADLESS_ARGS = ("--audio-driver", "Dummy", "--render-compat-probe")
 MOD_SCRIPTS = ("SteamStub.gd", "YomiServer.gd", "YomiMatch.gd", "Candidates.gd", "Candidates4.gd", "Candidates2.gd", "YomiRender.gd",
                "candidate_rules_v4.json", "candidate_rules_v5.json", "candidate_rules_v6.json", "Legality.gd",
                "rules_aliases.json", "ActionSpace.gd")
@@ -330,7 +333,7 @@ def launch(
     """Start one headless server process (returns immediately; see `wait_ready`)."""
     if port_in_use(port, _reach(host)):
         raise RuntimeError(f"port {port} is already in use (an old server still running?)")
-    args = [str(run_dir / EXE), "--no-window", "--disable-render-loop", "--audio-driver", "Dummy", f"--yomi-port={port}"]
+    args = [str(run_dir / EXE), "--no-window", "--disable-render-loop", *HEADLESS_ARGS, f"--yomi-port={port}"]
     if max_candidates is not None:
         args.append(f"--yomi-max-candidates={max_candidates}")
     if host is not None:
