@@ -21,7 +21,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from yomibench.game import EXE, LINUX, build_run_dir, find_game_dir, popen_hidden
+from yomibench.game import EXE, HEADLESS_ARGS, LINUX, build_run_dir, find_game_dir, popen_hidden
 from yomibench.render_audio import mix
 from yomibench.style import HUSTLEBOT_STYLE, hydrate_for_render, load_style_file
 
@@ -73,7 +73,7 @@ def render(replays: list[Path], out_dir: Path, game_dir: str | None = None, run_
         if states:
             log = out_dir / f"{replay.stem}.states.jsonl"
             log.unlink(missing_ok=True)
-            args = [str(run / EXE), "--audio-driver", "Dummy", "--resolution", "320x180", "--fixed-fps", "60",
+            args = [str(run / EXE), *HEADLESS_ARGS, "--resolution", "320x180", "--fixed-fps", "60",
                     "--disable-vsync", f"--yomi-replay={replay.resolve().as_posix()}",
                     f"--yomi-frames={out_dir.resolve().as_posix()}", f"--yomi-states={log.resolve().as_posix()}"]
             _run_hidden(args, run, timeout, popen_kw)
@@ -94,7 +94,7 @@ def render(replays: list[Path], out_dir: Path, game_dir: str | None = None, run_
             styles_file = out_dir / f"{replay.stem}.styles.json"
             styles_file.write_text(json.dumps({"1": s1, "2": s2}), encoding="utf-8")
             style_args = [f"--yomi-styles={styles_file.resolve().as_posix()}"]
-        args = [str(run / EXE), "--audio-driver", "Dummy", "--resolution", "640x360", "--fixed-fps", "60",
+        args = [str(run / EXE), *HEADLESS_ARGS, "--resolution", "640x360", "--fixed-fps", "60",
                 "--disable-vsync", *win_flags, f"--yomi-replay={replay.resolve().as_posix()}",
                 f"--yomi-frames={frames.resolve().as_posix()}", f"--yomi-tail={tail}", *style_args]
         t_render, start = time.monotonic(), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

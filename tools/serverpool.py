@@ -117,7 +117,7 @@ class Pool:
         if game.port_in_use(port):
             raise RuntimeError(f"port {port} is already in use")
         rd = self.run_dirs[i]
-        args = [str(rd / game.EXE), "--no-window", "--disable-render-loop", "--audio-driver", "Dummy",
+        args = [str(rd / game.EXE), "--no-window", "--disable-render-loop", *game.HEADLESS_ARGS,
                 f"--yomi-port={port}", *self.extra_args]
         # Stderr carries native panic messages (the engine log only says "check stderr").
         with open(self.err_path(i), "ab") as err:

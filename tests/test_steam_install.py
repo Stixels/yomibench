@@ -67,3 +67,36 @@ def test_build_run_dir_use_steam_toggles_steam_stub_and_appid(tmp_path):
                        main_autoload=("YomiRender", "YomiRender.gd"), use_steam=False)
     assert not (run / "steam_appid.txt").exists()
     assert "SteamStub.gd" in (run / "override.cfg").read_text(encoding="utf-8")
+
+
+def test_headless_processes_skip_driver_probe(monkeypatch, tmp_path):
+    from pathlib import Path
+    import runpy
+
+    from yomibench import render
+
+    # A detached graphics-driver restart would leave the launcher waiting on the wrong PID.
+    class Launched(Exception):
+        pass
+
+    def intercept(args, *a, **kw):
+        assert args.count("--render-compat-probe") == 1
+        assert args[args.index("--audio-driver") + 1] == "Dummy"
+        raise Launched
+
+    monkeypatch.setattr(game, "port_in_use", lambda *a: False)
+    monkeypatch.setattr(game, "popen_hidden", intercept)
+    with pytest.raises(Launched):
+        game.launch(tmp_path, 12345, None)
+
+    pool = runpy.run_path(str(Path(__file__).parents[1] / "tools/serverpool.py"))["Pool"]
+    with pytest.raises(Launched):
+        pool(1, run_dir=tmp_path)
+
+    monkeypatch.setattr(render, "LINUX", False)
+    monkeypatch.setattr(render, "find_game_dir", lambda *a: tmp_path)
+    monkeypatch.setattr(render, "build_run_dir", lambda *a, **kw: tmp_path)
+    monkeypatch.setattr(render, "_run_hidden", intercept)
+    for states in (False, True):
+        with pytest.raises(Launched):
+            render.render([tmp_path / "test.replay"], tmp_path, run_dir=tmp_path, states=states)

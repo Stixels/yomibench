@@ -128,13 +128,15 @@ def test_real_xyplot_direction_across_candidate_sets(tmp_path):
         for sets in ([7, 5], [6, 4], [4, 2]):
             call({"cmd": "new_match", "p1": "Ninja", "p2": "Cowboy", "seed": 7,
                   "settings": STD, "candidate_sets": sets})
-            probes = [{"seat": seat, "action": "Continue", "di": {"x": 1, "y": 0, "snap": snap}}
+            probes = [{"seat": seat, "action": "Continue", "di": {"x": 0.8, "y": 0.05, "snap": snap}}
                       for seat in (0, 1) for snap in (False, True)]
             results = call({"cmd": "probe", "probes": probes})["results"]
             assert len(results) == len(probes)
-            for result in results:
+            for probe, result in zip(probes, results):
                 di = result["candidate"]["extra"]["DI"]
-                assert (int(di["x"]), int(di["y"])) == (100, 0), (sets, result)
+                # Just off the horizontal axis, within the wheel's snap tolerance.
+                assert int(di["x"]) == 80, (sets, result)
+                assert int(di["y"]) == (0 if probe["di"]["snap"] else 5), (sets, result)
 
 
 def test_real_probe_is_fresh_and_refuses_disabled_di(tmp_path):
