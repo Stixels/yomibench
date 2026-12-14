@@ -131,8 +131,6 @@ function subnav() {
     ? `<div class="sub">${groups[k].map((p) => a(p, p === 'training' ? 'The climb' : p === 'build' ? 'Overview' : pages[p], p === route ? 'active' : '')).join('')}</div>`
     : ''
 }
-const roster = () =>
-  `<div class="roster">${cast.map((name, i) => a('replays/' + i, `${img(i)}<div><b>${name}</b>${icon('play', 16)}</div>`)).join('')}</div>`
 const poster = (i) => (F[i].poster ? root + 'media/' + F[i].poster : root + 'electric/assets/storm.webp')
 const video = (i) => root + 'media/' + F[i].file
 const matchup = (i) => F[i].sides.map((s) => esc(s[1])).join(' <i>vs</i> ')
@@ -178,7 +176,7 @@ function home() {
  <p>HustleBot learned to fight by playing ${games.replace('M', ' million')} games against itself. Watch the latest champion in action.</p>
  <div class="row">${fight ? cta('watch/' + featured, 'Watch fight <small>' + fight.dur + '</small>', 'play') : cta('replays', 'Watch replays', 'play')}${go('latest', 'Model card · ' + latest)}</div>
  <div class="caption">${fight ? fight.sides.map(([bot, fighter]) => esc(fighter) + ' (' + esc(bot) + ')').join(' vs ') : ''}</div></div></div></section>
- <div class="wrap home"><section>${title('Watch by fighter', go('replays', 'All ' + F.length + ' replays'))}${roster()}</section>
+ <div class="wrap home">
  <section>${title('Fight picks', go('replays/bot/' + latest, 'More from ' + latest))}${cards(picks)}</section>
  <section class="callout"><div>${tag('Latest model')}<h2>HustleBot ${latest}</h2><p>House rating <strong>${modelStat('House rating')}</strong> · Evaluation score <strong>${modelStat('Promotion test')}</strong></p>${go('latest', 'View model card')}</div><div>${H.length ? spark(H.length) : ''}${go('training', 'Explore training history')}</div></section>
  <section class="row promo">${bot}<div><h2>YomiBench Arena</h2><p>Compare community bots with HustleBot under the same rules.</p></div>${cta('arena', 'See standings')}</section></div>`
