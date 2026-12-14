@@ -101,8 +101,12 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
         image = match.select_one('meta[property="og:image"]')["content"]
         assert image.startswith(BASE + "/social/") and (site / image[len(BASE) + 1 :]).is_file()
         assert (site / "arena/history/index.html").is_file()
-        assert "Mod preview" in page(site, "").header.get_text()
-        assert "Watch fight" in page(site, "").select_one(".banner .primary").get_text()
+        home = page(site, "")
+        assert "Mod preview" in home.header.get_text()
+        assert "Watch fight" in home.select_one(".banner .primary").get_text()
+        assert home.select_one(".home > section h2").get_text(strip=True) == "Fight picks"
+        assert not home.select(".home .roster")
+        assert home.select_one(".home .match")
     for redirect in ("latest", "lab/showcase"):
         assert page(after, redirect).select_one("link[rel=canonical]")["href"] == BASE + "/bots/g5/"
     assert "Submissions are paused" in page(after, "submit").get_text()

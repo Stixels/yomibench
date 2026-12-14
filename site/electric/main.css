@@ -125,8 +125,7 @@ nav,
 .corner,
 .mode,
 .tabs,
-.editions button,
-.roster a > div:last-child {
+.editions button {
   display: flex;
   align-items: center;
 }
@@ -134,8 +133,7 @@ nav,
 .section,
 .back,
 .corner,
-.mode,
-.roster a > div:last-child {
+.mode {
   justify-content: space-between;
   gap: 15px;
 }
@@ -370,54 +368,12 @@ small,
 .home .section {
   margin: 29px 0 22px;
 }
-.roster {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-}
-.roster a {
-  position: relative;
-  background: var(--cardbg);
-  isolation: isolate;
-  overflow: hidden;
-  clip-path: var(--cut);
-  border-bottom: 3px solid var(--line);
-}
 .portrait,
 .ghost {
   background-image: url(assets/cast.webp);
   background-position: var(--pos) 20%;
   background-size: 500% auto;
   background-repeat: no-repeat;
-}
-.roster .portrait {
-  aspect-ratio: 0.94;
-  transition: transform 0.2s;
-}
-.roster a:hover .portrait {
-  transform: scale(1.055);
-}
-.roster a:hover,
-.roster a.chosen {
-  border-color: var(--a);
-}
-.roster a > div:last-child {
-  position: absolute;
-  inset: auto 0 0;
-  min-height: 55%;
-  background: linear-gradient(transparent, #030715e8 75%);
-  padding: 0 8% 7%;
-  align-items: end;
-  font: clamp(19px, 2vw, 32px) var(--t);
-  text-transform: uppercase;
-}
-.roster b {
-  font-weight: 400;
-  transform: skew(var(--slant));
-}
-.roster svg {
-  color: var(--a);
-  margin-bottom: 7px;
 }
 
 .cards,
@@ -1098,9 +1054,6 @@ pre code {
   .banner .link {
     font-size: 14px;
   }
-  .roster {
-    gap: 8px;
-  }
   .cards {
     gap: 23px 12px;
   }
@@ -1165,12 +1118,6 @@ pre code {
     gap: 5px;
   }
 
-  .roster .portrait {
-    aspect-ratio: 0.76;
-  }
-  .roster svg {
-    display: none;
-  }
   .cards {
     grid-template-columns: 1fr 1fr;
     gap: 22px 16px;
@@ -1327,18 +1274,6 @@ pre code {
   .link {
     font-size: 13px;
     gap: 6px;
-  }
-  .roster {
-    gap: 4px;
-  }
-  .roster .portrait {
-    aspect-ratio: 0.52;
-  }
-  .roster a > div:last-child {
-    font-size: clamp(13px, 3.5vw, 19px);
-    justify-content: center;
-    min-height: 46%;
-    padding-bottom: 10%;
   }
   .cards {
     gap: 17px 10px;
@@ -1679,9 +1614,6 @@ aside {
 @media (max-width: 540px) {
   .top .logo {
     font-size: 20px;
-  }
-  .roster a {
-    clip-path: none;
   }
   .look {
     padding: 18px;
