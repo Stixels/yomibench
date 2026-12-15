@@ -23,10 +23,9 @@ How to use: main menu -> "Singleplayer (HustleBot)" (under Singleplayer) -> pick
 - It plays like an online match: you both lock in at the same time, and HustleBot's move stays hidden until you have
   locked in yours (its panel shows nothing before that). You can click moves on its greyed panel to preview them;
   that only changes the preview.
-- The status bar says what it is doing: "HustleBot: thinking...", "HustleBot: locked in" (it has chosen; you won't see
-  what until you lock in), or "HustleBot: finishing... N s" (you locked in; it answers within N seconds). While it has
-  chosen and waits for you, its clock is stopped. The status bar sits across the top of the screen between the
-  fighter names, and hides automatically when Pause is open or the HUD is hidden.
+- The status bar shows "HustleBot: thinking..." until the bot chooses a move, even if you lock in first.
+  If the bot chooses first, it shows "HustleBot: locked in" and pauses its clock until you lock in.
+  The bar sits between the fighter names and hides automatically when Pause is open or the HUD is hidden.
 - After the match: completed matches autosave to YOMI Hustle's Replays -> Autosave list (just like online matches).
   Rematch starts another match with the same settings. Quit returns to the main menu.
   With Show win estimate enabled, Win graph appears after at least two estimates have been shown.

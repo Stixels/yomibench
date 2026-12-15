@@ -89,10 +89,6 @@ func touch():
 	pass
 
 
-func lock_grace_s():
-	return HARD_CAP_S
-
-
 func status_text():
 	match state:
 		STATE_READY:
