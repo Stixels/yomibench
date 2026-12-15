@@ -157,8 +157,25 @@ const featured =
   ) ??
   latestFights[0] ??
   ranked[0]
+const trailerId = 'BUcF57OI3HA'
+function homeBanner() {
+  const brand = `${tag('Your Only Move Is HUSTLE')}<h1>Hustle<span>Bot</span></h1>`
+  const total = games.replace('M', ' million')
+  const src = 'https://www.youtube.com/watch?v=' + trailerId
+  return `<section class="banner"><div class="wrap">
+    <div class="brand">${brand}</div>
+    <div class="trailer">
+      <a class="poster" href="${src}">
+        <span class="btn">${icon('play', 22)}Watch trailer <small>0:34</small></span>
+      </a>
+    </div>
+    <div class="pitch">
+      <p>A singleplayer AI opponent that learned to fight by playing ${total} games against itself.</p>
+      <div class="row">${go('method', 'How it works')}${go('latest', 'Model card · ' + latest)}</div>
+    </div>
+  </div></section>`
+}
 function home() {
-  const fight = F[featured]
   const picks = [
     ...new Set(
       [
@@ -171,11 +188,7 @@ function home() {
         .concat(latestFights, ranked),
     ),
   ].slice(0, 4)
-  return `<section class="banner"><div class="wrap"><div>${tag('Your Only Move Is HUSTLE')}
- <h1>Hustle<span>Bot</span></h1>
- <p>HustleBot learned to fight by playing ${games.replace('M', ' million')} games against itself. Watch the latest champion in action.</p>
- <div class="row">${fight ? cta('watch/' + featured, 'Watch fight <small>' + fight.dur + '</small>', 'play') : cta('replays', 'Watch replays', 'play')}${go('latest', 'Model card · ' + latest)}</div>
- <div class="caption">${fight ? fight.sides.map(([bot, fighter]) => esc(fighter) + ' (' + esc(bot) + ')').join(' vs ') : ''}</div></div></div></section>
+  return `${homeBanner()}
  <div class="wrap home">
  <section>${title('Fight picks', go('replays/bot/' + latest, 'More from ' + latest))}${cards(picks)}</section>
  <section class="callout"><div>${tag('Latest model')}<h2>HustleBot ${latest}</h2><p>House rating <strong>${modelStat('House rating')}</strong> · Evaluation score <strong>${modelStat('Promotion test')}</strong></p>${go('latest', 'View model card')}</div><div>${H.length ? spark(H.length) : ''}${go('training', 'Explore training history')}</div></section>
@@ -728,6 +741,23 @@ function refreshResults() {
 function init() {
   root = document.body.dataset.root
   view(document.body.dataset.view)
+  const posterLink = $('.trailer .poster')
+  // Local file previews lack the HTTP referrer YouTube requires. Keep the direct link there.
+  if (posterLink && location.protocol !== 'file:') {
+    posterLink.onclick = (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      const player = document.createElement('iframe')
+      player.title = 'HustleBot mod trailer'
+      player.allow = 'autoplay; encrypted-media; picture-in-picture'
+      player.allowFullscreen = true
+      player.referrerPolicy = 'strict-origin-when-cross-origin'
+      player.src = `https://www.youtube-nocookie.com/embed/${trailerId}?autoplay=1&playsinline=1&rel=0`
+      posterLink.replaceWith(player)
+      player.insertAdjacentHTML('afterend', ext(posterLink.href, 'Watch on YouTube'))
+      player.focus({ preventScroll: true })
+    }
+  }
   if (route === 'training') {
     graph()
     $('#slider').oninput = (e) => {

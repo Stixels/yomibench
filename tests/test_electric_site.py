@@ -103,7 +103,10 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
         assert (site / "arena/history/index.html").is_file()
         home = page(site, "")
         assert "Mod preview" in home.header.get_text()
-        assert "Watch fight" in home.select_one(".banner .primary").get_text()
+        poster = home.select_one(".banner .poster")
+        assert poster["href"] == "https://www.youtube.com/watch?v=BUcF57OI3HA"
+        assert "Watch trailer" in poster.get_text() and "0:34" in poster.get_text()
+        assert not home.select("iframe, video")
         assert home.select_one(".home > section h2").get_text(strip=True) == "Fight picks"
         assert not home.select(".home .roster")
         assert home.select_one(".home .match")
@@ -148,7 +151,7 @@ renderPages({play:'../'})
     assert len(doc.select("[data-tier][disabled]")) == 2
 
 
-def test_hero_art_stays_inside_banner(tmp_path):
+def test_trailer_layout_and_click_to_play(tmp_path):
     pw = pytest.importorskip("playwright.sync_api")
     site = build(tmp_path, 4, True)
     with pw.sync_playwright() as playwright:
@@ -164,13 +167,31 @@ def test_hero_art_stays_inside_banner(tmp_path):
         page = browser.new_page()
         page.goto((site / "index.html").as_uri())
         page.evaluate("document.fonts.ready")
-        for width in (320, 390, 650, 651, 890, 1024, 1101, 1440, 1920, 2560, 3440):
+        for width in (320, 390, 650, 651, 760, 761, 890, 1024, 1101, 1440, 1920, 2560, 3440):
             page.set_viewport_size({"width": width, "height": 900})
             # overflow: clip hides the old overhang from the document's scroll width.
             assert page.locator(".banner").evaluate("""banner => {
-                const art = getComputedStyle(banner, '::before')
-                return art.backgroundImage !== 'none' && parseFloat(art.right) >= 0 &&
+                const poster = banner.querySelector('.poster')
+                const box = poster.getBoundingClientRect()
+                return getComputedStyle(poster).backgroundImage.includes('storm.webp') &&
+                    box.width > 0 && Math.abs(box.height - box.width * 9 / 16) < 1 &&
                     banner.scrollWidth <= banner.clientWidth &&
                     document.documentElement.scrollWidth <= window.innerWidth
             }"""), width
+        # Local previews use the watch URL. Exercise the hosted player without contacting YouTube.
+        page.route("https://www.youtube.com/**", lambda route: route.fulfill(body="watch"))
+        page.locator(".poster").click()
+        page.wait_for_url("https://www.youtube.com/watch?v=BUcF57OI3HA")
+        def serve_site(route):
+            path = route.request.url.removeprefix(BASE + "/") or "index.html"
+            route.fulfill(path=site / path)
+
+        page.route(BASE + "/**", serve_site)
+        page.route("https://www.youtube-nocookie.com/**", lambda route: route.fulfill(body="player"))
+        page.goto(BASE + "/")
+        assert page.locator("iframe").count() == 0
+        page.locator(".poster").press("Enter")
+        player = page.locator(".trailer iframe")
+        assert player.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/BUcF57OI3HA?")
+        assert page.locator(".trailer .link").get_attribute("href") == "https://www.youtube.com/watch?v=BUcF57OI3HA"
         browser.close()
