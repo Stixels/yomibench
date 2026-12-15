@@ -24,7 +24,6 @@ const WATCHDOG_S = 30.0
 const ENGINE_MATCH_S = 15.0
 const ENGINE_GRACE_S = 6.0
 const ENGINE_START_WAIT_S = 20.0  # shorter than WATCHDOG_S so startup timeout never races watchdog Continue
-const ENGINE_LOCK_GRACE_S = 1.5   # matches ENGINE_THINK ("ranked") base & post-lock grace window
 const LOCKIN_DEBOUNCE_S = 0.25    # mirrors multiplayer's 0.25 s Spacebar lock-in delay
 const ENGINE_THINK = "ranked"
 const GAME_VERSION = "1.11.x"
@@ -52,7 +51,6 @@ var panels = [null, null]
 var phase = PHASE_IDLE
 var inputs_at = {}
 var lockin_tick = [-1000, -1000]
-var lockin_usec = [0, 0]
 var decision_tick = -1000
 var decision_msec = 0
 var decision_usec = 0
@@ -130,7 +128,6 @@ func begin_match(main_, seats_, untimed = false):
 	game = null
 	inputs_at = {}
 	lockin_tick = [-1000, -1000]
-	lockin_usec = [0, 0]
 	decision_tick = -1000
 	picks = [null, null]
 	pick_extra = [null, null]
@@ -832,19 +829,6 @@ func status_text():
 		return "HustleBot: locked in" if _person_seat() >= 0 and not _person_locked() else ""
 	if held:
 		return "HustleBot: locked in"
-	if _person_locked():
-		var hard_us = cur.get("hard_abs_us", 0)
-		var target_us = hard_us
-		var p = _person_seat()
-		if p >= 0 and lockin_usec[p] > 0:
-			var grace_s = float(engine.lock_grace_s()) if engine != null and engine.has_method("lock_grace_s") else ENGINE_LOCK_GRACE_S
-			var start_us = engine_sent_usec if engine_sent_tick == decision_tick and engine_sent_usec > 0 else decision_usec
-			var lock_us = max(start_us, lockin_usec[p]) + int(grace_s * 1e6)
-			target_us = min(hard_us, lock_us) if hard_us > 0 else lock_us
-		var left = (target_us - OS.get_ticks_usec()) / 1e6
-		if left <= 0.0:
-			return "HustleBot: finishing..."
-		return "HustleBot: finishing... %d s" % int(ceil(left))
 	return "HustleBot: thinking..."
 
 
@@ -970,7 +954,6 @@ func _on_input(_action, _data, _extra, id):
 		return
 	var t = game.current_tick
 	lockin_tick[id - 1] = t
-	lockin_usec[id - 1] = OS.get_ticks_usec()
 	if engine_mode and engine_wait and not seats[id - 1] and engine_sent_tick == t and engine != null:
 		engine.notify({"type": "locked_in", "turn": engine_turn - 1})
 	var f = _fighter(id - 1)
@@ -1195,7 +1178,6 @@ func _engine_frame():
 	engine_turn += 1
 	engine_stats.decisions += 1
 	cur["engine"] = {"sent_ms": open_s * 1000.0}
-	cur["hard_abs_us"] = decision_usec + int(engine_cap_s * 1e6)
 	var p = _person_seat()
 	if p >= 0 and lockin_tick[p] == decision_tick:
 		engine.notify({"type": "locked_in", "turn": engine_turn - 1})

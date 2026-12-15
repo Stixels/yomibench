@@ -214,14 +214,12 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
         assert not re.search(r'"[^"]*"\.join\(', txt), f"{gd.name} uses Godot 4 String.join(); use PoolStringArray().join()"
     assert 'ui.get_node("%P1TurnTimer' not in wsbot
     assert 'ui.get_node("%P2TurnTimer' not in wsbot
-    # Fast lock-in hardening: Spacebar debounce, Frame-1/Auto timer guard, post-lock countdown.
-    assert "const ENGINE_LOCK_GRACE_S = 1.5" in wsbot
+    # Fast lock-in hardening: Spacebar debounce and Frame-1/Auto timer guard.
     assert "const LOCKIN_DEBOUNCE_S = 0.25" in wsbot
     assert "process_priority = 1" in wsbot
     assert "func _sync_human_lockin_shortcut():" in wsbot
     assert "human_shortcut_saved" in wsbot
     assert "_turn_timer(id).paused = locked" in wsbot
-    assert "lockin_usec[p]" in wsbot
     assert "elif lockin_tick[s] == decision_tick:" in wsbot
     # Keep panel tooltips compact (<= 4 lines, <= 33 chars/line) so none clip on 640x360.
     for tip in re.findall(r'hint_tooltip\s*=\s*"((?:\\.|[^"\\])*)"', botplay):
@@ -230,6 +228,15 @@ def test_offline_guards_legality_and_wire_snapshot_intact():
     for tip in re.findall(r'_row\([^\n]*,\s*\n?\s*"((?:\\.|[^"\\])*)"\)', botplay):
         lines = tip.replace("\\n", "\n").splitlines()
         assert len(lines) <= 4 and all(len(ln) <= 33 for ln in lines), lines
+
+
+def test_status_keeps_thinking_until_the_bot_has_a_pick():
+    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    status = _gd_func_body(wsbot, "func status_text():")
+    assert 'return "HustleBot: locked in"' in status
+    assert status.rstrip().endswith('return "HustleBot: thinking..."')
+    assert "finishing" not in status
+    assert "OS.get_ticks" not in status
 
 
 def test_practice_is_opt_in_and_only_pauses_the_human_clock():
@@ -402,8 +409,7 @@ def test_builtin_fallback_host_and_wiring():
     assert "var shell_ok = true" in sdo
 
     # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
-    # adaptive post-lock / startup slicing, and honest post-lock status text.
-    wsbot = (MOD / "WsBot.gd").read_text(encoding="utf-8")
+    # adaptive post-lock / startup slicing.
     assert "const FALLBACK_CAP_S = 18.0" in botplay
     assert "bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S" in botplay
     assert "const POST_LOCK_SLICE_US = 8000" in fb_host
@@ -411,10 +417,7 @@ def test_builtin_fallback_host_and_wiring():
     assert "const HARD_CAP_S = 13.5" in fb_host
     assert "const CLOCK_MARGIN_S = 3.0" in fb_host
     assert '"temp": 0.012,' in fb_host
-    assert "func lock_grace_s():" in fb_host
     assert fb_host.index("var req_t0_us = OS.get_ticks_usec()") < fb_host.index("_sh.step_co(inps)")
-    assert 'engine.has_method("lock_grace_s")' in wsbot
-    assert 'return "HustleBot: finishing..."' in wsbot
 
     # CoGen must check _alive() after every yield.
     cogen = (MOD / "fallback" / "CoGen.gd").read_text(encoding="utf-8")

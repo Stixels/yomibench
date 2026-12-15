@@ -312,7 +312,7 @@ func _maybe_begin_match(main, g):
 		difficulty = FALLBACK_HOST_SCRIPT.MAX_DIFFICULTY
 		session["difficulty"] = difficulty
 	var mode = str(session.get("mode", prefs.mode))
-	# Lower tiers already answer fast on 1 thread: no pondering, no think-time countdown.
+	# Lower tiers use one thread and skip pondering.
 	var full = difficulty == "hustlebot" and mode != "light"
 	var show_est = bool(session.get("show_estimate", prefs.show_estimate))
 	host.ensure_started()
