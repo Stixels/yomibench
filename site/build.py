@@ -49,6 +49,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 esc = html.escape
@@ -156,21 +157,35 @@ def load_arena(arena: Path | None) -> tuple[list[dict], list[dict], dict | None]
     return bots, rows, spec
 
 
-def results(rels: list[dict], rows: list[dict] = ()) -> list[tuple[str, str, float, int]]:
-    """(bot, other bot, the first's score, games) for every head-to-head: the releases' promotion tests and anchor
-    results against older generations, and the Arena's rated matches."""
+class Match(NamedTuple):
+    a: str
+    b: str
+    score: float
+    games: int
+    se: float | None = None
+
+
+def results(rels: list[dict], rows: list[dict] = (), *, raw=False) -> list[Match]:
+    """Use overall AIVAT for promotion ratings only. Head-to-head records still show points earned."""
     out = []
     for r in rels:
         n, g = r["generation"], r["gate"]["pooled"]
         if r.get("opponent_generation") is not None and g.get("score") is not None and g.get("games"):
-            out.append((house(n), house(r["opponent_generation"]), g["score"], int(g["games"])))
+            score, games, se = g["score"], int(g["games"]), None
+            adjusted = aivat_overall(r)
+            if not raw and adjusted and r["gate"].get("score_source", "aivat") == "aivat":
+                mean, stderr, pairs = adjusted
+                # Ignore partial summaries. Control variates can push an estimate outside [0, 1].
+                if 2 * pairs == games:
+                    score, se = min(1.0, max(0.0, mean)), stderr
+            out.append(Match(house(n), house(r["opponent_generation"]), score, games, se))
         for name, a in (r.get("anchors") or {}).items():
             m = re.fullmatch(r"gen-(\d+)", name)
             if m and a.get("score") is not None and a.get("games"):
-                out.append((house(n), house(int(m.group(1))), a["score"], int(a["games"])))
+                out.append(Match(house(n), house(int(m.group(1))), a["score"], int(a["games"])))
     for row in rows:
         if row.get("score") is not None and row.get("games"):
-            out.append((row["a"], row["b"], float(row["score"]), int(row["games"])))
+            out.append(Match(row["a"], row["b"], float(row["score"]), int(row["games"])))
     return out
 
 
@@ -222,13 +237,14 @@ def _solve(h: list[list[float]], g: list[float]) -> list[float]:
 
 
 def _strengths(res, players, init=None, iters=100, tol=1e-10) -> dict[str, float]:
-    """The Bradley-Terry maximum-likelihood strengths; draws count half (the score). Each player also drew
+    """The Bradley-Terry maximum-likelihood strengths; draws count half (the score). Fractional wins (games * score)
+    also let us use an adjusted match mean without rounding. Each player also drew
     PRIOR_GAMES games against a fixed reference of strength 1, which keeps a perfect score finite and pins the scale.
     Newton's method on the log-strengths: the likelihood is concave, so it converges in a few steps even along a long
     chain of head-to-heads (each generation against the one before), where minorization-maximization needs thousands
     of iterations. Warm-started from `init` when given."""
     idx = {p: k for k, p in enumerate(players)}
-    games = [(idx[i], idx[j], s, n) for i, j, s, n in res]
+    games = [(idx[m.a], idx[m.b], m.score, m.games) for m in res]
     x = [math.log(init[p]) if init else 0.0 for p in players]
     for _ in range(iters):
         g = [PRIOR_GAMES * (0.5 - _sig(v)) for v in x]
@@ -260,8 +276,17 @@ def bradley_terry(res, players, base, init=None, tol=1e-10):
     return {p: 400 * math.log10(th[p] / th[base]) for p in players}, th
 
 
+def _resample(m: Match, rng: random.Random) -> Match:
+    if m.se is None:
+        score = sum(rng.random() < m.score for _ in range(m.games)) / m.games
+    else:
+        # The reported SE already describes the paired match mean. Draw once per match.
+        score = min(1.0, max(0.0, rng.gauss(m.score, m.se)))
+    return m._replace(score=score)
+
+
 def _fit(res, base):
-    players = sorted({p for i, j, _, _ in res for p in (i, j)})
+    players = sorted({p for m in res for p in (m.a, m.b)})
     if not players:
         return {}, {}
     base = base if base in players else players[0]
@@ -269,7 +294,7 @@ def _fit(res, base):
     rng = random.Random(0)
     boots = {p: [] for p in players}
     for _ in range(BOOTSTRAPS):
-        sample = [(i, j, sum(rng.random() < s for _ in range(n)) / n, n) for i, j, s, n in res]
+        sample = [_resample(m, rng) for m in res]
         b, _ = bradley_terry(sample, players, base, init=th, tol=1e-7)
         for p in players:
             boots[p].append(b[p])
@@ -1047,9 +1072,8 @@ def heatmap_caption(rel: dict, full_opp: bool = False) -> str:
             f"the top, each played from both seats. Hover a cell for its games and interval.")
 
 
-def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
-    """Return `(score, se, pairs, is_uniform)` from `rel["gate"]["aivat"]`: equal-weight mean across all 5 characters
-    when all 5 are present (`is_uniform=True`), else the overall AIVAT mean (`is_uniform=False`), or None if absent."""
+def aivat_overall(rel: dict) -> tuple[float, float, int] | None:
+    """Overall match mean and its paired standard error, before any character reweighting."""
     a = (rel.get("gate") or {}).get("aivat")
     if not isinstance(a, dict):
         return None
@@ -1059,6 +1083,17 @@ def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
             or isinstance(mean, bool) or not isinstance(mean, (int, float)) or not math.isfinite(mean)
             or isinstance(se, bool) or not isinstance(se, (int, float)) or not math.isfinite(se) or se < 0):
         return None
+    return float(mean), float(se), pairs
+
+
+def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
+    """Return `(score, se, pairs, is_uniform)` from `rel["gate"]["aivat"]`: equal-weight mean across all 5 characters
+    when all 5 are present (`is_uniform=True`), else the overall AIVAT mean (`is_uniform=False`), or None if absent."""
+    overall = aivat_overall(rel)
+    if overall is None:
+        return None
+    mean, se, pairs = overall
+    a = rel["gate"]["aivat"]
     raw_chars = a.get("characters")
     if isinstance(raw_chars, dict):
         c_means = []
@@ -1071,8 +1106,8 @@ def aivat_uniform_mean(rel: dict) -> tuple[float, float, int, bool] | None:
                 break
             c_means.append(float(cm))
         if len(c_means) == len(CHARACTERS):
-            return sum(c_means) / len(CHARACTERS), float(se), pairs, True
-    return float(mean), float(se), pairs, False
+            return sum(c_means) / len(CHARACTERS), se, pairs, True
+    return mean, se, pairs, False
 
 
 def promotion_tile(rel: dict) -> str:
@@ -2141,7 +2176,7 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     # with the first published generation at 0. The Arena ladder fits this era's rated games on their own (below), anchored to that scale, so
     # an Arena result never moves a house rating and every generation keeps its page however many Arena games exist.
     point, ci = ratings(rels)
-    res = results(rels)
+    res = [m[:4] for m in results(rels, raw=True)]
     vids = games(rels, media)
     arena_vids = arena_games(arena_manifests, media)
     all_vids = vids + arena_vids
@@ -2256,7 +2291,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
                   "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
                   "uniformly, seat-swapped.")
-    note = ("Each generation is rated from the promotion test that published it, in the settings of its era. "
+    note = ("Ratings use the overall AIVAT-adjusted score when available and the raw score otherwise. "
+            "The bootstrap uses the reported standard error for AIVAT matches. "
             f"{gate_history(rels)} Compare ratings within an era.")
     house_ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'
               f'<h2>{board_title}</h2></div>{ladder_tabs}</div><p class="small note">{esc(board_lead)}</p>'
@@ -2296,14 +2332,15 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     # this era's Arena ladder: its own rated games only, on the house ladder's scale (its oldest house generation keeps
     # its house rating), so the numbers read alongside the HustleBot page's
     era_players = list(dict.fromkeys(house_names + [e["name"] for e in entered]))
-    era_res = results([], rows)
+    era_matches = results([], rows)
+    era_res = [m[:4] for m in era_matches]
     apt, aci = {}, {}
     if era_res:
         era_rated = {b for i, j, _, _ in era_res for b in (i, j)}
         anchor = min((h for h in house_names if gen_of(h) is not None and h in era_rated), key=gen_of, default="")
         if not anchor:
             anchor = min((h for h in era_rated if gen_of(h) is not None), key=gen_of, default="")
-        apt, aci = _fit(era_res, anchor)
+        apt, aci = _fit(era_matches, anchor)
         off = point.get(anchor, 0.0) if anchor in apt else 0.0
         apt = {b: v + off for b, v in apt.items()}
         aci = {b: (lo + off, hi + off) for b, (lo, hi) in aci.items()}

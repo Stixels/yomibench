@@ -101,6 +101,7 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
         image = match.select_one('meta[property="og:image"]')["content"]
         assert image.startswith(BASE + "/social/") and (site / image[len(BASE) + 1 :]).is_file()
         assert (site / "arena/history/index.html").is_file()
+        assert "overall AIVAT-adjusted score" in page(site, "hustlebot").get_text()
         home = page(site, "")
         assert "Mod preview" in home.header.get_text()
         poster = home.select_one(".banner .poster")

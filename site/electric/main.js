@@ -348,7 +348,7 @@ function training() {
       ['Test games', D.summary['promotion-test games']],
     ]) +
     `<section class="chart"><div><div id="chart"></div><input id="slider" type="range" min="1" max="${H.length}" aria-label="Select checkpoint"><small>Drag or use the arrow keys to explore checkpoints</small></div><div id="readout" aria-live="polite"></div></section>
- <details><summary>How to read the chart</summary><p>Ratings come from evaluation matches with g3 as zero. The band shows 95% intervals. Selecting winning checkpoints can exaggerate progress. Changes to the rules also make comparisons across eras less reliable. Arena ratings are separate.</p></details>
+ <details><summary>How to read the chart</summary><p>House ratings use a Bradley–Terry fit with g3 at zero. Each evaluation match contributes its overall AIVAT-adjusted score when available, or its raw score otherwise.</p><p>The Evaluation column gives each fighter equal weight when all five AIVAT scores are available. The band shows 95% bootstrap intervals using the reported standard error for AIVAT matches.</p><p>Selecting winning checkpoints can exaggerate progress. Changes to the rules also make comparisons across eras less reliable. Arena ratings are separate.</p></details>
  ${title('Checkpoints', go('records', 'Record book'))}
  ${keyBar}<div class="scroll"><table class="ratings"><thead><tr><th>Bot</th><th>House rating</th><th>95% interval</th><th>Evaluation</th><th>Era</th></tr></thead><tbody>${H.slice()
    .reverse()

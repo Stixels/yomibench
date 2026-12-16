@@ -221,6 +221,44 @@ def test_submissions_are_paused(tmp_path):
         assert not re.search(r'<a [^>]*href="[^"]*submit/"', text), page  # its own canonical link isn't a link to it
 
 
+def test_promotion_rating_uses_overall_aivat_and_paired_uncertainty():
+    r = rel(3, 2, 0.5, 320)
+    a = r["gate"]["aivat"] = {"pairs": 160, "mean": 0.53189, "se": 0.01438,
+                             "characters": {c: {"pairs": 32, "mean": 0.49} for c in sb.CHARACTERS}}
+    # The tile is uniform across fighters. The fit uses the overall mean, even for a raw tie.
+    match, = sb.results([r])
+    assert match == sb.Match("gen-3", "gen-2", 0.53189, 320, 0.01438)
+    assert sb.results([r], raw=True) == [sb.Match("gen-3", "gen-2", 0.5, 320)]
+    point, ci = sb.ratings([r])
+    expected, raw_ci = sb.ratings([rel(3, 2, 0.53189, 320)])
+    assert point == expected and point["gen-3"] > point["gen-2"]
+    lo, hi = ci["gen-2"]
+    raw_lo, raw_hi = raw_ci["gen-2"]
+    assert lo < point["gen-2"] < hi
+    assert 30 < hi - lo < 50 and hi - lo < raw_hi - raw_lo
+    assert sb.ratings([r]) == (point, ci)
+    a["se"] = 0
+    _, zero_ci = sb.ratings([r])
+    assert abs(zero_ci["gen-2"][1] - zero_ci["gen-2"][0]) < 1e-8
+
+
+def test_aivat_fallback_and_unadjusted_matches():
+    r = rel(3, 2, 0.47, 320)
+    raw = sb.results([r])
+    summary = {"pairs": 160, "mean": 0.55, "se": 0.01}
+    for invalid in ({"se": -1}, {"mean": float("nan")}, {"pairs": 80}, {"se": None}):
+        r["gate"]["aivat"] = {**summary, **invalid}
+        assert sb.results([r]) == raw
+    r["gate"].update(aivat=summary, score_source="raw")
+    assert sb.results([r]) == raw
+    r["gate"]["score_source"] = "aivat"
+    r["anchors"]["gen-1"] = {"score": 0.6, "games": 100, "aivat": summary}
+    row = {"a": "gen-3", "b": "other", "score": 0.4, "games": 10, "aivat": summary}
+    assert sb.results([r], [row]) == [sb.Match("gen-3", "gen-2", 0.55, 320, 0.01),
+                                     sb.Match("gen-3", "gen-1", 0.6, 100),
+                                     sb.Match("gen-3", "other", 0.4, 10)]
+
+
 def test_every_rating_sits_inside_its_interval():
     """A long chain of promotion tests converges slowly: the point fit and every bootstrap refit run to convergence,
     so no rating lands outside its own 95% interval (the old fixed-iteration fit put the newest generations above it)."""
@@ -443,6 +481,7 @@ def test_aivat_promotion_section_and_release_passthrough(tmp_path):
         "matchups": {f"{a} vs {b}": {"score": 0.5, "games": 10} for a in sb.CHARACTERS for b in sb.CHARACTERS},
     }
     out = site(tmp_path, [r26, r27])
+    assert "overall AIVAT-adjusted score" in read(out, "/hustlebot/")
     home = read(out, "/")
     assert "55.7%" in home and "AIVAT uniform · vs g26 · 320 games" in home
     p27 = read(out, "/bots/g27/")

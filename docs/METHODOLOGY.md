@@ -52,6 +52,9 @@ score gives each of the five fighters equal weight. It can differ from the raw s
 ## 7. Reading the ratings
 
 Training history estimates progress from evaluation matches, with the first published champion at zero.
+House ratings use the overall AIVAT-adjusted score when available and the raw score otherwise.
+The overall score reflects the match's mix of fighters, so it can differ from the uniform score on a card.
+The bootstrap draws each adjusted score from a normal distribution with the reported standard error.
 Since only winning challengers become champions, the climb can overstate improvement.
 Check the era before comparing checkpoints.
 

@@ -45,14 +45,14 @@ def _metadata(key, rows, builder):
 
 def _standings(rows, builder, house_points):
     results = builder.results([], rows)
-    players = sorted({p for a, b, _, _ in results for p in (a, b)})
+    players = sorted({p for m in results for p in (m.a, m.b)})
     anchor = min((p for p in players if builder.gen_of(p) is not None), key=builder.gen_of, default=players[0])
     ratings, bounds = builder._fit(results, anchor)
     offset = house_points.get(anchor, 0)
     players.sort(key=lambda p: -ratings[p])
     games, points = Counter(), Counter()
     outcomes = defaultdict(Counter)
-    for a, b, share, n in results:
+    for a, b, share, n, _ in results:
         games[a, b] += n
         games[b, a] += n
         points[a, b] += n * share
