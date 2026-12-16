@@ -175,8 +175,9 @@ def results(rels: list[dict], rows: list[dict] = (), *, raw=False) -> list[Match
             adjusted = aivat_overall(r)
             if not raw and adjusted and r["gate"].get("score_source", "aivat") == "aivat":
                 mean, stderr, pairs = adjusted
-                # Ignore partial summaries. Control variates can push an estimate outside [0, 1].
-                if 2 * pairs == games:
+                # Ignore partial or out-of-scale summaries; control variates can slightly overshoot [0, 1].
+                # Keep raw game count `games` so AIVAT edges stay conservatively weighted alongside raw matches.
+                if 2 * pairs == games and -0.05 <= mean <= 1.05 and stderr <= 0.5:
                     score, se = min(1.0, max(0.0, mean)), stderr
             out.append(Match(house(n), house(r["opponent_generation"]), score, games, se))
         for name, a in (r.get("anchors") or {}).items():
@@ -2291,7 +2292,8 @@ def build(releases: Path, docs: Path, out: Path | None, arena: Path | None = Non
     board_lead = ("Rated from HustleBot's own promotion tests, which weight the characters the way training does "
                   "(mostly Cowboy). These are not Arena ratings: Arena rated matches play all 5 characters "
                   "uniformly, seat-swapped.")
-    note = ("Ratings use the overall AIVAT-adjusted score when available and the raw score otherwise. "
+    note = ("Ratings use the overall AIVAT-adjusted score (adjusting for luck in the sampled games) when available "
+            "(g26 onward) and the raw score otherwise. "
             "The bootstrap uses the reported standard error for AIVAT matches. "
             f"{gate_history(rels)} Compare ratings within an era.")
     house_ladder = (f'<section class="ladder" id="ladder"><div class="sechead"><div><p class="eyebrow">{board_eyebrow}</p>'

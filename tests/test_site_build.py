@@ -246,9 +246,12 @@ def test_aivat_fallback_and_unadjusted_matches():
     r = rel(3, 2, 0.47, 320)
     raw = sb.results([r])
     summary = {"pairs": 160, "mean": 0.55, "se": 0.01}
-    for invalid in ({"se": -1}, {"mean": float("nan")}, {"pairs": 80}, {"se": None}):
+    for invalid in ({"se": -1}, {"se": 0.51}, {"se": 1.438}, {"mean": float("nan")},
+                    {"mean": 53.189}, {"mean": 1.2}, {"mean": -0.2}, {"pairs": 80}, {"se": None}):
         r["gate"]["aivat"] = {**summary, **invalid}
         assert sb.results([r]) == raw
+    r["gate"]["aivat"] = {**summary, "mean": 1.02}
+    assert sb.results([r]) == [sb.Match("gen-3", "gen-2", 1.0, 320, 0.01)]
     r["gate"].update(aivat=summary, score_source="raw")
     assert sb.results([r]) == raw
     r["gate"]["score_source"] = "aivat"
