@@ -1083,14 +1083,14 @@ func think_co(seat = 0):
 								break
 							var ev_a = ev_s / sup_sum2
 							if ev_a > val + 0.004:
-								scored_v.append([ev_a, vc])
+								scored_v.append([ev_a, int(vc.id), vc])
 						if not abort and _alive() and not scored_v.empty():
 							scored_v.sort_custom(_ByScore, "lt")
 							var added_tdi = false
 							for vi in range(min(2, scored_v.size())):
 								if _deadline_hit():
 									break
-								var vc = scored_v[vi][1]
+								var vc = scored_v[vi][2]
 								var fill_prs = []
 								for co in sub_o_cands:
 									fill_prs.append([int(vc.id), int(co.id)] if seat == 0 else [int(co.id), int(vc.id)])

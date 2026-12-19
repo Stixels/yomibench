@@ -894,6 +894,24 @@ func _sync_human_lockin_shortcut():
 
 # --- turn handling and action submission --------------------------------------------------------------------------
 
+# Show only the last executed turn. Moving the marker directly leaves the editable
+# input (including the human's manual previews) and the pending bot pick untouched.
+func _show_last_di(panel, fighter):
+	var wheel = panel.get_node_or_null("%DI")
+	if wheel == null or not wheel.has_method("set_last_di"):
+		return
+	var nub = wheel.get_node_or_null("PlotPanelNub")
+	if nub == null or not nub.has_method("update_pos") or not wheel.has_method("midpoint"):
+		return
+	var di = fighter.current_di if game.show_last_di_state and fighter.di_enabled else null
+	wheel.set_last_di(di)
+	nub.update_pos(wheel.last_di_pos if wheel.last_di_pos != null else wheel.midpoint())
+	if wheel.x_label != null and wheel.y_label != null:
+		var scale = 100.0 if wheel.normalize_display else 1.0
+		wheel.x_label.text = str(float(di.x) / scale) if di != null else "0"
+		wheel.y_label.text = str(float(di.y) / scale) if di != null else "0"
+
+
 func _decision():
 	decision_tick = game.current_tick
 	decision_msec = OS.get_ticks_msec()
@@ -904,6 +922,8 @@ func _decision():
 		_clock_turn_start()
 	picks = [null, null]
 	for s in range(2):
+		if seats[s]:
+			_show_last_di(panels[s], _fighter(s))
 		pick_extra[s] = panels[s].get_extra() if seats[s] else null
 	cur = {"turn": turn, "tick": decision_tick, "hp": [game.p1.hp, game.p2.hp]}
 	for s in range(2):
