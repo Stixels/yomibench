@@ -105,7 +105,7 @@ def test_permanent_matches_and_fresh_champion(tmp_path):
         home = page(site, "")
         assert "Mod preview" in home.header.get_text()
         poster = home.select_one(".banner .poster")
-        assert poster["href"] == "https://www.youtube.com/watch?v=BUcF57OI3HA"
+        assert poster["href"] == "https://www.youtube.com/watch?v=WVXwtfoqPZ0"
         assert "Watch trailer" in poster.get_text() and "0:34" in poster.get_text()
         assert not home.select("iframe, video")
         assert home.select_one(".home > section h2").get_text(strip=True) == "Fight picks"
@@ -182,7 +182,7 @@ def test_trailer_layout_and_click_to_play(tmp_path):
         # Local previews use the watch URL. Exercise the hosted player without contacting YouTube.
         page.route("https://www.youtube.com/**", lambda route: route.fulfill(body="watch"))
         page.locator(".poster").click()
-        page.wait_for_url("https://www.youtube.com/watch?v=BUcF57OI3HA")
+        page.wait_for_url("https://www.youtube.com/watch?v=WVXwtfoqPZ0")
         def serve_site(route):
             path = route.request.url.removeprefix(BASE + "/") or "index.html"
             route.fulfill(path=site / path)
@@ -193,6 +193,6 @@ def test_trailer_layout_and_click_to_play(tmp_path):
         assert page.locator("iframe").count() == 0
         page.locator(".poster").press("Enter")
         player = page.locator(".trailer iframe")
-        assert player.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/BUcF57OI3HA?")
-        assert page.locator(".trailer .link").get_attribute("href") == "https://www.youtube.com/watch?v=BUcF57OI3HA"
+        assert player.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/WVXwtfoqPZ0?")
+        assert page.locator(".trailer .link").get_attribute("href") == "https://www.youtube.com/watch?v=WVXwtfoqPZ0"
         browser.close()

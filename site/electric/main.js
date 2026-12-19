@@ -157,7 +157,7 @@ const featured =
   ) ??
   latestFights[0] ??
   ranked[0]
-const trailerId = 'BUcF57OI3HA'
+const trailerId = 'WVXwtfoqPZ0'
 function homeBanner() {
   const brand = `${tag('Your Only Move Is HUSTLE')}<h1>Hustle<span>Bot</span></h1>`
   const total = games.replace('M', ' million')
