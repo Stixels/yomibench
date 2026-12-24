@@ -464,7 +464,7 @@ func _preview_sliced_co(m, id0, id1, us):
 
 func _run_preview_co(m, id0, id1, us):
 	var into = host.slice_elapsed_us()
-	if into > FRESH_COPY_SLICE_US and into + copy_us > host.slice_us:
+	if into > FRESH_COPY_SLICE_US and (copy_us == 0 or into + copy_us > host.slice_us):    # the first is the slowest
 		var pf = host.pause(sh)
 		if pf:
 			yield(pf, "completed")
