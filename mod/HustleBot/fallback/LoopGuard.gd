@@ -252,7 +252,7 @@ func respond_co(search, m, state, seat, rows, theirs, tab, probs, cache, us, cou
 		line.append(y)
 		var row = []
 		for j in range(theirs.size()):
-			row.append(tab.cell(i, j, search.CAUTION))
+			row.append(y if j == col else tab.cell(i, j, search.CAUTION))
 		row.append(y)
 		pay.append(row)
 		base.append(probs[i])

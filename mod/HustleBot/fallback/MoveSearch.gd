@@ -93,8 +93,13 @@ func _deadline_hit():
 	return hard_deadline_us > 0 and _now() >= hard_deadline_us
 
 
+# No time left for the search itself (LoopGuard may still have some).
+func _late():
+	return hard_deadline_us > 0 and _now() >= hard_deadline_us - reserve_us
+
+
 func _should_stop(n):
-	if n >= max_previews or (hard_deadline_us > 0 and _now() >= hard_deadline_us - reserve_us):
+	if n >= max_previews or _late():
 		return true
 	if not host.get("human_locked"):
 		return false
@@ -397,6 +402,8 @@ func _variants_co(m, seat, ctx, parents, listed, us):
 			for d in range(int(facs["di"])):
 				if d == vals.get("di", 0):
 					continue
+				if _late():
+					break
 				var v = c.duplicate()
 				v.extra = c.extra.duplicate()
 				v.extra["DI"] = m.gens[seat].di_values[d]
@@ -416,7 +423,7 @@ func _variants_co(m, seat, ctx, parents, listed, us):
 		specs.append(di_scored[i][2])
 	var out = []
 	for spec in specs:
-		if _deadline_hit():
+		if _late():
 			break
 		var r = m.expand(seat, spec)
 		if typeof(r) == TYPE_DICTIONARY and r.has("candidate"):
@@ -589,6 +596,22 @@ func _support(p):
 	return out
 
 
+# TableModel.solve, spread over frames; null after an abort.
+func _solve_co(tab, start, iterations, beta, us):
+	var t0 = _now()
+	var p0 = host.paused_us
+	var st = tab.begin(start, beta)
+	while not tab.grow(st, iterations):
+		var p = _cp()
+		if p:
+			yield(p, "completed")
+		if abort or not _alive():
+			abort = true
+			return null
+	us.solve += _now() - t0 - (host.paused_us - p0)
+	return tab.mixes(st)
+
+
 func _finish(res, counters, us, t_start, p_start, fr_start):
 	var t_end = _now()
 	res.aborted = abort
@@ -721,6 +744,9 @@ func think_co(seat = 0):
 				rows.append(v[2])
 				more.append(v[3])
 				trust.append(by)
+			if not more.empty() and _late():    # no time to work out what they are worth: leave them out
+				rows.resize(tab.n_rows)
+				break
 			if not more.empty():
 				tm = _now()
 				var pm = host.paused_us
@@ -735,13 +761,15 @@ func think_co(seat = 0):
 						break
 				us.model += _now() - tm - (host.paused_us - pm)
 				since = SOLVE_EVERY
-				if abort:
+				if abort or _should_stop(counters.previews):
 					break
 		if since >= SOLVE_EVERY:
-			var ts = _now()
-			sol = tab.solve(start, SOLVE_ITERS)
+			sol = _solve_co(tab, start, SOLVE_ITERS, 0.0, us)
+			if sol is GDScriptFunctionState:
+				sol = yield(sol, "completed")
+			if sol == null:
+				break
 			start = [_support(sol[0]), _support(sol[1])]
-			us.solve += _now() - ts
 			since = 0
 		tm = _now()
 		var cell = tab.pick(sol[0], sol[1], sol[2], OWN)
@@ -768,9 +796,11 @@ func think_co(seat = 0):
 	if host.abort_requested or not _alive():
 		abort = true
 		return _finish(res, counters, us, t_start, p_start, fr_start)
-	var t_end = _now()
-	sol = tab.solve(start, SOLVE_ITERS if _deadline_hit() else FINAL_ITERS, CAUTION)
-	us.solve += _now() - t_end
+	sol = _solve_co(tab, start, SOLVE_ITERS if _late() else FINAL_ITERS, CAUTION, us)
+	if sol is GDScriptFunctionState:
+		sol = yield(sol, "completed")
+	if sol == null:
+		return _finish(res, counters, us, t_start, p_start, fr_start)
 	res.value = sol[2]
 	if temp > 0.0:
 		var qs = []

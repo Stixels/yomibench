@@ -262,74 +262,88 @@ func pick(p, q, v, own = 1.0):
 
 
 # Both sides' mixes on the current table, `beta` deviations against us, by growing a small sub-table from the moves in
-# `start` = [rows, columns]. Returns [our mix, their mix, value].
-func solve(start, iterations, beta = 0.0):
-	var tab = mu
+# `start` = [rows, columns]. A few small solves: call `grow` until it returns true (one step at a time, so the search
+# can spread them over frames), then `mixes`.
+func begin(start, beta = 0.0):
+	var t = mu
 	if beta > 0.0:
-		tab = []
+		t = []
 		for x in range(mu.size()):
 			var s = vr[x]
-			tab.append(mu[x] - Color(_sd(s.r), _sd(s.g), _sd(s.b), _sd(s.a)) * beta)
-	var r = start[0].duplicate()
-	var c = start[1].duplicate()
-	if r.empty():
-		r.append(0)
-	if c.empty():
-		c.append(0)
-	var sol = null
-	var used = [1, 1]
-	for _k in range(GROW_STEPS):
-		var pay = []
-		for i in r:
-			var line = []
-			for j in c:
-				line.append(tab[i * n4 + (j >> 2)][j & 3])
-			pay.append(line)
-		sol = nash.solve_both(pay, iterations, false)
-		used = [r.size(), c.size()]
-		var v = sol[2]
-		var bi = -1
-		var bv = v + GROW
-		for i in range(n_rows):
-			var m = 0.0
-			for x in range(c.size()):
-				m += tab[i * n4 + (c[x] >> 2)][c[x] & 3] * sol[1][x]
-			if m > bv and not i in r:
-				bv = m
-				bi = i
-		var pt = []
-		for _c in range(n4):
-			pt.append(Color(0, 0, 0, 0))
-		for x in range(r.size()):
-			var w = sol[0][x]
-			if w > 0.0:
-				var at = r[x] * n4
-				for y in range(n4):
-					pt[y] += tab[at + y] * w
-		var bj = -1
-		bv = v - GROW
-		for j in range(n_cols):
-			var m = pt[j >> 2][j & 3]
-			if m < bv and not j in c:
-				bv = m
-				bj = j
-		if bi < 0 and bj < 0:
-			break
-		if bi >= 0:
-			r.append(bi)
-		if bj >= 0:
-			c.append(bj)
+			t.append(mu[x] - Color(_sd(s.r), _sd(s.g), _sd(s.b), _sd(s.a)) * beta)
+	return {"tab": t, "r": start[0].duplicate() if not start[0].empty() else [0],
+		"c": start[1].duplicate() if not start[1].empty() else [0], "sol": null, "used": null, "steps": 0}
+
+
+func grow(st, iterations):
+	var t = st.tab
+	var r = st.r
+	var c = st.c
+	var pay = []
+	for i in r:
+		var line = []
+		for j in c:
+			line.append(t[i * n4 + (j >> 2)][j & 3])
+		pay.append(line)
+	var sol = nash.solve_both(pay, iterations, false)
+	st.sol = sol
+	st.used = [r.size(), c.size()]
+	st.steps += 1
+	if st.steps >= GROW_STEPS:
+		return true
+	var v = sol[2]
+	var bi = -1
+	var bv = v + GROW
+	for i in range(n_rows):
+		var m = 0.0
+		for x in range(c.size()):
+			m += t[i * n4 + (c[x] >> 2)][c[x] & 3] * sol[1][x]
+		if m > bv and not i in r:
+			bv = m
+			bi = i
+	var pt = []
+	for _c in range(n4):
+		pt.append(Color(0, 0, 0, 0))
+	for x in range(r.size()):
+		var w = sol[0][x]
+		if w > 0.0:
+			var at = r[x] * n4
+			for y in range(n4):
+				pt[y] += t[at + y] * w
+	var bj = -1
+	bv = v - GROW
+	for j in range(n_cols):
+		var m = pt[j >> 2][j & 3]
+		if m < bv and not j in c:
+			bv = m
+			bj = j
+	if bi >= 0:
+		r.append(bi)
+	if bj >= 0:
+		c.append(bj)
+	return bi < 0 and bj < 0
+
+
+# [our mix, their mix, value]
+func mixes(st):
 	var p = []
 	var q = []
 	for _i in range(n_rows):
 		p.append(0.0)
 	for _j in range(n_cols):
 		q.append(0.0)
-	for x in range(used[0]):
-		p[r[x]] = sol[0][x]
-	for x in range(used[1]):
-		q[c[x]] = sol[1][x]
-	return [p, q, sol[2]]
+	for x in range(st.used[0]):
+		p[st.r[x]] = st.sol[0][x]
+	for x in range(st.used[1]):
+		q[st.c[x]] = st.sol[1][x]
+	return [p, q, st.sol[2]]
+
+
+func solve(start, iterations, beta = 0.0):
+	var st = begin(start, beta)
+	while not grow(st, iterations):
+		pass
+	return mixes(st)
 
 
 # What a cell is worth without the bonus, `beta` deviations against us.

@@ -350,6 +350,8 @@ func _reply_deferred(target, method, payload):
 
 
 func _run_match_start(msg, target, method, gen):
+	if gen != _match_gen:    # ended before it began; whatever runs now belongs to a newer match
+		return
 	_cleanup_shadow()
 	abort_requested = false
 	human_locked = false
@@ -384,9 +386,11 @@ func _run_match_start(msg, target, method, gen):
 	var ok = _sh.start_co(settings.duplicate(true), p1, p2, seed_v)
 	if ok is GDScriptFunctionState:
 		ok = yield(ok, "completed")
+	if gen != _match_gen:
+		return
 	_starting = false
 	_busy = false
-	if gen != _match_gen or abort_requested:
+	if abort_requested:
 		return
 	if not bool(ok) or _sh == null or not is_instance_valid(_sh.m):
 		_cleanup_shadow()
@@ -451,7 +455,9 @@ func _pick_payload(pick_dict):
 
 
 func _run_decision(msg, target, method, gen):
-	if gen != _match_gen or _sh == null or not is_instance_valid(_sh.m):
+	if gen != _match_gen:
+		return
+	if _sh == null or not is_instance_valid(_sh.m):
 		_busy = false
 		return
 	var refuse_why = WSBOT_SCRIPT.refuse_reason(get_tree(), get_tree().current_scene)
@@ -477,7 +483,9 @@ func _run_decision(msg, target, method, gen):
 		var sr = _sh.step_co(inps)
 		if sr is GDScriptFunctionState:
 			yield(sr, "completed")
-		if gen != _match_gen or abort_requested or _sh == null or not is_instance_valid(_sh.m):
+		if gen != _match_gen:
+			return
+		if abort_requested or _sh == null or not is_instance_valid(_sh.m):
 			_busy = false
 			return
 
@@ -534,7 +542,9 @@ func _run_decision(msg, target, method, gen):
 		var r = dec.think_co(s)
 		if r is GDScriptFunctionState:
 			r = yield(r, "completed")
-		if gen != _match_gen or abort_requested:
+		if gen != _match_gen:
+			return
+		if abort_requested:
 			_busy = false
 			return
 		stats.previews += int(r.get("previews", 0))
