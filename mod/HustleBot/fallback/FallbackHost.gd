@@ -2,10 +2,10 @@ extends Node
 # Godot 3.5 — HustleBot built-in pure-GDScript fallback host (/root/HustleBot/FallbackHost).
 # Drop-in peer to EngineHost.gd when the compiled engine is unavailable (macOS, Android,
 # unsupported platforms, or blocked installs). Runs in-process with zero external binaries or
-# network calls, slicing work to 5 ms/frame while choosing (8 ms/frame after lock-in) for smooth
+# network calls, using only what each frame has to spare while choosing (more after lock-in) for smooth
 # gameplay up to Intermediate tier with deadline-safe degradation on slower hardware.
 #
-# Weights (val_dist_g28_h128_v3.wsw + pol_g28_h96_w48.wsw + manifest.json) live in
+# Weights (a value net, a move net and manifest.json) live in
 # res://HustleBot/fallback/weights/ and are verified by byte size and SHA-256 before loading.
 
 const DIR = "res://HustleBot/fallback"
@@ -21,8 +21,10 @@ const STATE_FAILED = "failed"
 const MAX_DIFFICULTY = "intermediate"
 const ALLOWED_DIFFICULTIES = ["intermediate", "casual", "beginner"]
 const FALLBACK_ENABLED = true
-const SLICE_US = 5000            # 5 ms/frame while player is still choosing (keeps UI smooth at ~60 FPS)
-const POST_LOCK_SLICE_US = 8000  # 8 ms/frame once player locks in (finishes faster without freezing)
+const SLICE_US = 5000            # per frame while the player is still choosing: at least this...
+const MAX_SLICE_US = 12000       # ...growing towards this while frames still arrive on time (60 FPS)
+const ON_TIME_US = 18200
+const POST_LOCK_SLICE_US = 24000 # once the player has locked in nothing on screen needs 60 FPS: answer sooner
 const START_SLICE_US = 12000     # 12 ms/frame during hidden match-start cover (avoids slow-PC start timeouts)
 const HARD_CAP_S = 13.5          # stays under ranked's 15 s turn floor (1.5 s margin for in-flight preview)
 const CLOCK_MARGIN_S = 3.0       # reply >= 3 s before chess clock expires (1.5 s ahead of WsBot BACKSTOP_S)
@@ -32,8 +34,9 @@ var reason = ""
 var fail_code = ""
 var stats = {"requests": 0, "decisions": 0, "previews": 0}
 
-# Slicer state read by Shadow / CoGen / SparseDO
+# Slicer state read by Shadow / CoGen / MoveSearch
 var slice_us = SLICE_US
+var grown_us = SLICE_US          # what this device's frames have room for
 var slice_start = 0
 var slice_end = 0
 var paused_us = 0
@@ -49,7 +52,8 @@ var _avail_reason = ""
 var _features = null
 var _nash = null
 var _vn = null
-var _pol = null
+var _net = null
+var _guard = null
 var _shared_vp = null
 var _sh = null
 var _seats = [false, true]
@@ -152,7 +156,7 @@ func _check_available():
 		_avail_reason = "invalid built-in manifest"
 		return false
 	var m = parsed.result
-	for k in ["value", "policy"]:
+	for k in ["value", "moves"]:
 		var e = m.get(k)
 		if typeof(e) != TYPE_DICTIONARY or not _safe_filename(e.get("file")):
 			_avail_ok = false
@@ -203,18 +207,18 @@ func ensure_started():
 		return
 	state = STATE_PREPARING
 	var vp = WEIGHTS_DIR + "/" + str(_man.value.file)
-	var pp = WEIGHTS_DIR + "/" + str(_man.policy.file)
+	var pp = WEIGHTS_DIR + "/" + str(_man.moves.file)
 	var err = _verify_file(vp, _man.value)
 	if err == "":
-		err = _verify_file(pp, _man.policy)
+		err = _verify_file(pp, _man.moves)
 	if err != "":
 		_fail(err)
 		return
 	_features = load(DIR + "/Features.gd").new()
 	_nash = load(DIR + "/Nash.gd").new()
 	_vn = load(DIR + "/ValueNet.gd").new(vp, _features)
-	_pol = load(DIR + "/PolicyV1.gd").new(pp, _features)
-	if _vn.w == null or _pol.w == null:
+	_net = load(DIR + "/MoveNet.gd").new(pp, _features)
+	if _vn.w == null or _net.w == null:
 		_fail("failed to load built-in weights")
 		return
 	if _shared_vp == null or not is_instance_valid(_shared_vp):
@@ -246,12 +250,12 @@ func _cleanup_shadow():
 	_sh = null
 
 
-# --- slicer interface for Shadow / CoGen / SparseDO ---------------------------------------------------------------
+# --- slicer interface for Shadow / CoGen / MoveSearch ---------------------------------------------------------------
 
 func _cur_slice_us():
 	if _starting:
 		return START_SLICE_US
-	return POST_LOCK_SLICE_US if human_locked else SLICE_US
+	return POST_LOCK_SLICE_US if human_locked else grown_us
 
 
 func _begin_slice():
@@ -268,15 +272,29 @@ func over():
 	return OS.get_ticks_usec() >= slice_end
 
 
+# Grow the slice while frames arrive on time, shrink it when one is late, unless a single step that can't be split
+# (a fighter copy on a slow device) was what made it late.
+func _fit_slice(worked, frame):
+	if human_locked or _starting:
+		return
+	if frame <= ON_TIME_US:
+		grown_us = int(min(grown_us + 200, MAX_SLICE_US))
+	elif worked < slice_us + 3000:
+		grown_us = int(max(grown_us - 1200, SLICE_US))
+
+
 func pause(ctx):
 	var t = OS.get_ticks_usec()
+	var began = slice_start
 	if ctx != null and is_instance_valid(ctx):
 		ctx.pause_out()
 	yield(get_tree(), "idle_frame")
 	frames += 1
 	if ctx != null and is_instance_valid(ctx):
 		ctx.pause_in()
-	paused_us += OS.get_ticks_usec() - t
+	var now = OS.get_ticks_usec()
+	paused_us += now - t
+	_fit_slice(t - began, now - began)
 	_begin_slice()
 
 
@@ -376,40 +394,22 @@ func _run_match_start(msg, target, method, gen):
 		return
 	_sh.m.carry_dirty = true
 	_sh.idle_freeze()
+	_guard = load(DIR + "/LoopGuard.gd").new()
+	_guard.observe(_sh.m._state(_sh.m.real), _sh.m._actionable(_sh.m.real), null, 1)
 	_reply(target, method, {"type": "match_started", "ok": true})
 
 
 func _tier_cfg(deadline_us):
+	# Beginner and Casual stop at a fixed, small number of simulations and skip toggles and DI; Intermediate keeps
+	# going while the player thinks.
+	var cfg = {"hard_deadline_us": deadline_us}
+	if _difficulty != "intermediate":
+		cfg["max_previews"] = 30
+		cfg["passes"] = []
 	if _difficulty == "beginner":
-		return {
-			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 32,
-			"max_rounds": 8, "k_single": 32, "diverse": true,
-			"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
-			"floor_mixed": true, "temp": 0.012,
-			"tdi_budget": 0, "tdi_single_budget": 0,
-			"sliced_preview": true, "skip_legal_leaf": true,
-			"hard_deadline_us": deadline_us,
-		}
-	if _difficulty == "casual":
-		return {
-			"seed_k": 4, "pool_k": 24, "max_previews": 64, "min_previews": 32,
-			"max_rounds": 8, "k_single": 32, "diverse": true,
-			"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
-			"floor_mixed": true, "temp": 0.0,
-			"tdi_budget": 0, "tdi_single_budget": 0,
-			"sliced_preview": true, "skip_legal_leaf": true,
-			"hard_deadline_us": deadline_us,
-		}
-	# Intermediate (fallback top tier): 64-preview floor + anytime deepening up to 128 + Support TDI pass
-	return {
-		"seed_k": 4, "pool_k": 24, "max_previews": 128, "min_previews": 64,
-		"max_rounds": 12, "k_single": 36, "diverse": true,
-		"keep_extra_continue": true, "parry_k": 4, "solve_iters": 1000,
-		"floor_mixed": true, "temp": 0.0,
-		"tdi_budget": 20, "tdi_single_budget": 10,
-		"sliced_preview": true, "skip_legal_leaf": true,
-		"hard_deadline_us": deadline_us,
-	}
+		cfg["max_previews"] = 36
+		cfg["temp"] = 0.012
+	return cfg
 
 
 func _has_all_keys(want, got):
@@ -506,12 +506,15 @@ func _run_decision(msg, target, method, gen):
 			})
 		return
 
+	if turn_i > 0 and msg.has("inputs"):
+		_guard.observe(_sh.m._state(_sh.m.real), _sh.m._actionable(_sh.m.real), msg.inputs, 1)
+
 	var cap_s = HARD_CAP_S
 	if msg.has("bot_clock_s") and typeof(msg.bot_clock_s) in [TYPE_INT, TYPE_REAL]:
 		cap_s = min(cap_s, max(1.5, float(msg.bot_clock_s) - CLOCK_MARGIN_S))
 	var total_deadline_us = req_t0_us + int(cap_s * 1e6)
 
-	var SparseDOScript = load(DIR + "/SparseDO.gd")
+	var SearchScript = load(DIR + "/MoveSearch.gd")
 	var asked = []
 	for s in range(2):
 		if _seats[s]:
@@ -527,7 +530,7 @@ func _run_decision(msg, target, method, gen):
 		var seat_deadline_us = now_us + int(rem_us / max(1, n_asked - si))
 		var cfg = _tier_cfg(seat_deadline_us)
 		_begin_slice()
-		var dec = SparseDOScript.new(self, _sh, _vn, _pol, _nash, cfg)
+		var dec = SearchScript.new(self, _sh, _vn, _net, _nash, cfg, _guard if _difficulty == "intermediate" else null)
 		var r = dec.think_co(s)
 		if r is GDScriptFunctionState:
 			r = yield(r, "completed")

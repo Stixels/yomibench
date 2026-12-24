@@ -1,13 +1,19 @@
 extends Reference
-# Policy v1 (yomibench policy.PolicyNet, policy features 1; plain smart-12's quick policy 4e72c0bf): one score per
-# candidate from one seat's view, higher is likelier.
-#   score = o(h, c, h*c),  o = relu([h, c, h*c] @ W1 + b1) . w2 + b2
-# h is the state trunk over version 3 features (this model's own vocabulary), c the candidate MLP over CAND_NUMS
-# (policy.encode_candidate: world x, mirrored into the seat's view) and the action / data-shape ids. Per state W1
-# folds to (h @ Wa + b1) + c @ (Wb + h * Wc), so a candidate costs its candidate MLP plus one 128x128 product.
+# The move net: what the search wants to know about a turn's moves before simulating any of them. From one seat's
+# view a move gets
+#   pi   how likely good play picks it (a log-probability up to a constant)
+#   s, u, t   its worth and its codes: the net's guess of a pair is  k + s(a) - s(b) + u(a).t(b) - t(a).u(b)
+#   z    where it sits among the other moves: moves with close z tend to turn out alike
+# TableModel.gd builds the guessed payoff table from these and corrects it with every simulation.
 #
-#   var pol = PolicyV1.new(weights_path)
-#   pol.scores(state, seat, candidates) -> [score per candidate]
+#   out = relu([h, c, h*c] @ W1 + b1) @ W2 + b2
+# h is the state trunk over version 3 features, c the candidate MLP over CAND_NUMS (yomibench
+# policy.encode_candidate: world x, mirrored into the seat's view) and the action / data-shape ids. Per state W1 folds
+# to (h @ Wa + b1) + c @ (Wb + h * Wc). Standardization is folded into the first layers.
+#
+#   var net = MoveNet.new(weights_path, features)
+#   var ctx = net.begin(state, seat)
+#   var out = net.move(ctx, candidate)    # Colors: [pi, s, z0, z1], [z2..z5], u (rank / 4), t (rank / 4)
 
 const DATA_BUCKETS = 16
 const EXTRA_FLAGS = ["reverse", "feint", "explode", "pull", "detach", "release", "detonate", "drift", "gun_cancel",
@@ -31,13 +37,13 @@ func _init(path, features_ = null):
 	features = features_ if features_ != null else load(dir + "/Features.gd").new()
 	py = features.py
 	w = nn.load_weights(path)
-	assert(w.format == "wsbot-policy1-1" and w.features == 3 and w.policy_features == 1 and (w.hidden % 4 == 0))
+	if w == null:
+		return
+	assert(w.format == "hb-moves-1" and w.features == 3 and w.hidden % 4 == 0 and w.rank % 4 == 0 and w.codes == 6)
 	vocab = w.vocab
 	cvocab = w.cand_vocab
 	for k in ["DI", "release_dir", "prediction"] + EXTRA_FLAGS:
 		known[k] = true
-	assert(w.cand_nums.size() == N_CAND)
-	assert(Array(w.x_columns) == X_COLUMNS)
 
 
 # --- candidate encoding (policy.encode_candidate) -----------------------------------------------------------
@@ -140,10 +146,10 @@ func encode_candidate(c):
 # --- inference ---------------------------------------------------------------------------------------
 
 func _fold_head(h):
-	var n4 = w.o_b1.size()
-	var base = nn.layer_colors(w.o_b1, h, w.o_wa, n4, 0, n4)
-	var wb = w.o_wb
-	var wc = w.o_wc
+	var n4 = w.ob1.size()
+	var base = nn.layer_colors(w.ob1, h, w.wa, n4, 0, n4)
+	var wb = w.wb
+	var wc = w.wc
 	var weff = PoolColorArray()
 	weff.resize(wb.size())
 	for k in range(h.size()):
@@ -158,7 +164,7 @@ func _fold_head(h):
 	return {"base": base, "weff": weff, "n4": n4}
 
 
-# The per-state part: the trunk h and the head folded with it.
+# The per-state part: the trunk h, its constant k and the head folded with it.
 func begin(state, seat):
 	var e = features.encode(state, seat, vocab)
 	var off = w.semb_off
@@ -168,24 +174,17 @@ func begin(state, seat):
 	for s in range(cats.size()):
 		rows.append(off[s] + min(cats[s], last[s]))
 	var h = nn.dense_relu(nn.dense_relu(e[0], w.sw1, w.sb1, w.semb, rows), w.sw2, w.sb2)
-	return {"h": h, "flip": features.view_flip(state, seat), "o": _fold_head(h)}
+	return {"k": nn.dot(h, w.kw) + w.kb, "flip": features.view_flip(state, seat), "o": _fold_head(h)}
 
 
-func score(ctx, c):
+func move(ctx, c):
 	var e = encode_candidate(c)
 	var nums = e[2]
 	for i in X_COLUMNS:
 		nums[i] = nums[i] * ctx.flip
 	var aid = cvocab.action.get(e[0], 0)
 	var did = cvocab.dkey.get(e[1], 0)
-	var rows = [min(aid, w.cemb_n_action - 1), w.cemb_n_action + min(did, w.cemb_n_dkey - 1)]
-	var cv = nn.dense_relu(nn.dense_relu(nums, w.cw1, w.cb1, w.cemb, rows), w.cw2, w.cb2)
-	return nn.dot(nn.relu(nn.layer_colors(ctx.o.base, cv, ctx.o.weff, ctx.o.n4, 0, ctx.o.n4)), w.o_w2) + w.o_b2
-
-
-func scores(state, seat, cands):
-	var ctx = begin(state, seat)
-	var out = []
-	for c in cands:
-		out.append(score(ctx, c))
-	return out
+	var cv = nn.dense_relu(nn.dense_relu(nums, w.cw1, w.cb1, w.cemb, [aid, w.n_action + did]), w.cw2, w.cb2)
+	var x = nn.relu(nn.layer_colors(ctx.o.base, cv, ctx.o.weff, ctx.o.n4, 0, ctx.o.n4))
+	var m4 = w.ob2.size()
+	return nn.layer_colors(w.ob2, x, w.ow2, m4, 0, m4)
