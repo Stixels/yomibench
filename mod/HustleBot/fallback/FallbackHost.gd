@@ -411,6 +411,8 @@ func _tier_cfg(deadline_us):
 	if _difficulty != "intermediate":
 		cfg["max_previews"] = 30
 		cfg["passes"] = []
+		cfg["max_rows"] = 24    # these two were matched to their level with this table
+		cfg["max_cols"] = 48
 	if _difficulty == "beginner":
 		cfg["max_previews"] = 36
 		cfg["temp"] = 0.012

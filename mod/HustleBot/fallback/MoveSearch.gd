@@ -16,7 +16,7 @@ extends Reference
 const BURST_ACTIONS = {"Burst": true, "DefensiveBurst": true}
 const MIXED_ACTION_FLOOR = 0.02
 const MIXED_MAX_DROP = 0.10
-const FRESH_COPY_SLICE_US = 1500
+const FRESH_COPY_SLICE_US = 1500    # a copy can always start this early in a slice...
 const SOLVE_EVERY = 3
 const OWN = 3.0                 # finding our own better move counts this much more than finding their counter
 const SOLVE_ITERS = 200
@@ -28,6 +28,8 @@ const VARIANT_PARENTS = 3
 const GUARD_US = 3500000         # kept free for LoopGuard when a loop is on, however slow the device
 const MAX_TOGGLES = 14
 const MAX_DI = 6
+const TABLE_ROWS = 8          # rows built between slice checks
+const ADD_ROWS = 16            # rows of the table updated between slice checks
 
 var TABLE = load(get_script().resource_path.get_base_dir() + "/TableModel.gd")
 
@@ -38,13 +40,13 @@ var net = null
 var nash = null
 var guard = null                 # LoopGuard, or null
 
-var max_rows = 24
-var max_cols = 48
+var max_rows = 32
+var max_cols = 64
 var max_previews = 128
 var min_previews = 48            # the player has locked in: answer once this many are done...
 var enough_previews = 64         # ...and either this many
 var patience_us = 3000000        # ...or this long has passed since
-var passes = [12, 40, 80]        # add variants after this many simulations
+var passes = [12, 28, 56, 96]        # add variants after this many simulations
 var variants = 10
 var floor_mixed = true
 var temp = 0.0                   # > 0.0: plain value-softmax (Beginner tier)
@@ -57,6 +59,7 @@ var rng = RandomNumberGenerator.new()
 var abort = false
 var locked_at = 0
 var reserve_us = 0
+var copy_us = 0                  # ...and later if what a copy takes on this device still fits
 
 
 func _init(host_, shadow_, value_net, move_net, nash_, cfg = {}, guard_ = null):
@@ -460,7 +463,8 @@ func _preview_sliced_co(m, id0, id1, us):
 
 
 func _run_preview_co(m, id0, id1, us):
-	if host.slice_elapsed_us() > FRESH_COPY_SLICE_US:
+	var into = host.slice_elapsed_us()
+	if into > FRESH_COPY_SLICE_US and (copy_us == 0 or into + copy_us > host.slice_us):    # the first is the slowest
 		var pf = host.pause(sh)
 		if pf:
 			yield(pf, "completed")
@@ -473,6 +477,7 @@ func _run_preview_co(m, id0, id1, us):
 	m._ghost_from_real()
 	var t_copy = _now()
 	us.copy += t_copy - t0
+	copy_us = t_copy - t0 if copy_us == 0 else (3 * copy_us + t_copy - t0) / 4
 	var p = _cp()
 	if p:
 		yield(p, "completed")
@@ -596,6 +601,23 @@ func _support(p):
 	return out
 
 
+# A new TableModel, a few rows at a time, spread over frames; null after an abort.
+func _table_co(k0, outs, to, lean, lean_t, us):
+	var t0 = _now()
+	var p0 = host.paused_us
+	var tab = TABLE.new(nash, net.w, k0, outs.slice(0, TABLE_ROWS - 1), to, lean.slice(0, TABLE_ROWS - 1), lean_t)
+	for r in range(TABLE_ROWS, outs.size(), TABLE_ROWS):
+		var p = _cp()
+		if p:
+			yield(p, "completed")
+		if abort or not _alive():
+			abort = true
+			return null
+		tab.add_rows(outs.slice(r, r + TABLE_ROWS - 1), lean.slice(r, r + TABLE_ROWS - 1))
+	us.model += _now() - t0 - (host.paused_us - p0)
+	return tab
+
+
 # TableModel.solve, spread over frames; null after an abort.
 func _solve_co(tab, start, iterations, beta, us):
 	var t0 = _now()
@@ -681,11 +703,14 @@ func think_co(seat = 0):
 		outs.append(mo[i])
 		lean.append(lean_m[i])
 	res.pick = rows[0]
-	var tm = _now()
+	var tm = 0
 	var k0 = ctx.k - ctx_o.k
 	if theirs.size() > max_cols:
-		var all = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
-		us.model += _now() - tm
+		var all = _table_co(k0, outs, to, lean, lean_t, us)
+		if all is GDScriptFunctionState:
+			all = yield(all, "completed")
+		if all == null:
+			return _finish(res, counters, us, t_start, p_start, fr_start)
 		var first = _solve_co(all, [[], []], SOLVE_ITERS, 0.0, us)
 		if first is GDScriptFunctionState:
 			first = yield(first, "completed")
@@ -718,9 +743,11 @@ func think_co(seat = 0):
 		if host.abort_requested or not _alive():
 			abort = true
 			return _finish(res, counters, us, t_start, p_start, fr_start)
-		tm = _now()
-	var tab = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
-	us.model += _now() - tm
+	var tab = _table_co(k0, outs, to, lean, lean_t, us)
+	if tab is GDScriptFunctionState:
+		tab = yield(tab, "completed")
+	if tab == null:
+		return _finish(res, counters, us, t_start, p_start, fr_start)
 
 	# 2-3. Simulate the most useful cell, over and over.
 	var cache = {}
@@ -800,8 +827,20 @@ func think_co(seat = 0):
 			abort = true
 			break
 		tm = _now()
-		tab.add(cell[0], cell[1], y)
-		us.model += _now() - tm
+		var pa = host.paused_us
+		var at = tab.begin_add(cell[0], cell[1], y)
+		for r0 in range(0, tab.n_rows, ADD_ROWS):
+			tab.condition(at, r0, int(min(r0 + ADD_ROWS, tab.n_rows)))
+			var pc = _cp()
+			if pc:
+				yield(pc, "completed")
+			if abort or not _alive():
+				abort = true
+				break
+		if abort:
+			break
+		tab.end_add()
+		us.model += _now() - tm - (host.paused_us - pa)
 		since += 1
 	if abort or not _alive():
 		return _finish(res, counters, us, t_start, p_start, fr_start)

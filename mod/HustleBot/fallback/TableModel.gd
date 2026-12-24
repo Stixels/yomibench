@@ -133,20 +133,23 @@ func add_rows(outs, leans):
 	return from
 
 
-# The factor row of simulated cell `n` over rows from..n_rows, and its effect on their mean and variance.
-func condition(n, from):
+# The factor row of simulated cell `n` over rows from..to (all: n_rows), and its effect on their mean and variance.
+# A cell's rows go in order, in one call or several.
+func condition(n, from, to = -1):
+	if to < 0:
+		to = n_rows
 	var o = obs[n]
 	var kb = _kb(o.j)
 	var f = o.f
 	var ones = Color(1, 1, 1, 1)
-	for i in range(from, n_rows):
+	for i in range(from, to):
 		var ka = _ka(o.i, i)
 		var a = sv[0] * ka + sv[2]
 		var b = ones * (sv[1] * ka + sv[3])
 		for c in range(n4):
 			f.append(kb[c] * a + b)
 	var lo = from * n4
-	var hi = n_rows * n4
+	var hi = to * n4
 	for t in range(n):
 		var w = o.ws[t]
 		if w < SKIP and w > -SKIP:
@@ -164,6 +167,13 @@ func condition(n, from):
 
 
 func add(i, j, value):
+	var n = begin_add(i, j, value)
+	condition(n, 0)
+	end_add()
+
+
+# `add` in steps, for the search to spread over frames: begin_add, condition(n, ...) over all rows, end_add.
+func begin_add(i, j, value):
 	var y = value + lean_r[i] - lean_c[j]
 	var at = i * n4 + (j >> 2)
 	var ch = j & 3
@@ -175,8 +185,11 @@ func add(i, j, value):
 		c -= w * w
 	var d = sqrt(max(c, 0.0) + sv[4])
 	obs.append({"i": i, "j": j, "y": y, "f": [], "ws": ws, "d": d, "g": (y - mu[at][ch]) / d})
-	condition(obs.size() - 1, 0)
 	seen[i * 4096 + j] = value
+	return obs.size() - 1
+
+
+func end_add():
 	# What was simulated stays exactly what it was, whatever later cells say about similar moves.
 	for o in obs:
 		var x = o.i * n4 + (o.j >> 2)
