@@ -28,6 +28,7 @@ const VARIANT_PARENTS = 3
 const GUARD_US = 3500000         # kept free for LoopGuard when a loop is on, however slow the device
 const MAX_TOGGLES = 14
 const MAX_DI = 6
+const TABLE_ROWS = 8          # rows built between slice checks
 const ADD_ROWS = 16            # rows of the table updated between slice checks
 
 var TABLE = load(get_script().resource_path.get_base_dir() + "/TableModel.gd")
@@ -597,6 +598,23 @@ func _support(p):
 	return out
 
 
+# A new TableModel, a few rows at a time, spread over frames; null after an abort.
+func _table_co(k0, outs, to, lean, lean_t, us):
+	var t0 = _now()
+	var p0 = host.paused_us
+	var tab = TABLE.new(nash, net.w, k0, outs.slice(0, TABLE_ROWS - 1), to, lean.slice(0, TABLE_ROWS - 1), lean_t)
+	for r in range(TABLE_ROWS, outs.size(), TABLE_ROWS):
+		var p = _cp()
+		if p:
+			yield(p, "completed")
+		if abort or not _alive():
+			abort = true
+			return null
+		tab.add_rows(outs.slice(r, r + TABLE_ROWS - 1), lean.slice(r, r + TABLE_ROWS - 1))
+	us.model += _now() - t0 - (host.paused_us - p0)
+	return tab
+
+
 # TableModel.solve, spread over frames; null after an abort.
 func _solve_co(tab, start, iterations, beta, us):
 	var t0 = _now()
@@ -682,11 +700,14 @@ func think_co(seat = 0):
 		outs.append(mo[i])
 		lean.append(lean_m[i])
 	res.pick = rows[0]
-	var tm = _now()
+	var tm = 0
 	var k0 = ctx.k - ctx_o.k
 	if theirs.size() > max_cols:
-		var all = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
-		us.model += _now() - tm
+		var all = _table_co(k0, outs, to, lean, lean_t, us)
+		if all is GDScriptFunctionState:
+			all = yield(all, "completed")
+		if all == null:
+			return _finish(res, counters, us, t_start, p_start, fr_start)
 		var first = _solve_co(all, [[], []], SOLVE_ITERS, 0.0, us)
 		if first is GDScriptFunctionState:
 			first = yield(first, "completed")
@@ -719,9 +740,11 @@ func think_co(seat = 0):
 		if host.abort_requested or not _alive():
 			abort = true
 			return _finish(res, counters, us, t_start, p_start, fr_start)
-		tm = _now()
-	var tab = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
-	us.model += _now() - tm
+	var tab = _table_co(k0, outs, to, lean, lean_t, us)
+	if tab is GDScriptFunctionState:
+		tab = yield(tab, "completed")
+	if tab == null:
+		return _finish(res, counters, us, t_start, p_start, fr_start)
 
 	# 2-3. Simulate the most useful cell, over and over.
 	var cache = {}

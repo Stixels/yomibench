@@ -796,6 +796,29 @@ func _clone_object_into(g, source):
 # and the next preview puts those values back instead of building another. One that was freed, detached or moved
 # during a preview is built again.
 var kept_clones = {}    # the source object's instance id -> see _keep_clone
+# Objects whose copying changes a fighter or makes another object (a fading Shockwave's exit clears its owner's
+# shockwave_projectile): copied anew for every preview. Source instance id -> true.
+var one_off = {}
+
+
+# Everything about the preview game's fighters that copying an object might change.
+func _fighter_marks(g):
+	var out = []
+	for pair in [[real.p1, g.p1], [real.p2, g.p2]]:
+		var e = _source(pair[0], _vars(pair[0]), FIGHTER_SKIP)
+		for names in [e[0], e[2], e[4]]:
+			for n in names:
+				out.append(pair[1].get(n))
+		out.append(pair[1].chara.get_data())
+		out.append(pair[1].current_state().name)
+	return str(out)
+
+
+# Drops what is remembered about nodes that no longer exist (projectiles come and go all match).
+func _forget_freed(cache):
+	for id in cache.keys():
+		if typeof(id) == TYPE_INT and not is_instance_valid(instance_from_id(id)):
+			cache.erase(id)
 
 
 func _scripted_nodes(n, out, skip):
@@ -925,6 +948,9 @@ func _copy_real_to(g):
 		source_cache.clear()
 		source_key = key
 		kept_clones.clear()    # their nodes are still in the preview game: _retire_objects frees them
+		one_off.clear()
+		_forget_freed(unlisted_cache)
+		_forget_freed(hitbox_cache)
 	g.current_tick = real.current_tick
 	real.p1.chara.copy_to(g.p1.chara)
 	real.p2.chara.copy_to(g.p2.chara)
@@ -1003,6 +1029,7 @@ func _copy_real_to(g):
 	var copied = []
 	var reused = []
 	var fresh = []
+	var marks = null
 	for object in real.objects:
 		if not is_instance_valid(object) or object.disabled:
 			continue  # gone or spent: nothing to carry into the preview
@@ -1011,10 +1038,20 @@ func _copy_real_to(g):
 			reused.append([object, clone])
 			continue
 		var n = g.objects.size()
+		var known = one_off.has(object.get_instance_id())
+		if marks == null and not known:
+			marks = _fighter_marks(g)
 		clone = _clone_object_into(g, object)
 		copied.append([object, clone])
-		if g.objects.size() == n + 1:    # copying it made no other object
+		if known:
+			marks = null
+			continue
+		var now = _fighter_marks(g)
+		if g.objects.size() == n + 1 and now == marks:
 			fresh.append([object, clone])
+		else:    # copying it does something beyond itself, which every preview has to see
+			one_off[object.get_instance_id()] = true
+		marks = now
 	for id in kept_clones.keys():
 		if not kept_clones[id].used:
 			_drop_clone(id)
