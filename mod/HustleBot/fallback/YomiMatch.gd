@@ -59,6 +59,7 @@ var carry_dirty = false  # when true, also track real-step state changes so turn
 var real_dirty = [{}, {}]
 var initial_states = []  # per preview fighter: the state a fresh Game.tscn fighter starts in
 var var_cache = {}       # script -> [property names], for the sync passes
+var hitbox_cache = {}    # state's instance id -> [which of its children are hitboxes]
 var unlisted_cache = {}  # instance id -> [names outside its property_list], see _unlisted
 
 var handles = {}         # id -> {id, parent (0 = real), pair (Array or null), min_ticks, turn, cands}
@@ -790,8 +791,140 @@ func _clone_object_into(g, source):
 	return clone
 
 
+# Building a projectile's copy (a new scene instance, its states and signals) costs more than everything else about it,
+# and within a turn every preview starts from the same one. So a finished copy is remembered, script variables and all,
+# and the next preview puts those values back instead of building another. One that was freed, detached or moved
+# during a preview is built again.
+var kept_clones = {}    # the source object's instance id -> see _keep_clone
+
+
+func _scripted_nodes(n, out, skip):
+	if n == skip:
+		return
+	if n.get_script() != null:
+		out.append(n)
+	for c in n.get_children():
+		_scripted_nodes(c, out, skip)
+
+
+func _keep_clone(g, src, clone):
+	if clone.is_queued_for_deletion() or not clone.initialized:
+		return
+	# Its particles are only for show: they no longer tick (nor expire) with the preview game's effects.
+	for fx in clone.particles.get_children():
+		g.effects.erase(fx)
+	var nodes = []
+	_scripted_nodes(clone, nodes, clone.particles)
+	var parts = []
+	for n in nodes:
+		var e = [n, [], [], [], [], [], [], []]    # values; plain containers; containers with objects in them; nulls
+		for v in _vars(n):
+			if v == "objs_map":
+				continue
+			var x = n.get(v)
+			var t = typeof(x)
+			if t == TYPE_NIL:
+				e[7].append(v)
+			elif t != TYPE_ARRAY and t != TYPE_DICTIONARY:
+				e[1].append(v)
+				e[2].append(x)
+			elif _plain(x):
+				e[3].append(v)
+				e[4].append(_dup(x))
+			else:
+				e[5].append(v)
+				e[6].append([x, x.duplicate()])
+		parts.append(e)
+	var shown = []
+	for n in [clone, clone.sprite, clone.state_machine, clone.collision_box, clone.hurtbox]:
+		if n is CanvasItem:
+			shown.append([n, n.visible])
+	var flip = clone.get_node_or_null("Flip")
+	kept_clones[src.get_instance_id()] = {"node": clone, "parts": parts, "shown": shown, "used": false, "flip": flip,
+		"flip_x": flip.scale.x if flip != null else 1.0, "look": [clone.sprite.animation, clone.sprite.frame, clone.sprite.rotation]}
+
+
+func _drop_clone(id):
+	var n = kept_clones[id].node
+	kept_clones.erase(id)
+	if is_instance_valid(n):
+		n.free()
+
+
+# The kept copy of `src`, as it was when finished and back in the preview game's lists, or null.
+func _reuse_clone(g, src):
+	var id = src.get_instance_id()
+	if not kept_clones.has(id):
+		return null
+	var k = kept_clones[id]
+	for e in k.parts:
+		if not is_instance_valid(e[0]) or e[0].is_queued_for_deletion():
+			_drop_clone(id)
+			return null
+	for e in k.parts:
+		var n = e[0]
+		var values = e[2]
+		var i = 0
+		for v in e[1]:
+			n.set(v, values[i])
+			i += 1
+		values = e[4]
+		i = 0
+		for v in e[3]:
+			n.set(v, _dup(values[i]))
+			i += 1
+		i = 0
+		for v in e[5]:
+			_refill(e[6][i][0], e[6][i][1])
+			n.set(v, e[6][i][0])
+			i += 1
+		for v in e[7]:    # the game adds sound players at the end of the frame: those stay
+			var now = n.get(v)
+			if now != null and not (now is AudioStreamPlayer or now is AudioStreamPlayer2D):
+				n.set(v, null)
+	var clone = k.node
+	for s in k.shown:
+		s[0].visible = s[1]
+	if k.flip != null:
+		k.flip.scale.x = k.flip_x
+	if clone.sprite.frames != null and clone.sprite.frames.has_animation(k.look[0]):
+		clone.sprite.animation = k.look[0]
+	clone.sprite.frame = k.look[1]
+	clone.sprite.rotation = k.look[2]
+	for r in ["logic_rng", "logic_rng_static"]:
+		clone.get(r).seed = src.get(r + "_seed")
+		clone.get(r).state = src.get(r).state
+	g.objs_map[clone.obj_name] = clone
+	g.objects.append(clone)
+	g.active_objects.append(clone)
+	k.used = true
+	return clone
+
+
+# An array or dictionary back to its earlier content, in place: others may hold the same one.
+func _refill(now, was):
+	if typeof(now) == TYPE_ARRAY:
+		var same = now.size() == was.size()
+		var i = 0
+		while same and i < was.size():
+			same = typeof(now[i]) == typeof(was[i]) and now[i] == was[i]
+			i += 1
+		if not same:
+			now.clear()
+			now.append_array(was)
+	elif now.size() != was.size():
+		now.clear()
+		for k in was:
+			now[k] = was[k]
+
+
 func _copy_real_to(g):
 	_pt = OS.get_ticks_usec()
+	var key = [real_version, real.get_instance_id()]
+	if source_key != key:
+		source_cache.clear()
+		source_key = key
+		kept_clones.clear()    # their nodes are still in the preview game: _retire_objects frees them
 	g.current_tick = real.current_tick
 	real.p1.chara.copy_to(g.p1.chara)
 	real.p2.chara.copy_to(g.p2.chara)
@@ -868,10 +1001,23 @@ func _copy_real_to(g):
 	real.clean_objects()
 	g.objs_spawned_count = real.objs_spawned_count
 	var copied = []
+	var reused = []
+	var fresh = []
 	for object in real.objects:
 		if not is_instance_valid(object) or object.disabled:
 			continue  # gone or spent: nothing to carry into the preview
-		copied.append([object, _clone_object_into(g, object)])
+		var clone = _reuse_clone(g, object)
+		if clone != null:
+			reused.append([object, clone])
+			continue
+		var n = g.objects.size()
+		clone = _clone_object_into(g, object)
+		copied.append([object, clone])
+		if g.objects.size() == n + 1:    # copying it made no other object
+			fresh.append([object, clone])
+	for id in kept_clones.keys():
+		if not kept_clones[id].used:
+			_drop_clone(id)
 	_phase("objects")
 	# References between objects and fighters (a lasso's target, a projectile's owner) are
 	# never copied; point them at the preview game's counterparts.
@@ -901,6 +1047,10 @@ func _copy_real_to(g):
 		_remap_refs(pair[0], pair[1], g)
 		for n in pair[0].state_machine.states_map:
 			_remap_refs(pair[0].state_machine.states_map[n], pair[1].state_machine.states_map[n], g)
+	for pair in reused:
+		_remap_refs(pair[0], pair[1], g)
+		for n in pair[0].state_machine.states_map:
+			_remap_refs(pair[0].state_machine.states_map[n], pair[1].state_machine.states_map[n], g)
 	for i in range(2):
 		var f = fighters[i]
 		_remap_refs(f[0], f[1], g)
@@ -916,8 +1066,10 @@ func _copy_real_to(g):
 	# cached data exactly as the real bodies have them, last (object init code can also move bodies).
 	for i in range(2):
 		_copy_body(fighters[i][0], fighters[i][1])
-	for pair in copied:
+	for pair in copied + reused:
 		_copy_body(pair[0], pair[1])
+	for pair in fresh:
+		_keep_clone(g, pair[0], pair[1])
 	g.camera.limit_left = real.camera.limit_left
 	g.camera.limit_right = real.camera.limit_right
 	g.game_finished = real.game_finished
@@ -931,6 +1083,8 @@ func _copy_real_to(g):
 # states_map is narrowed to those (plus both current states) for the duration of the copy.
 # copy_to rebuilds the state stack by looking names up in that map, so it gets an empty source
 # stack and the stack is rebuilt from the full map afterwards. Returns the copied state names.
+# The same goes for the fighter's list of about a hundred hitboxes, which copy_to walks twice: for its duration both
+# fighters list only those of the states being copied, and those with something to copy whatever their state.
 func _copy_fighter_partial(src, dst, touched):
 	var full_map = dst.state_machine.states_map
 	var names = touched.duplicate()
@@ -944,12 +1098,52 @@ func _copy_fighter_partial(src, dst, touched):
 	var src_stack = src.state_machine.states_stack
 	src.state_machine.states_stack = []
 	dst.state_machine.states_map = reduced
+	var src_boxes = src.hitboxes
+	var dst_boxes = dst.hitboxes
+	var few = [[], []]
+	for i in _hitboxes_of(src, reduced):
+		few[0].append(src_boxes[i])
+		few[1].append(dst_boxes[i])
+	src.hitboxes = few[0]
+	dst.hitboxes = few[1]
 	src.copy_to(dst)
+	src.hitboxes = src_boxes
+	dst.hitboxes = dst_boxes
 	dst.state_machine.states_map = full_map
 	src.state_machine.states_stack = src_stack
 	for st in src_stack:
 		dst.state_machine.states_stack.append(full_map[st.name])
 	return reduced.keys()
+
+
+# Places in the real fighter's hitbox list: those of the given states, and any that is active or has hit something.
+func _hitboxes_of(fighter, states):
+	var key = "hitboxes %d" % fighter.get_instance_id()
+	if not hitbox_cache.has(key):
+		var by_state = {}
+		for i in range(fighter.hitboxes.size()):
+			var owner_name = fighter.hitboxes[i].get_parent().name
+			if not by_state.has(owner_name):
+				by_state[owner_name] = []
+			by_state[owner_name].append(i)
+		hitbox_cache[key] = by_state
+	var by_state = hitbox_cache[key]
+	if not source_cache.has(key):
+		var busy = {}
+		for i in range(fighter.hitboxes.size()):
+			var h = fighter.hitboxes[i]
+			if h.active or not h.hit_objects.empty():
+				busy[i] = true
+		source_cache[key] = busy
+	var out = {}
+	for i in source_cache[key]:
+		out[i] = true
+	for n in states:
+		for i in by_state.get(n, []):
+			out[i] = true
+	var order = out.keys()
+	order.sort()
+	return order
 
 
 func _copy_body(src, dst):
@@ -958,57 +1152,90 @@ func _copy_body(src, dst):
 	dst.obj_data = dst.data["object_data"] if typeof(dst.data) == TYPE_DICTIONARY and dst.data.has("object_data") else _dup(src.obj_data)
 
 
-func _sync_game(src, dst):
-	for n in _vars(src):
-		if GAME_SKIP.has(n):
-			continue
-		var v = src.get(n)
+# What the sync passes copy from one object of the real match: [names, values] of its plain scalars, of its plain
+# arrays and dictionaries, and [names, objs_map keys] of its references to game objects. Reading and sorting a few
+# hundred variables is most of a sync's cost and the real match stands still while the bot searches, so it is done once
+# per turn. Anything that runs game code on the real match in between (the generators' expand) calls forget_source().
+var source_cache = {}
+var source_key = null
+
+
+func forget_source():
+	source_cache.clear()
+
+
+func _source(o, names, skip):
+	var id = o.get_instance_id()
+	if source_cache.has(id):
+		return source_cache[id]
+	var e = [[], [], [], [], [], []]
+	for n in names:
+		var v = o.get(n)
 		var tv = typeof(v)
-		if tv <= TYPE_STRING:
-			dst.set(n, v)
-		elif tv != TYPE_OBJECT and _plain(v):
-			dst.set(n, _dup(v))
+		if tv == TYPE_OBJECT:
+			if n != "objs_map" and is_instance_valid(v) and v is BaseObj:
+				e[4].append(n)
+				e[5].append(v.obj_name if v.obj_name else v.name)
+		elif skip.has(n):
+			continue
+		elif tv <= TYPE_STRING:
+			e[0].append(n)
+			e[1].append(v)
+		elif _plain(v):
+			e[2].append(n)
+			e[3].append(v)
+	source_cache[id] = e
+	return e
+
+
+func _sync_from(e, dst):
+	var values = e[1]
+	var i = 0
+	for n in e[0]:
+		dst.set(n, values[i])
+		i += 1
+	values = e[3]
+	i = 0
+	for n in e[2]:
+		dst.set(n, _dup(values[i]))
+		i += 1
+
+
+func _sync_game(src, dst):
+	_sync_from(_source(src, _vars(src), GAME_SKIP), dst)
 
 
 # copy_to copies the fighter's state variables before change_state, whose enter code then resets
 # some of them (e.g. melee_attack_combo_scaling_applied), and skips variables outside that list
 # (e.g. touch_of_death). Copy every plain-data fighter variable again, last.
 func _sync_fighter(src, dst):
-	for n in _vars(src):
-		if FIGHTER_SKIP.has(n):
-			continue
-		var v = src.get(n)
-		var tv = typeof(v)
-		if tv <= TYPE_STRING:
-			dst.set(n, v)
-		elif tv != TYPE_OBJECT and _plain(v):
-			dst.set(n, _dup(v))
+	_sync_from(_source(src, _vars(src), FIGHTER_SKIP), dst)
 
 
 # native.copy_state copies only the variables in the state's property_list, built at init from
 # values that were plain scalars then: anything null at init (e.g. queued_state) and every array
 # or dictionary (e.g. interrupt_into, edited at runtime) is skipped. Copy those too.
 func _sync_state(src, dst):
-	_sync_unlisted(src, dst)
+	_sync_from(_source(src, _unlisted(src), {}), dst)
 	# copy_to copies hitboxes only while they're active, so a hitbox a state switches on by hand
 	# (LassoPull's) keeps a reused preview game's stale state (who it already hit, ...).
-	var a = src.get_children()
-	var b = dst.get_children()
-	for i in range(a.size()):
-		if a[i] is Hitbox:
-			a[i].copy_to(b[i])
-			_sync_unlisted(a[i], b[i])
+	for i in _hitbox_children(src):
+		var a = src.get_child(i)
+		var b = dst.get_child(i)
+		a.copy_to(b)
+		_sync_from(_source(a, _unlisted(a), {}), b)
 
 
-# Plain-data script variables outside the object's native-copy property_list.
-func _sync_unlisted(src, dst):
-	for n in _unlisted(src):
-		var v = src.get(n)
-		var tv = typeof(v)
-		if tv <= TYPE_STRING:
-			dst.set(n, v)
-		elif tv != TYPE_OBJECT and _plain(v):
-			dst.set(n, _dup(v))
+# Where a state's hitboxes are among its children (fixed by its scene).
+func _hitbox_children(state):
+	var id = state.get_instance_id()
+	if not hitbox_cache.has(id):
+		var at = []
+		for i in range(state.get_child_count()):
+			if state.get_child(i) is Hitbox:
+				at.append(i)
+		hitbox_cache[id] = at
+	return hitbox_cache[id]
 
 
 # Script variables of `o` outside its property_list (built once at the object's init, so the
@@ -1031,15 +1258,10 @@ func _unlisted(o):
 func _remap_refs(src, dst, g):
 	# A state's property_list only holds variables that were plain data at init, so object
 	# references are always among its unlisted variables.
-	var names = _unlisted(src) if src is ObjectState else _vars(src)
-	for n in names:
-		if n == "objs_map":
-			continue
-		var v = src.get(n)
-		if typeof(v) == TYPE_OBJECT and is_instance_valid(v) and v is BaseObj:
-			var key = v.obj_name if v.obj_name else v.name
-			if g.objs_map.has(key):
-				dst.set(n, g.objs_map[key])
+	var e = _source(src, _unlisted(src), {}) if src is ObjectState else _source(src, _vars(src), FIGHTER_SKIP)
+	for i in range(e[4].size()):
+		if g.objs_map.has(e[5][i]):
+			dst.set(e[4][i], g.objs_map[e[5][i]])
 
 
 func _vars(o):
@@ -1073,8 +1295,17 @@ func _plain(v):
 # that second free hits freed memory (an access violation in the release build). Free everything
 # safely here, and drop the name-map entries of objects that are gone.
 func _retire_objects(g):
+	var kept = {}
+	for id in kept_clones.keys():
+		var k = kept_clones[id]
+		k.used = false
+		var alive = is_instance_valid(k.node) and not k.node.is_queued_for_deletion()
+		if alive and k.node.get_parent() == g.objects_node and not (k.node in g.detached_husks):
+			kept[k.node] = true
+		else:
+			kept_clones.erase(id)
 	for o in g.objects:
-		if is_instance_valid(o):
+		if is_instance_valid(o) and not kept.has(o):
 			o.free()
 	g.objects = []
 	g.active_objects = []
@@ -1087,7 +1318,8 @@ func _retire_objects(g):
 	# until Godot's memory pools run out. A fresh game has both containers empty.
 	for container in [g.fx_node, g.objects_node]:
 		for c in container.get_children():
-			c.free()
+			if not kept.has(c):
+				c.free()
 	for k in g.objs_map.keys():
 		if k != "P1" and k != "P2":
 			g.objs_map.erase(k)
@@ -1344,6 +1576,7 @@ func expand(seat, spec):
 	if not (typeof(base) in [TYPE_INT, TYPE_REAL]) or int(base) != base:
 		return {"error": "candidate must be a candidate id"}
 	var r = gens[seat].expand(int(base), spec.get("extra_override", {}))
+	forget_source()    # move checks can change the real fighters
 	if r.has("error"):
 		return r
 	var c = r.candidate
