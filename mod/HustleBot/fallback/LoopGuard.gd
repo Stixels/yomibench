@@ -12,7 +12,10 @@ extends Reference
 const MAX_TURNS = 24
 const GAME_ALLOWANCE = 0.80
 const ALLOWANCE = [0.0, 0.0, 0.04, 0.08, 0.12]
-const ROWS = 16              # our moves priced against the loop
+const ROWS = 16              # our moves priced against the loop: all we might play, then the likeliest ways out
+const MOST = 24              # with more than this in the mix already there is no loop to break
+const COLUMNS = 16           # replies the new mix is solved against; its cost is checked against all of them
+const ITERATIONS = 200
 const CHECKS = 8             # extra simulations of the new answer's weak spots
 const FAILED = 0.3           # how much worse a move that already lost to this line counts
 
@@ -110,16 +113,43 @@ static func _blend(a, b, t):
 	return out
 
 
+# The replies that hurt most: the worst few against `base` and against each of our moves.
+static func _worst_columns(search, pay, base):
+	var last = pay[0].size() - 1    # the loop's own column
+	var keep = [last]
+	var seen = {last: true}
+	var order = []
+	for j in range(last):
+		var x = 0.0
+		for i in range(base.size()):
+			x += base[i] * pay[i][j]
+		order.append([-x, j])
+	order.sort_custom(search._ByScore, "lt")
+	for k in range(min(COLUMNS / 2, order.size())):
+		seen[order[k][1]] = true
+		keep.append(order[k][1])
+	for row in pay:
+		var b = last
+		for j in range(last):
+			if row[j] < row[b]:
+				b = j
+		if not seen.has(b) and keep.size() <= COLUMNS:
+			seen[b] = true
+			keep.append(b)
+	return keep
+
+
 # [best mix, worst-case value it gives up]: against `line` (the loop again) with probability b, else the worst reply,
 # pulled back towards `base` until it gives up at most `cap`.
-static func answer(nash, pay, line, base, b, cap):
+static func answer(search, pay, line, base, b, cap):
+	var cols = _worst_columns(search, pay, base)
 	var t = []
 	for i in range(pay.size()):
 		var row = []
-		for v in pay[i]:
-			row.append(b * line[i] + (1.0 - b) * v)
+		for j in cols:
+			row.append(b * line[i] + (1.0 - b) * pay[i][j])
 		t.append(row)
-	var target = nash.solve_both(t, 600, false)[0]
+	var target = search.nash.solve_both(t, ITERATIONS, false)[0]
 	var total = 0.0
 	for i in range(target.size()):
 		if target[i] < 0.001:
@@ -184,21 +214,27 @@ func respond_co(search, m, state, seat, rows, theirs, tab, probs, cache, us, cou
 		if int(theirs[j].id) == int(hit.id):
 			col = j
 	var order = []
+	var playing = 0
 	for i in range(rows.size()):
-		var e = 10.0 + probs[i] if probs[i] > 0.01 else 0.0
-		if e == 0.0:
+		var e = 0.0
+		if probs[i] > 0.0:
+			e = 10.0 + probs[i]
+			playing += 1
+		else:
 			if col >= 0:
 				e = tab.cell(i, col)
 			else:
 				for j in range(theirs.size()):
 					e += tab.cell(i, j) / theirs.size()
 		order.append([e, i])
+	if playing > MOST:
+		return null
 	order.sort_custom(search._ByScore, "lt")
 	var ids = []
 	var kinds = {}
 	for o in order:
 		var k = kind(rows[o[1]])
-		if ids.size() < ROWS and (o[0] >= 5.0 or not kinds.has(k)):
+		if o[0] >= 5.0 or (ids.size() < ROWS and not kinds.has(k)):
 			kinds[k] = true
 			ids.append(o[1])
 	var line = []
@@ -231,7 +267,13 @@ func respond_co(search, m, state, seat, rows, theirs, tab, probs, cache, us, cou
 			if run.tried.has(kind(rows[ids[i]])):
 				line[i] = low
 	var b = run.count / (run.count + 2.0)
-	var got = answer(search.nash, pay, line, base, b, cap)
+	var ps = search.host.pause(search.sh)
+	if ps:
+		yield(ps, "completed")
+	if search.host.abort_requested or not search._alive():
+		search.abort = true
+		return null
+	var got = answer(search, pay, line, base, b, cap)
 	# Check the new answer against the replies that would punish it, once.
 	var checks = 0
 	for i in range(ids.size()):
@@ -252,14 +294,17 @@ func respond_co(search, m, state, seat, rows, theirs, tab, probs, cache, us, cou
 			pay[i][w[1]] = y
 			checks += 1
 	if checks > 0:
-		got = answer(search.nash, pay, line, base, b, cap)
+		got = answer(search, pay, line, base, b, cap)
+	var moved = 0.0
+	for i in range(ids.size()):
+		moved += 0.5 * abs(got[0][i] - base[i])
+	if moved < 0.000001:
+		return null
 	spent += got[1]
 	var out = []
 	for _i in range(rows.size()):
 		out.append(0.0)
-	var moved = 0.0
 	for i in range(ids.size()):
 		out[ids[i]] = got[0][i]
-		moved += 0.5 * abs(got[0][i] - base[i])
 	note = {"count": run.count, "belief": b, "shift": moved, "cost": got[1], "priced": ids.size()}
 	return out

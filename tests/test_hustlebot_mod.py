@@ -412,7 +412,7 @@ def test_builtin_fallback_host_and_wiring():
     assert '_guard if _difficulty == "intermediate" else null' in fb_host
     assert fb_host.count("_guard.observe(") == 2
     assert "GUARD_US if guard != null and guard.forecast(state, seat) != null else 0" in search
-    assert guard.count("search._deadline_hit()") == 2
+    assert guard.count("search._deadline_hit()") == 2 and guard.count("search._alive()") == 1
 
     # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
     # adaptive post-lock / startup slicing.

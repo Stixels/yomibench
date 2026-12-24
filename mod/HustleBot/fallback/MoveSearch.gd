@@ -287,12 +287,14 @@ func _interleave(lists):
 
 # --- moves ------------------------------------------------------------------------------------------------
 
-# The move net's outputs for every move of `list`, in order.
+# The move net's outputs for every move of `list`, in order; fewer if time runs out.
 func _score_moves_co(ctx, list, us):
 	var t0 = _now()
 	var p0 = host.paused_us
 	var out = []
 	for c in list:
+		if not out.empty() and _deadline_hit():
+			break
 		out.append(net.move(ctx, c))
 		var p = _cp()
 		if p:
@@ -445,7 +447,8 @@ func _preview_sliced_co(m, id0, id1, us):
 	var obs = _run_preview_co(m, id0, id1, us)
 	if obs is GDScriptFunctionState:
 		obs = yield(obs, "completed")
-	ReplayManager.resimulating = was
+	if is_instance_valid(sh) and sh.in_ctx:    # after an abort these globals may be the on-screen game's again
+		ReplayManager.resimulating = was
 	return obs
 
 
@@ -594,8 +597,8 @@ func _finish(res, counters, us, t_start, p_start, fr_start):
 	res.wall_ms = (t_end - t_start) / 1000.0
 	res.work_ms = (t_end - t_start - (host.paused_us - p_start)) / 1000.0
 	res.frames = host.frames - fr_start
-	if _alive():
-		sh.ctx_out()
+	if is_instance_valid(sh):
+		sh.ctx_out()    # does nothing unless this search is still in the shadow's context
 	return res
 
 
@@ -623,6 +626,8 @@ func think_co(seat = 0):
 		res.value = vn.value(state, seat)
 		return _finish(res, counters, us, t_start, p_start, fr_start)
 
+	res.pick = mine[0]
+
 	# 1. Score every move, then keep the ones worth a place in the table.
 	var ctx = net.begin(state, seat)
 	var ctx_o = net.begin(state, 1 - seat)
@@ -635,6 +640,10 @@ func think_co(seat = 0):
 		if to is GDScriptFunctionState:
 			to = yield(to, "completed")
 	if abort or mo == null or to == null:
+		return _finish(res, counters, us, t_start, p_start, fr_start)
+	if _deadline_hit():    # no time for a search: the move the net likes best of those it got to
+		res.pick = mine[_by_score(mo)[0]]
+		res.value = vn.value(state, seat)
 		return _finish(res, counters, us, t_start, p_start, fr_start)
 	var listed = {}
 	for c in mine:
@@ -672,6 +681,14 @@ func think_co(seat = 0):
 		theirs = cs
 		to = co
 		lean_t = cl
+		us.model += _now() - tm
+		var ps = host.pause(sh)    # two tables in one frame would be a visible hitch on a phone
+		if ps:
+			yield(ps, "completed")
+		if host.abort_requested or not _alive():
+			abort = true
+			return _finish(res, counters, us, t_start, p_start, fr_start)
+		tm = _now()
 	var tab = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
 	us.model += _now() - tm
 
@@ -704,11 +721,22 @@ func think_co(seat = 0):
 				rows.append(v[2])
 				more.append(v[3])
 				trust.append(by)
-			tm = _now()
 			if not more.empty():
-				tab.add_rows(more, trust)
+				tm = _now()
+				var pm = host.paused_us
+				var from = tab.add_rows(more, trust)
+				for n in range(tab.obs.size()):
+					tab.condition(n, from)
+					var pn = _cp()
+					if pn:
+						yield(pn, "completed")
+					if abort or not _alive():
+						abort = true
+						break
+				us.model += _now() - tm - (host.paused_us - pm)
 				since = SOLVE_EVERY
-			us.model += _now() - tm
+				if abort:
+					break
 		if since >= SOLVE_EVERY:
 			var ts = _now()
 			sol = tab.solve(start, SOLVE_ITERS)
@@ -741,7 +769,7 @@ func think_co(seat = 0):
 		abort = true
 		return _finish(res, counters, us, t_start, p_start, fr_start)
 	var t_end = _now()
-	sol = tab.solve(start, FINAL_ITERS, CAUTION)
+	sol = tab.solve(start, SOLVE_ITERS if _deadline_hit() else FINAL_ITERS, CAUTION)
 	us.solve += _now() - t_end
 	res.value = sol[2]
 	if temp > 0.0:

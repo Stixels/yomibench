@@ -12,7 +12,7 @@ extends Reference
 # Cells are stored four to a Color: one VM operation moves four of them. Conditioning on a simulated cell adds one row
 # of an incremental Cholesky factor over the table.
 
-const SKIP = 0.0006          # factor terms below this change no cell by a noticeable amount
+const SKIP = 0.00005         # factor terms below this change no cell by a noticeable amount
 const SUPPORT = 0.02
 const GROW = 0.002           # a move joins the solved sub-table when it gains this much
 const GROW_STEPS = 8
@@ -106,6 +106,8 @@ func _ka(i, r):
 
 
 # More of our moves join the table; what the simulated cells say about them is worked out too.
+# Call `condition(n, from)` for every n below obs.size() afterwards (it is the slow part, so the search spreads it over
+# frames); returns `from`.
 func add_rows(outs, leans):
 	var from = n_rows
 	var ones = Color(1, 1, 1, 1)
@@ -128,12 +130,11 @@ func add_rows(outs, leans):
 				line[c] += t[c] * a - u[c] * b
 		mu += line
 	n_rows = row_out.size()
-	for n in range(obs.size()):
-		_condition(n, from)
+	return from
 
 
 # The factor row of simulated cell `n` over rows from..n_rows, and its effect on their mean and variance.
-func _condition(n, from):
+func condition(n, from):
 	var o = obs[n]
 	var kb = _kb(o.j)
 	var f = o.f
@@ -174,10 +175,13 @@ func add(i, j, value):
 		c -= w * w
 	var d = sqrt(max(c, 0.0) + sv[4])
 	obs.append({"i": i, "j": j, "y": y, "f": [], "ws": ws, "d": d, "g": (y - mu[at][ch]) / d})
-	_condition(obs.size() - 1, 0)
+	condition(obs.size() - 1, 0)
 	seen[i * 4096 + j] = value
-	mu[at][ch] = y
-	vr[at][ch] = 0.0
+	# What was simulated stays exactly what it was, whatever later cells say about similar moves.
+	for o in obs:
+		var x = o.i * n4 + (o.j >> 2)
+		mu[x][o.j & 3] = o.y
+		vr[x][o.j & 3] = 0.0
 
 
 func _sd(v):

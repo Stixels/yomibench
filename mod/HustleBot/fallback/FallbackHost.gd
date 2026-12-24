@@ -290,7 +290,7 @@ func pause(ctx):
 		ctx.pause_out()
 	yield(get_tree(), "idle_frame")
 	frames += 1
-	if ctx != null and is_instance_valid(ctx):
+	if ctx != null and is_instance_valid(ctx) and ctx == _sh:    # not a match that was cleaned up meanwhile
 		ctx.pause_in()
 	var now = OS.get_ticks_usec()
 	paused_us += now - t
