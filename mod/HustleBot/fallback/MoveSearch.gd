@@ -685,7 +685,14 @@ func think_co(seat = 0):
 	var k0 = ctx.k - ctx_o.k
 	if theirs.size() > max_cols:
 		var all = TABLE.new(nash, net.w, k0, outs, to, lean, lean_t)
-		var p0 = all.solve([[], []], SOLVE_ITERS)[0]
+		us.model += _now() - tm
+		var first = _solve_co(all, [[], []], SOLVE_ITERS, 0.0, us)
+		if first is GDScriptFunctionState:
+			first = yield(first, "completed")
+		if first == null:
+			return _finish(res, counters, us, t_start, p_start, fr_start)
+		tm = _now()
+		var p0 = first[0]
 		var danger = []
 		for j in range(theirs.size()):
 			var d = 0.0
@@ -718,14 +725,22 @@ func think_co(seat = 0):
 	# 2-3. Simulate the most useful cell, over and over.
 	var cache = {}
 	var start = [[], []]
-	var sol = tab.solve(start, SOLVE_ITERS)
+	var sol = _solve_co(tab, start, SOLVE_ITERS, 0.0, us)
+	if sol is GDScriptFunctionState:
+		sol = yield(sol, "completed")
+	if sol == null:
+		return _finish(res, counters, us, t_start, p_start, fr_start)
 	var expanded = {}
 	var pass_i = 0
 	var since = 0
 	while not _should_stop(counters.previews):
 		if pass_i < passes.size() and counters.previews >= passes[pass_i]:
 			pass_i += 1
-			sol = tab.solve(start, SOLVE_ITERS)
+			sol = _solve_co(tab, start, SOLVE_ITERS, 0.0, us)
+			if sol is GDScriptFunctionState:
+				sol = yield(sol, "completed")
+			if sol == null:
+				break
 			var parents = _best_parents(sol[0], rows, expanded)
 			var vs = _variants_co(m, seat, ctx, parents, listed, us)
 			if vs is GDScriptFunctionState:
@@ -761,7 +776,7 @@ func think_co(seat = 0):
 						break
 				us.model += _now() - tm - (host.paused_us - pm)
 				since = SOLVE_EVERY
-				if abort or _should_stop(counters.previews):
+				if abort:
 					break
 		if since >= SOLVE_EVERY:
 			sol = _solve_co(tab, start, SOLVE_ITERS, 0.0, us)
@@ -771,6 +786,8 @@ func think_co(seat = 0):
 				break
 			start = [_support(sol[0]), _support(sol[1])]
 			since = 0
+		if _should_stop(counters.previews):    # building variants and solving took time too
+			break
 		tm = _now()
 		var cell = tab.pick(sol[0], sol[1], sol[2], OWN)
 		us.model += _now() - tm
