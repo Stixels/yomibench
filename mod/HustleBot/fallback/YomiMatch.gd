@@ -826,7 +826,15 @@ func _copy_real_to(g):
 		# copy_to appends the source's state stack without clearing it. Start from what a fresh
 		# preview game has, its initial state: entering the copied state can look at the previous
 		# one (JumpKickLanding does), and a one-entry stack has none.
-		dst.state_machine.states_stack = [dst.state_machine.states_map[initial_states[i]]]
+		# Exiting the placeholder normally turns the fighter toward its opponent. During a
+		# mid-move copy that can reinterpret a dash after a side switch. Keep the copied facing.
+		# The native copy above does not invalidate the preview's cached facing.
+		dst.set_facing(src.get_facing_int(), true)
+		var placeholder = dst.state_machine.state
+		dst.state_machine.states_stack = [placeholder]
+		var face_on_exit = placeholder.get("update_facing_on_exit")
+		if face_on_exit == true:
+			placeholder.update_facing_on_exit = false
 		var names
 		if partial:
 			names = _copy_fighter_partial(src, dst, dirty[i])
@@ -834,6 +842,8 @@ func _copy_real_to(g):
 			dirty[i].clear()
 			src.copy_to(dst)
 			names = src.state_machine.states_map.keys()
+		if face_on_exit == true:
+			placeholder.update_facing_on_exit = true
 		_phase("fighter_copy")
 		_sync_fighter(src, dst)
 		_phase("sync_fighter")
@@ -1259,9 +1269,10 @@ func _raw(o):
 	if not o.is_in_group("Fighter"):
 		return full
 	var start = raw_start[o.id - 1]
+	# An integer sentinel can become a string object name. Godot 3 rejects mixed comparisons.
 	var out = {}
 	for k in full:
-		if not start.has(k) or start[k] != full[k]:
+		if not start.has(k) or typeof(start[k]) != typeof(full[k]) or start[k] != full[k]:
 			out[k] = full[k]
 	return out
 

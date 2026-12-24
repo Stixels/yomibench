@@ -23,12 +23,14 @@ EXPECTED_FILES = {
     "fallback/FallbackHost.gd",
     "fallback/Features.gd",
     "fallback/Legality.gd",
+    "fallback/LoopGuard.gd",
+    "fallback/MoveNet.gd",
+    "fallback/MoveSearch.gd",
     "fallback/Nash.gd",
     "fallback/Nn.gd",
-    "fallback/PolicyV1.gd",
     "fallback/PyCompat.gd",
     "fallback/Shadow.gd",
-    "fallback/SparseDO.gd",
+    "fallback/TableModel.gd",
     "fallback/ValueNet.gd",
     "fallback/YomiMatch.gd",
     "fallback/candidate_rules_v5.json",
@@ -347,7 +349,8 @@ def test_docs_describe_difficulty_not_bot_style():
 def test_builtin_fallback_host_and_wiring():
     botplay = (MOD / "BotPlay.gd").read_text(encoding="utf-8")
     fb_host = (MOD / "fallback" / "FallbackHost.gd").read_text(encoding="utf-8")
-    sdo = (MOD / "fallback" / "SparseDO.gd").read_text(encoding="utf-8")
+    search = (MOD / "fallback" / "MoveSearch.gd").read_text(encoding="utf-8")
+    guard = (MOD / "fallback" / "LoopGuard.gd").read_text(encoding="utf-8")
     ym = (MOD / "fallback" / "YomiMatch.gd").read_text(encoding="utf-8")
 
     # BotPlay wires FallbackHost only when EngineHost cannot start, capping tiers to Intermediate..Beginner,
@@ -396,27 +399,31 @@ def test_builtin_fallback_host_and_wiring():
                 continue  # optional/unused paths only loaded on explicit opt-in or file_exists check
             assert f"fallback/{target}" in EXPECTED_FILES, f"{gd.name} loads missing fallback/{target}"
 
-    # SparseDO v3 invariants: SeedFix (min_rank_n = seed_k), floor_mixed_strategy, no strongest style,
-    # fresh-slice copy start, skip_legal_leaf, sorted canonical dedup, _alive() guards, and deadline-safe shells.
-    assert "func floor_mixed_strategy(" in sdo
-    assert "strongest" not in sdo
-    assert "FRESH_COPY_SLICE_US" in sdo
-    assert "func _alive():" in sdo
-    assert "host.get(\"human_locked\") == true" in sdo
-    assert "_rank_co(state, seat, my_c, pool_k, us, seed_k)" in sdo
+    # The search can stop after any simulation, keeps its answer legal and mixed, and skips the leaf legality pass.
+    assert "func floor_mixed_strategy(" in search
+    assert "strongest" not in search
+    assert "FRESH_COPY_SLICE_US" in search
+    assert "func _alive():" in search
+    assert 'host.get("human_locked")' in search
+    assert "while not _should_stop(counters.previews):" in search
+    assert "hard_deadline_us - reserve_us" in search
     assert "var carry_dirty = false" in ym
-    assert "var fill_ok_m = true" in sdo and "var fill_ok_o = true" in sdo and "var fill_ok_t = true" in sdo
-    assert "var shell_ok = true" in sdo
+    # The loop guard is wired for the top tier, sees every turn, and keeps time for itself on slow devices.
+    assert '_guard if _difficulty == "intermediate" else null' in fb_host
+    assert fb_host.count("_guard.observe(") == 2
+    assert "GUARD_US if guard != null and guard.forecast(state, seat) != null else 0" in search
+    assert guard.count("search._deadline_hit()") == 2 and guard.count("search._alive()") == 1
 
     # Slow-PC deadline & slicing hardening: anchored before step_co, generous cap < WsBot timeout,
     # adaptive post-lock / startup slicing.
     assert "const FALLBACK_CAP_S = 18.0" in botplay
     assert "bot.engine_cap_s = FALLBACK_CAP_S if host == fallback_host else ENGINE_CAP_S" in botplay
-    assert "const POST_LOCK_SLICE_US = 8000" in fb_host
+    assert "const POST_LOCK_SLICE_US = 24000" in fb_host
+    assert "grown_us = int(min(grown_us + 200, MAX_SLICE_US))" in fb_host
     assert "const START_SLICE_US = 12000" in fb_host
     assert "const HARD_CAP_S = 13.5" in fb_host
     assert "const CLOCK_MARGIN_S = 3.0" in fb_host
-    assert '"temp": 0.012,' in fb_host
+    assert 'cfg["temp"] = 0.012' in fb_host
     assert fb_host.index("var req_t0_us = OS.get_ticks_usec()") < fb_host.index("_sh.step_co(inps)")
 
     # CoGen must check _alive() after every yield.

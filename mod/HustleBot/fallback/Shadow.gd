@@ -422,6 +422,8 @@ func start_co(settings, p1, p2, seed_):
 	m.real = m._new_game()
 	if host.over():
 		yield(host.pause(self), "completed")
+		if not is_instance_valid(m):
+			return false
 	m.raw_start = [m._raw_full(m.real.p1), m._raw_full(m.real.p2)]
 	m.gens = m._make_gens(m.real, 0)
 	if speed_flags:
@@ -477,6 +479,8 @@ func _begin_turn_co():
 			var st = _cogen.generate_co(m.gens[seat], host, self)
 			if st is GDScriptFunctionState:
 				st = yield(st, "completed")
+			if not is_instance_valid(m):    # the match was cleaned up during a pause; callers check too
+				return
 			cs[seat] = st
 		else:
 			cs[seat] = m.gens[seat].generate()
@@ -488,6 +492,8 @@ func _begin_turn_co():
 		if seat == 0 and host.over():
 			m.cands = [cs[0], []]
 			yield(host.pause(self), "completed")
+			if not is_instance_valid(m):
+				return
 	m.cands = cs
 	m.stats.gens += 1
 
@@ -522,6 +528,8 @@ func step_co(inputs):
 	var r = _begin_turn_co()
 	if r is GDScriptFunctionState:
 		yield(r, "completed")
+	if not is_instance_valid(m):
+		return false
 	m.entered_real = m.capture_real
 	m.capture_real = null
 	m.monitor.clear()
@@ -566,6 +574,8 @@ func resync_co(ui_game):
 			var st = _cogen.generate_co(m.gens[seat], host, self)
 			if st is GDScriptFunctionState:
 				st = yield(st, "completed")
+			if not is_instance_valid(m):    # the match was cleaned up during a pause; callers check too
+				return
 			cs[seat] = st
 		else:
 			cs[seat] = m.gens[seat].generate()
