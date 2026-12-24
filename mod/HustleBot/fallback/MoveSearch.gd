@@ -16,7 +16,7 @@ extends Reference
 const BURST_ACTIONS = {"Burst": true, "DefensiveBurst": true}
 const MIXED_ACTION_FLOOR = 0.02
 const MIXED_MAX_DROP = 0.10
-const FRESH_COPY_SLICE_US = 1500
+const FRESH_COPY_SLICE_US = 1500    # a copy can always start this early in a slice...
 const SOLVE_EVERY = 3
 const OWN = 3.0                 # finding our own better move counts this much more than finding their counter
 const SOLVE_ITERS = 200
@@ -59,6 +59,7 @@ var rng = RandomNumberGenerator.new()
 var abort = false
 var locked_at = 0
 var reserve_us = 0
+var copy_us = 0                  # ...and later if what a copy takes on this device still fits
 
 
 func _init(host_, shadow_, value_net, move_net, nash_, cfg = {}, guard_ = null):
@@ -462,7 +463,8 @@ func _preview_sliced_co(m, id0, id1, us):
 
 
 func _run_preview_co(m, id0, id1, us):
-	if host.slice_elapsed_us() > FRESH_COPY_SLICE_US:
+	var into = host.slice_elapsed_us()
+	if into > FRESH_COPY_SLICE_US and into + copy_us > host.slice_us:
 		var pf = host.pause(sh)
 		if pf:
 			yield(pf, "completed")
@@ -475,6 +477,7 @@ func _run_preview_co(m, id0, id1, us):
 	m._ghost_from_real()
 	var t_copy = _now()
 	us.copy += t_copy - t0
+	copy_us = t_copy - t0 if copy_us == 0 else (3 * copy_us + t_copy - t0) / 4
 	var p = _cp()
 	if p:
 		yield(p, "completed")
