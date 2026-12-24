@@ -28,6 +28,7 @@ const VARIANT_PARENTS = 3
 const GUARD_US = 3500000         # kept free for LoopGuard when a loop is on, however slow the device
 const MAX_TOGGLES = 14
 const MAX_DI = 6
+const ADD_ROWS = 16            # rows of the table updated between slice checks
 
 var TABLE = load(get_script().resource_path.get_base_dir() + "/TableModel.gd")
 
@@ -38,13 +39,13 @@ var net = null
 var nash = null
 var guard = null                 # LoopGuard, or null
 
-var max_rows = 24
-var max_cols = 48
+var max_rows = 32
+var max_cols = 64
 var max_previews = 128
 var min_previews = 48            # the player has locked in: answer once this many are done...
 var enough_previews = 64         # ...and either this many
 var patience_us = 3000000        # ...or this long has passed since
-var passes = [12, 40, 80]        # add variants after this many simulations
+var passes = [12, 28, 56, 96]        # add variants after this many simulations
 var variants = 10
 var floor_mixed = true
 var temp = 0.0                   # > 0.0: plain value-softmax (Beginner tier)
@@ -800,8 +801,20 @@ func think_co(seat = 0):
 			abort = true
 			break
 		tm = _now()
-		tab.add(cell[0], cell[1], y)
-		us.model += _now() - tm
+		var pa = host.paused_us
+		var at = tab.begin_add(cell[0], cell[1], y)
+		for r0 in range(0, tab.n_rows, ADD_ROWS):
+			tab.condition(at, r0, int(min(r0 + ADD_ROWS, tab.n_rows)))
+			var pc = _cp()
+			if pc:
+				yield(pc, "completed")
+			if abort or not _alive():
+				abort = true
+				break
+		if abort:
+			break
+		tab.end_add()
+		us.model += _now() - tm - (host.paused_us - pa)
 		since += 1
 	if abort or not _alive():
 		return _finish(res, counters, us, t_start, p_start, fr_start)
